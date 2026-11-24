@@ -3,6 +3,9 @@
 
 Використання:
   python3 tools/process_icons.py art/source/icons/actions.png assets/icons
+  python3 tools/process_icons.py art/source/icons/actions2.png assets/icons \
+      --grid 2x2 --names icon_action_slam,icon_action_grapple,icon_action_rewind,icon_prop_whip
+Без --grid/--names — повний аркуш 5×3 з назвами з NAMES. Іконки йдуть по рядах зліва направо.
 Потрібен Pillow (pip install pillow).
 
 Що робить:
@@ -11,9 +14,10 @@
   3. Обрізає порожні поля й кладе іконку по центру квадратного полотна з однаковим відступом.
   4. Збирає контрольний аркуш build/icons_check.png: кожна іконка на тлі гри у 96, 64 і 48 px.
 """
+import argparse
 import sys
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image
 
 COLS, ROWS = 5, 3
 NAMES = [
@@ -60,7 +64,10 @@ def split_by_gaps(alpha: Image.Image, axis: str, parts: int, span: tuple) -> lis
     return [(edges[i], edges[i + 1]) for i in range(parts)]
 
 
-def main(src: str, out_dir: str) -> int:
+def main(src: str, out_dir: str, cols: int = COLS, rows: int = ROWS, names: list = NAMES) -> int:
+    if len(names) != cols * rows:
+        print(f"ПОМИЛКА: {len(names)} назв на сітку {cols}×{rows}")
+        return 2
     sheet = Image.open(src).convert("L")
     w, h = sheet.size
     alpha = to_alpha(sheet)
@@ -68,14 +75,14 @@ def main(src: str, out_dir: str) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     # 1. Межі між іконками: ChatGPT не тримає ідеальну сітку, тож шукаємо порожні проміжки
-    rows = split_by_gaps(alpha, axis="y", parts=ROWS, span=(0, w))
+    bands = split_by_gaps(alpha, axis="y", parts=rows, span=(0, w))
     boxes = []
-    for (y0, y1) in rows:
-        for (x0, x1) in split_by_gaps(alpha, axis="x", parts=COLS, span=(y0, y1)):
+    for (y0, y1) in bands:
+        for (x0, x1) in split_by_gaps(alpha, axis="x", parts=cols, span=(y0, y1)):
             boxes.append((x0, y0, x1, y1))
 
     icons = []
-    for i, name in enumerate(NAMES):
+    for i, name in enumerate(names):
         cell = alpha.crop(boxes[i])
         bbox = cell.getbbox()
         if not bbox:
@@ -94,17 +101,17 @@ def main(src: str, out_dir: str) -> int:
     # 4. Контрольний аркуш читабельності
     sizes = [96, 64, 48]
     cell_w, cell_h = 260, 130
-    check = Image.new("RGB", (cell_w * COLS, cell_h * ROWS), CHECK_BG)
+    check = Image.new("RGB", (cell_w * cols, cell_h * rows), CHECK_BG)
     for i, icon in enumerate(icons):
-        r, c = divmod(i, COLS)
+        r, c = divmod(i, cols)
         x0, y0 = c * cell_w + 12, r * cell_h + 16
         for s in sizes:
-            tinted = Image.new("RGBA", icon.size, CHECK_TINTS[i] + (0,))
+            tint = CHECK_TINTS[NAMES.index(names[i])] if names[i] in NAMES else (247, 236, 220)
+            tinted = Image.new("RGBA", icon.size, tint + (0,))
             tinted.putalpha(icon.getchannel("A"))
             small = tinted.resize((s, s), Image.LANCZOS)
             check.paste(small, (x0, y0 + (96 - s) // 2), small)
             x0 += s + 14
-    ImageDraw.Draw(check)
     Path("build").mkdir(exist_ok=True)
     check.save("build/icons_check.png")
     print("Контрольний аркуш: build/icons_check.png")
@@ -112,7 +119,11 @@ def main(src: str, out_dir: str) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        print(__doc__)
-        sys.exit(2)
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("sheet")
+    ap.add_argument("out_dir")
+    ap.add_argument("--grid", default=f"{COLS}x{ROWS}", help="стовпці x ряди, напр. 2x2")
+    ap.add_argument("--names", default=",".join(NAMES), help="назви файлів через кому, по рядах")
+    a = ap.parse_args()
+    c, r = (int(v) for v in a.grid.lower().split("x"))
+    sys.exit(main(a.sheet, a.out_dir, c, r, [n.strip() for n in a.names.split(",")]))
