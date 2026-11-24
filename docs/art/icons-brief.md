@@ -114,6 +114,48 @@ ChatGPT пам'ятає попереднє зображення в межах р
 
 Варто згенерувати 2–3 варіанти аркуша й обрати найкращий за загальною консистентністю. Окремі погані іконки потім можна виправити точково.
 
+## Раунд 1 — результат (2026-11-24)
+
+Аркуш `art/source/icons/actions.png`: стиль цілісний, 11 з 15 читаються добре навіть на 48 px. Чекають перегенерації 4 іконки (стани в `assets/icons/README.md`). Промпти для того самого чату ChatGPT, де генерувався аркуш:
+
+**Удар (№4)** — зараз схоже на «підняти гирю»:
+```
+Keep the exact same style. Redraw only icon 4 as a single standalone icon:
+an acrobat falling straight DOWN head-first or feet-first from above,
+holding a kettlebell below them, a thick down arrow above the acrobat,
+and a bold crack with short impact rays where it hits the ground.
+The motion must clearly read as a powerful downward smash.
+Bold, chunky, readable at 48 pixels. White on solid black, no text.
+```
+
+**Гак (№3)** — тонко й дрібно:
+```
+Keep the exact same style. Redraw only icon 3 as a single standalone icon:
+a bigger acrobat (filling most of the icon) swinging on a thick whip that
+is hooked onto a ring above. Make the whip and the ring thick and bold,
+and the dotted swing arc thicker. Readable at 48 pixels.
+White on solid black, no text.
+```
+
+**Перемотка (№9)** — фігурки зливаються:
+```
+Keep the exact same style. Redraw only icon 9 as a single standalone icon:
+one thick bold counterclockwise circular arrow, and inside it only two
+simple standing silhouettes (one big, one small) with clear space between
+them and the arrow. Fewer details, bolder shapes, readable at 48 pixels.
+White on solid black, no text.
+```
+
+**Батіг (№13)** — тонкі лінії:
+```
+Keep the exact same style. Redraw only icon 13 as a single standalone icon:
+a coiled animal tamer's whip with a thick handle, the coil drawn with a
+thick bold line (about the same weight as the other icons' shapes),
+at most two loops. Readable at 48 pixels. White on solid black, no text.
+```
+
+Окремі іконки кладіть у `art/source/icons/` з назвою за файлом (`icon_action_slam.png` тощо). Я оброблю їх тим самим скриптом.
+
 ## Що буде далі з іконками
 
 Покладете аркуш у `art/source/icons/`. Я його подивлюся, наріжу на 15 файлів, перетворю чорне тло на прозорість, перевірю читабельність на 48 px, підключу в гру й завантажу в дизайн-систему як групу «Icons».
