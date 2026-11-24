@@ -12,6 +12,8 @@
 | [design/controls.md](design/controls.md) | Керування та відчуття руху |
 | [design/level-generation.md](design/level-generation.md) | Генерація рівнів |
 | [design/concepts.md](design/concepts.md) | Архів концепцій, з яких обирали |
+| [art/art-direction.md](art/art-direction.md) | Художній напрямок: теплий нічний цирк, палітра, читабельність |
+| [art/ai-pipeline.md](art/ai-pipeline.md) | Як генерувати й обробляти AI-арт, серії генерацій |
 | [decisions/](decisions/) | Архітектурні та дизайнерські рішення (ADR) |
 
 ## Як вести
