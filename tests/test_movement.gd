@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_pyramid_jump()
 	_test_side_push()
 	_test_tunnel()
+	_test_heavy_crosses_small_pit()
 	_test_respawn_near_partner()
 	_test_events()
 	_test_determinism_with_interaction()
@@ -138,6 +139,22 @@ func _test_tunnel() -> void:
 		w.step([RIGHT, RIGHT])
 	_check(w.players[1].x > 20 * T, "легкий пролазить у тунель заввишки 1 тайл")
 	_check(w.players[0].x < 13 * T, "важкий у тунель не пролазить")
+
+
+func _test_heavy_crosses_small_pit() -> void:
+	# Прірва 2 тайли має лишатися прохідною для важкого з розбігу
+	var w := Sim.new(LevelData.parse([
+		"########################################",
+		"#......................................#",
+		"#......................................#",
+		"#......................................#",
+		"#..1...........................2.......#",
+		"###############..#######################",
+	]))
+	for i in 240:
+		var jump := w.players[0].x > 15 * T - 4  # стрибок біля самого краю
+		w.step([{"move_x": 1.0, "jump": jump}, IDLE])
+	_check(w.players[0].x > 18 * T and w.players[0].on_ground, "важкий перестрибує прірву 2 тайли з розбігу")
 
 
 func _test_respawn_near_partner() -> void:
