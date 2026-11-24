@@ -1,0 +1,15 @@
+# Godot
+.godot/
+*.translation
+export_credentials.cfg
+
+# Збірки та тимчасові файли
+/build/
+*.tmp
+
+# ОС
+.DS_Store
+Thumbs.db
+
+# Локальні налаштування Claude
+.claude/settings.local.json
