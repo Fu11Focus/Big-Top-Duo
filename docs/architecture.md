@@ -39,6 +39,12 @@ InputManager ──{move_x, jump}──▶ Sim.step()  ──стан──▶ W
 - Герої — тимчасові фігурки з пружинним squash & stretch. Фінальний арт буде зі скелетною анімацією (ADR-0005).
 - Рендерер `gl_compatibility` (сумісність). Можливий перехід на Mobile заради glow/HDR на етапі 9.
 
+## Мови (ADR-0006)
+
+- `locale/uk.po`, `locale/en.po`: `msgid` — ключ (`hud.slot.waiting`), `msgstr` — текст. Плейсхолдери `{name}` через `String.format()`.
+- `Settings` (автозавантаження) вибирає мову: збережена в `user://settings.cfg`, інакше мова системи, інакше англійська. Сигнал `language_changed` оновлює HUD.
+- `tests/test_i18n.gd` стежить за повнотою перекладів і відсутністю тексту в коді.
+
 ## Структура папок
 
 ```
@@ -46,6 +52,8 @@ scenes/      сцени Godot (.tscn)
 scripts/     код гри
 tests/       headless-тести (test_*.gd, extends SceneTree)
 tools/       скрипти розробки
+locale/      переклади (.po)
+assets/      ассети гри (шрифти; згодом арт)
 docs/        документація
 build/       артефакти (у .gitignore)
 ```

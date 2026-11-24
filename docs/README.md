@@ -14,6 +14,7 @@
 | [design/concepts.md](design/concepts.md) | Архів концепцій, з яких обирали |
 | [art/art-direction.md](art/art-direction.md) | Художній напрямок: теплий нічний цирк, палітра, читабельність |
 | [Дизайн-система](https://claude.ai/artifact/ChAxoBypeLkoPXE2ShfwBH) | Claude Design: палітра, шрифти, компоненти інтерфейсу (HUD, меню, підказки кнопок, зони) |
+| [art/icons-brief.md](art/icons-brief.md) | ТЗ на іконки дій і реквізиту для AI-генерації |
 | [art/ai-pipeline.md](art/ai-pipeline.md) | Як генерувати й обробляти AI-арт, серії генерацій |
 | [decisions/](decisions/) | Архітектурні та дизайнерські рішення (ADR) |
 

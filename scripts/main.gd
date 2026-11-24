@@ -3,7 +3,7 @@ extends Node2D
 ## малювання, камера й HUD — у _process з частотою монітора.
 
 const COLORS: Array[Color] = [Color("ff7a45"), Color("2de2e6")]
-const ROLE_NAMES := ["Важкий", "Легкий"]
+const ROLE_KEYS := ["hud.role.heavy", "hud.role.light"]
 const PX := WorldView.PX_PER_UNIT
 
 var sim: Sim
@@ -11,6 +11,9 @@ var input: InputManager
 var view: WorldView
 var camera: Camera2D
 var slot_labels: Array[Label] = []
+var help_label: Label
+var toast_label: Label
+var _toast_time := 0.0
 var _shake := 0.0
 
 
@@ -40,6 +43,19 @@ func _ready() -> void:
 
 	_build_hud()
 	_update_hud()
+	Settings.language_changed.connect(_on_language_changed)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	# Тимчасово: перемикання мови, доки немає меню налаштувань (етап 8)
+	if event.is_pressed() and not event.is_echo() and (event as InputEventKey).physical_keycode == KEY_F2:
+		Settings.cycle_language()
+
+
+func _on_language_changed() -> void:
+	_update_hud()
+	toast_label.text = tr("hud.language_changed").format({"language": tr("lang.name")})
+	_toast_time = 1.5
 
 
 func _physics_process(_delta: float) -> void:
@@ -71,6 +87,8 @@ func _process(delta: float) -> void:
 	view.active = [input.is_active(0), input.is_active(1)]
 	camera.position = _camera_focus()
 	_shake = move_toward(_shake, 0.0, 40.0 * delta)
+	_toast_time = maxf(0.0, _toast_time - delta)
+	toast_label.modulate.a = clampf(_toast_time / 0.4, 0.0, 1.0)
 	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
 
 
@@ -106,7 +124,7 @@ func _build_hud() -> void:
 		slot_labels.append(label)
 
 	var help := Label.new()
-	help.text = "Рух: стік / хрестовина · A/D · ←/→      Стрибок: нижня кнопка · W/Space · ↑/Enter      Вийти: Back · Скинути: Esc"
+	help_label = help
 	help.add_theme_font_size_override("font_size", 20)
 	help.add_theme_color_override("font_color", Color(1, 1, 1, 0.45))
 	help.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -115,10 +133,24 @@ func _build_hud() -> void:
 	help.offset_bottom = -16
 	hud.add_child(help)
 
+	toast_label = Label.new()
+	toast_label.add_theme_font_size_override("font_size", 28)
+	toast_label.add_theme_constant_override("outline_size", 8)
+	toast_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	toast_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	toast_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	toast_label.offset_top = 80
+	toast_label.modulate.a = 0.0
+	hud.add_child(toast_label)
+
 
 func _update_hud() -> void:
 	var hint := input.join_hint()
+	help_label.text = tr("hud.help")
 	for i in 2:
-		var n := input.slot_name(i)
-		var role: String = ROLE_NAMES[i]
-		slot_labels[i].text = "%s — %s" % [role, n] if n != "" else "%s — натисни %s" % [role, hint]
+		var device := input.slot_name(i)
+		var role := tr(ROLE_KEYS[i])
+		if device != "":
+			slot_labels[i].text = tr("hud.slot.joined").format({"role": role, "device": device})
+		else:
+			slot_labels[i].text = tr("hud.slot.waiting").format({"role": role, "buttons": hint})

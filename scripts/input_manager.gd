@@ -22,17 +22,18 @@ const BUTTON_LABELS := {
 	PadFamily.NINTENDO: ["B", "A", "Y", "X", "−"],
 	PadFamily.GENERIC: ["A", "B", "X", "Y", "Back"],
 }
+## Ключі перекладу назв геймпадів (locale/*.po).
 const FAMILY_NAMES := {
-	PadFamily.XBOX: "Геймпад Xbox",
-	PadFamily.PLAYSTATION: "Геймпад PlayStation",
-	PadFamily.NINTENDO: "Геймпад Nintendo",
-	PadFamily.GENERIC: "Геймпад",
+	PadFamily.XBOX: "device.pad.xbox",
+	PadFamily.PLAYSTATION: "device.pad.playstation",
+	PadFamily.NINTENDO: "device.pad.nintendo",
+	PadFamily.GENERIC: "device.pad.generic",
 }
 
 const DEADZONE := 0.3
 const KEYBOARDS := {
-	"kb1": {"name": "Клавіатура (WASD)", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "jump_label": "Space"},
-	"kb2": {"name": "Клавіатура (стрілки)", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "jump_label": "Enter"},
+	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "jump_label": "Space"},
+	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "jump_label": "Enter"},
 }
 
 var slots: Array[String] = ["", ""]
@@ -87,13 +88,14 @@ func is_active(slot: int) -> bool:
 	return slots[slot] != ""
 
 
+## Перекладена назва пристрою слота або "" для вільного слота.
 func slot_name(slot: int) -> String:
 	var id := slots[slot]
 	if id == "":
 		return ""
 	if KEYBOARDS.has(id):
-		return KEYBOARDS[id].name
-	return FAMILY_NAMES[pad_family(int(id.substr(3)))]
+		return tr(KEYBOARDS[id].name)
+	return tr(FAMILY_NAMES[pad_family(int(id.substr(3)))])
 
 
 ## Підказка, як приєднатися: кнопки підключених, але ще не зайнятих геймпадів + клавіатура.
