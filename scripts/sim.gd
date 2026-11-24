@@ -24,10 +24,10 @@ const BODIES: Array[Dictionary] = [
 		"friction": 1500.0,     # як швидко зупиняється
 		"jump_vel": 340.0,      # початкова швидкість стрибка
 		"gravity": 1450.0,
-		"fall_mult": 1.55,      # падає швидше, ніж злітає: відчуття ваги
+		"fall_mult": 1.4,       # падає швидше, ніж злітає: відчуття ваги
 		"apex_mult": 1.0,       # без «зависання» у верхній точці
-		"max_fall": 460.0,
-		"heavy_land": 300.0,    # швидкість падіння, з якої приземлення «важке» (вібрація, трясіння)
+		"max_fall": 430.0,
+		"heavy_land_drop": 56.0, # з якої висоти падіння (3.5 тайла) приземлення «важке»: вібрація, трясіння
 	},
 	{ # Легкий акробат: «верхній» у дуеті
 		"name": "light",
@@ -41,7 +41,7 @@ const BODIES: Array[Dictionary] = [
 		"fall_mult": 1.3,
 		"apex_mult": 0.55,      # «зависає» у верхній точці, якщо тримати стрибок
 		"max_fall": 380.0,
-		"heavy_land": 340.0,
+		"heavy_land_drop": 64.0, # 4 тайли
 	},
 ]
 
@@ -69,6 +69,7 @@ class Player:
 	var moved_x := 0.0 # фактичний зсув за останній крок (щоб везти того, хто стоїть зверху)
 	var on_ground := false
 	var standing_on := -1 # id напарника, на якому стоїть, або -1
+	var air_top_y := 0.0  # найвища точка поточного польоту (для висоти падіння)
 	var coyote := 0.0
 	var buffer := 0.0
 	var prev_jump := false
@@ -179,10 +180,15 @@ func _move(p: Player) -> void:
 	if p.vy >= 0.0 and not p.on_ground:
 		_land_on_partner(p, prev_bottom)
 
-	if p.on_ground and not was_on_ground:
-		var kind := "land_on_partner" if p.standing_on != -1 else "land"
-		events.append({"type": kind, "id": p.id, "speed": fall_speed,
-				"heavy": fall_speed >= body_of(p).heavy_land})
+	if p.on_ground:
+		if not was_on_ground:
+			var kind := "land_on_partner" if p.standing_on != -1 else "land"
+			var drop := p.y - p.air_top_y
+			events.append({"type": kind, "id": p.id, "speed": fall_speed, "drop": drop,
+					"heavy": drop >= body_of(p).heavy_land_drop})
+		p.air_top_y = p.y
+	else:
+		p.air_top_y = minf(p.air_top_y, p.y)
 
 
 ## Одностороння платформа: на напарника можна стати зверху, а знизу проходиш крізь нього.
@@ -260,6 +266,7 @@ func _check_fall(p: Player) -> void:
 	p.vy = 0.0
 	p.prev_x = p.x
 	p.prev_y = p.y
+	p.air_top_y = p.y
 	p.on_ground = false
 	p.standing_on = -1
 
@@ -269,6 +276,7 @@ func _place_at_spawn(p: Player) -> void:
 	# Спавн задає тайл; ставимо героя на підлогу цього тайла, по центру
 	p.x = s.x + (TILE - p.w) / 2
 	p.y = s.y + TILE - p.h
+	p.air_top_y = p.y
 	p.prev_x = p.x
 	p.prev_y = p.y
 

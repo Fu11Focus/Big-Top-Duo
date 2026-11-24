@@ -179,6 +179,18 @@ func _test_events() -> void:
 		heavy_land = heavy_land or w.events.any(func(e): return e.type == "land" and e.id == 0 and e.heavy)
 	_check(heavy_land, "падіння з 5 тайлів дає важке приземлення")
 
+	# Звичайний стрибок на місці — не «важке» приземлення (без трясіння на кожному стрибку)
+	for id in 2:
+		w = _flat()
+		_settle(w)
+		var any_heavy := false
+		for i in 90:
+			var inputs := [IDLE, IDLE]
+			inputs[id] = JUMP if i < 30 else IDLE
+			w.step(inputs)
+			any_heavy = any_heavy or w.events.any(func(e): return e.id == id and e.get("heavy", false))
+		_check(not any_heavy, "звичайний стрибок %s без важкого приземлення" % ["важкого", "легкого"][id])
+
 
 func _test_determinism_with_interaction() -> void:
 	var script := func(t: int) -> Array:
