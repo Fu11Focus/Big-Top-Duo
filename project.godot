@@ -9,12 +9,12 @@ config/features=PackedStringArray("4.7")
 
 [display]
 
-window/size/viewport_width=480
-window/size/viewport_height=270
-window/size/window_width_override=1440
-window/size/window_height_override=810
-window/stretch/mode="viewport"
-window/stretch/scale_mode="integer"
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1600
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
 
 [physics]
 
@@ -24,6 +24,5 @@ common/physics_ticks_per_second=60
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-textures/canvas_textures/default_texture_filter=0
-2d/snap/snap_2d_transforms_to_pixel=true
-environment/defaults/default_clear_color=Color(0.105882, 0.113725, 0.2, 1)
+anti_aliasing/quality/msaa_2d=2
+environment/defaults/default_clear_color=Color(0.0509804, 0.0431373, 0.117647, 1)
