@@ -3,10 +3,10 @@ extends Node2D
 ## малювання, камера й HUD — у _process з частотою монітора.
 
 const COLORS: Array[Color] = [UiTokens.HERO_HEAVY, UiTokens.HERO_LIGHT]
-## Відступ слотів гравців від лівого/правого краю екрана, px (безпечна зона UiTokens.SPACE_6 = 48 ще не погоджена).
-const HUD_EDGE_X := 28
-## Відступ слотів гравців від верхнього краю екрана, px.
-const HUD_EDGE_TOP := 20
+## Відступ слотів гравців від лівого/правого краю екрана, px: безпечна зона (телевізори обрізають краї).
+const HUD_EDGE_X := UiTokens.SPACE_6
+## Відступ слотів гравців від верхнього краю екрана, px: та сама безпечна зона.
+const HUD_EDGE_TOP := UiTokens.SPACE_6
 const ROLE_KEYS := ["hud.role.heavy", "hud.role.light"]
 const PX := WorldView.PX_PER_UNIT
 
@@ -39,6 +39,7 @@ func _ready() -> void:
 	view.sim = sim
 	view.colors = COLORS
 	add_child(view)
+	_add_atmosphere()
 
 	camera = Camera2D.new()
 	camera.position_smoothing_enabled = true
@@ -49,6 +50,13 @@ func _ready() -> void:
 	_update_hud()
 	Settings.language_changed.connect(_on_language_changed)
 	_start_room(room_index)
+
+
+## Світло, фон і частинки (лише рендер, сам стежить за зміною кімнати й подіями Sim).
+func _add_atmosphere() -> void:
+	var atmosphere := Atmosphere.new()
+	atmosphere.view = view
+	add_child(atmosphere)
 
 
 func _load_level(index: int) -> LevelData:
@@ -175,6 +183,8 @@ func _feedback(events: Array[Dictionary]) -> void:
 					_shake = maxf(_shake, 3.0)
 			"kettlebell_return":
 				input.rumble_slot(Sim.HEAVY, 0.5, 0.15)
+			"dash":
+				input.rumble_slot(id, 0.25, 0.06) # легкий короткий «вжух»
 			"whip":
 				input.rumble_slot(id, 0.4 if e.hit else 0.15, 0.08)
 				if e.target != -1:

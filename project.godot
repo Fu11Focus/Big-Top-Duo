@@ -38,4 +38,5 @@ common/physics_ticks_per_second=60
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_2d=2
+viewport/hdr_2d=true
 environment/defaults/default_clear_color=Color(0.0509804, 0.0431373, 0.117647, 1)

@@ -2,30 +2,43 @@ class_name WorldView
 extends Node2D
 ## Малює рівень і героїв зі стану Sim. Нічого в Sim не змінює.
 ## Позиції інтерполюються між кроками симуляції, тож рух плавний на 120+ Гц.
-## Герої — тимчасові фігурки з присіданням і розтягуванням (squash & stretch),
-## поки немає фінального арту (ADR-0005).
+## Важкий — скелетний риг із частин арту (HeavyRig), легкий — поки тимчасова фігурка;
+## обидва з присіданням і розтягуванням (squash & stretch).
+## Порядок шарів: усе з _draw() → риг важкого (дочірній вузол) → FrontLayer (приціл, підказки,
+## батіг, спалахи, клапті афіш — поверх героїв).
 
 const TILE := LevelData.TILE
+## Перемикач рендеру важкого: true — скелетний риг (HeavyRig), false — тимчасова фігурка.
+const USE_HEAVY_RIG := true
 ## Скільки пікселів в одиниці симуляції (тайл 16 од. = 64 px при 1080p).
 const PX_PER_UNIT := 4.0
 
+## Сяйво (glow, див. Atmosphere): у скільки разів колір яскравіший за білий. > 1 — світиться.
+const EDGE_GLOW := 1.25 # кромки платформ: легке бурштинове світло, щоб край читався
+const STAR_GLOW := 2.2  # зірки, підсвітка піднятого краю дошки, спалахи ритму
+const EXIT_GLOW := 1.8  # відчинений вихід
+const NEON_GLOW := 2.0  # неон зон: стовп світла, іконка трюку, пунктир прицілу
+const DASH_GLOW := 1.6  # швидкісні риски ривка легкого: короткий світлий спалах позаду
+
 const COLOR_TILE := UiTokens.BG_200
 const COLOR_TILE_DARK := UiTokens.BG_100
-const COLOR_EDGE := UiTokens.AMBER
+const COLOR_EDGE := Color(UiTokens.AMBER * EDGE_GLOW, 1.0)
 const COLOR_POSTER := Color("e8d6a8")     # папір афіші
 const COLOR_POSTER_INK := Color("d0384a") # смуги фарби на афіші
 const DEBRIS_LIFE := 0.8                  # скільки секунд летять клапті афіші
 const DEBRIS_GRAVITY := 260.0
-const COLOR_STAR := Color("ffd23f")
-const COLOR_EXIT_OPEN := Color("7cff9b")
+const COLOR_STAR := Color(Color("ffd23f") * STAR_GLOW, 1.0)
+const COLOR_EXIT_OPEN := Color(Color("7cff9b") * EXIT_GLOW, 1.0)
 const COLOR_EXIT_LOCKED := Color("5a4a78")
 ## Колір та іконка кожного типу зони (дизайн-система: AbilityZone).
 const ZONE_COLORS := {
-	LevelData.ZONE_THROW: Color("ff5fa2"),
+	LevelData.ZONE_THROW: Color(Color("ff5fa2") * NEON_GLOW, 1.0),
 }
 const ZONE_ICONS := {
 	LevelData.ZONE_THROW: preload("res://assets/icons/icon_action_throw_partner.png"),
 }
+## Густота стовпа світла над зоною біля підлоги (вгорі згасає до нуля). Колір зони HDR, тож світиться.
+const ZONE_PILLAR_ALPHA := 0.16
 const ZONE_ICON_SIZE := 18.0 # розмір іконки над зоною, в одиницях (≈72 px)
 ## Підкидна дошка: дерев'яна планка на опорі. Нахил у рендері плавний, у Sim — миттєвий.
 const COLOR_PLANK := UiTokens.AMBER
@@ -38,6 +51,10 @@ const COLOR_BELL := Color("7a7396")
 const COLOR_BELL_SHINE := Color("d9d3f2")
 const COLOR_WHIP := Color("f2e3c6")
 const WHIP_FX_LIFE := 0.18     # скільки секунд видно хльост батога
+## Ривок легкого (RB): шлейф силуетів і швидкісні риски позаду.
+const DASH_GHOST_LIFE := 0.2   # скільки секунд тане кожен силует шлейфу
+const DASH_LINES_LIFE := 0.28  # скільки секунд видно швидкісні риски після початку ривка
+const COLOR_DASH_LINE := Color(Color.WHITE * DASH_GLOW, 1.0)
 
 var sim: Sim
 var _cached_prompt_font: Font
@@ -61,10 +78,30 @@ var _bell_squash := Vector2.ONE
 var _bell_squash_vel := Vector2.ZERO
 ## Хльости батога: { from, to, hit, life, id }. Суто візуальні.
 var _whips: Array[Dictionary] = []
+## Шлейф ривка: силуети { pos, size, id, life } і риски { id, dir, life }. Суто візуальні.
+var _dash_ghosts: Array[Dictionary] = []
+var _dash_lines: Array[Dictionary] = []
+## Риг важкого (null — малюємо тимчасову фігурку) і шар поверх героїв.
+var _heavy_rig: HeavyRig
+var _front: FrontLayer
+
+
+## Шар поверх героїв: малює те, що має перекривати риг важкого (WorldView малює під ним).
+class FrontLayer extends Node2D:
+	var view: WorldView
+
+	func _draw() -> void:
+		view.draw_front(self)
 
 
 func _ready() -> void:
 	scale = Vector2(PX_PER_UNIT, PX_PER_UNIT)
+	if USE_HEAVY_RIG and HeavyRig.parts_available():
+		_heavy_rig = HeavyRig.new()
+		add_child(_heavy_rig)
+	_front = FrontLayer.new()
+	_front.view = self
+	add_child(_front)
 	reset()
 
 
@@ -75,6 +112,8 @@ func reset() -> void:
 	_debris.clear()
 	_flashes.clear()
 	_whips.clear()
+	_dash_ghosts.clear()
+	_dash_lines.clear()
 	_bell_squash = Vector2.ONE
 	_bell_squash_vel = Vector2.ZERO
 	_seesaw_tilt.clear()
@@ -83,6 +122,8 @@ func reset() -> void:
 	for p in sim.players:
 		_squash.append(Vector2.ONE)
 		_squash_vel.append(Vector2.ZERO)
+	if _heavy_rig != null:
+		_heavy_rig.reset()
 
 
 ## Позиція героя між попереднім і поточним кроком симуляції.
@@ -91,8 +132,21 @@ func interpolated_pos(p: Sim.Player) -> Vector2:
 	return Vector2(lerpf(p.prev_x, p.x, t), lerpf(p.prev_y, p.y, t))
 
 
+## Важкий, якого малює риг, або null (риг вимкнено чи важкого в кімнаті немає).
+func _rig_player() -> Sim.Player:
+	if _heavy_rig == null:
+		return null
+	for p in sim.players:
+		if p.body == Sim.HEAVY:
+			return p
+	return null
+
+
 ## Реакція на події симуляції (викликається після кожного кроку).
 func on_events(events: Array[Dictionary]) -> void:
+	var rp := _rig_player()
+	if rp != null:
+		_heavy_rig.on_events(events, rp.id)
 	for e in events:
 		var id: int = e.id
 		match e.type:
@@ -149,6 +203,15 @@ func on_events(events: Array[Dictionary]) -> void:
 					_squash[e.target] = Vector2(0.7, 1.4)
 				elif e.kettlebell:
 					_bell_squash = Vector2(0.75, 1.3)
+			"dash":
+				_squash[id] = Vector2(1.5, 0.68) # витягується вздовж ривка
+				_dash_lines.append({"id": id, "dir": int(e.dir), "life": DASH_LINES_LIFE})
+	# Шлейф: щокроку ривка лишаємо силует там, де герой був на початку кроку (рендер уже позаду
+	# поточної позиції Sim, тож силует з неї вилазив би попереду героя)
+	for p in sim.players:
+		if p.dashing():
+			_dash_ghosts.append({"pos": Vector2(p.prev_x, p.prev_y), "size": Vector2(p.w, p.h), "id": p.id,
+					"life": DASH_GHOST_LIFE})
 
 
 func _spawn_flash(p: Sim.Player) -> void:
@@ -189,10 +252,33 @@ func _process(delta: float) -> void:
 	for wh in _whips:
 		wh.life -= delta
 	_whips = _whips.filter(func(wh): return wh.life > 0.0)
-	var k := minf(1.0, delta * SEESAW_TILT_SPEED)
+	for g in _dash_ghosts:
+		g.life -= delta
+	_dash_ghosts = _dash_ghosts.filter(func(g): return g.life > 0.0)
+	for dl in _dash_lines:
+		dl.life -= delta
+	_dash_lines = _dash_lines.filter(func(dl): return dl.life > 0.0)
+	var k :=minf(1.0, delta * SEESAW_TILT_SPEED)
 	for i in _seesaw_tilt.size():
 		_seesaw_tilt[i] = lerpf(_seesaw_tilt[i], float(sim.seesaw_down[i]), k)
+	_update_rig(delta)
 	queue_redraw()
+	_front.queue_redraw()
+
+
+## Риг важкого: стоїть ногами на низу хітбокса, дзеркалиться за facing, той самий squash & stretch.
+func _update_rig(delta: float) -> void:
+	if _heavy_rig == null:
+		return
+	var p := _rig_player()
+	_heavy_rig.visible = p != null
+	if p == null:
+		return
+	var s := _body_scale(p)
+	_heavy_rig.position = interpolated_pos(p) + Vector2(p.w / 2, p.h)
+	_heavy_rig.scale = Vector2(s.x * p.facing, s.y)
+	_heavy_rig.set_alpha(_alpha(p))
+	_heavy_rig.animate(sim, p, delta)
 
 
 func _draw() -> void:
@@ -203,21 +289,32 @@ func _draw() -> void:
 	_draw_stars()
 	if sim.bell.holder == -1:
 		_draw_bell()
+	_draw_dash_fx()
+	var rp := _rig_player()
+	if rp != null and sim.bell.holder != -1:
+		_draw_bell() # з ригом гиря в руках позаду нього: ближня рука лягає на гирю спереду
 	for p in sim.players:
-		_draw_player(p)
-	if sim.bell.holder != -1:
-		_draw_bell() # у руках — поверх важкого
-	_draw_whips()
+		if p == rp:
+			_draw_shadow(p) # саме тіло — вузол HeavyRig поверх цього шару
+		else:
+			_draw_player(p)
+	if rp == null and sim.bell.holder != -1:
+		_draw_bell() # у руках — поверх фігурки важкого
+
+
+## Поверх героїв (викликає FrontLayer): батіг, приціл, підказки, спалахи, клапті афіш.
+func draw_front(ci: CanvasItem) -> void:
+	_draw_whips(ci)
 	for p in sim.players:
 		if p.aiming:
-			_draw_throw_preview(p)
+			_draw_throw_preview(ci, p)
 		elif active[p.id] and sim.can_throw(p):
-			_draw_prompt(p, action_labels[p.id])
-	_draw_flashes()
+			_draw_prompt(ci, p, action_labels[p.id])
+	_draw_flashes(ci)
 	for d in _debris:
-		draw_set_transform(d.pos, d.rot)
-		draw_rect(Rect2(-2, -1.5, 4, 3), Color(d.color, clampf(d.life / 0.3, 0.0, 1.0)))
-	draw_set_transform(Vector2.ZERO)
+		ci.draw_set_transform(d.pos, d.rot)
+		ci.draw_rect(Rect2(-2, -1.5, 4, 3), Color(d.color, clampf(d.life / 0.3, 0.0, 1.0)))
+	ci.draw_set_transform(Vector2.ZERO)
 
 
 func _draw_tiles() -> void:
@@ -298,14 +395,14 @@ func _draw_seesaws() -> void:
 
 
 ## Спалах «впіймав ритм»: кільце, що розходиться, і промені.
-func _draw_flashes() -> void:
+func _draw_flashes(ci: CanvasItem) -> void:
 	for f in _flashes:
 		var k: float = 1.0 - float(f.life) / FLASH_LIFE # 0 → 1
 		var c := Color(COLOR_STAR, 1.0 - k)
-		draw_arc(f.pos, 4.0 + 18.0 * k, 0.0, TAU, 32, c, 1.5, true)
+		ci.draw_arc(f.pos, 4.0 + 18.0 * k, 0.0, TAU, 32, c, 1.5, true)
 		for r in 8:
 			var dir := Vector2.from_angle(r * TAU / 8.0 + 0.3)
-			draw_line(f.pos + dir * (6.0 + 14.0 * k), f.pos + dir * (9.0 + 20.0 * k), c, 1.2, true)
+			ci.draw_line(f.pos + dir * (6.0 + 14.0 * k), f.pos + dir * (9.0 + 20.0 * k), c, 1.2, true)
 
 
 ## Зона вмінь: напівпрозора підсвітка ділянки, світла смуга на підлозі й іконка трюку над нею.
@@ -317,10 +414,10 @@ func _draw_zones() -> void:
 		var rect := Rect2(r.position * TILE, r.size * TILE)
 		# Підсвітка сходить на нуль догори: стовп світла від підлоги
 		var glow_h := TILE * 3.0
-		for i in 6:
-			var k := float(i) / 6.0
-			draw_rect(Rect2(rect.position.x, rect.end.y - glow_h * (1.0 - k), rect.size.x, glow_h / 6.0),
-					Color(c, 0.05 + 0.2 * k))
+		var top := Color(c, 0.0)
+		var bottom := Color(c, ZONE_PILLAR_ALPHA)
+		draw_polygon(PackedVector2Array([Vector2(rect.position.x, rect.end.y - glow_h), Vector2(rect.end.x, rect.end.y - glow_h),
+				rect.end, Vector2(rect.position.x, rect.end.y)]), PackedColorArray([top, top, bottom, bottom]))
 		draw_rect(Rect2(rect.position.x, rect.end.y - 1.5, rect.size.x, 1.5), Color(c, 0.6 + 0.4 * pulse))
 		var tex: Texture2D = ZONE_ICONS[area.kind]
 		var icon_pos := Vector2(rect.get_center().x - ZONE_ICON_SIZE / 2, rect.end.y - glow_h - ZONE_ICON_SIZE + 4.0 - pulse)
@@ -369,30 +466,30 @@ func _draw_exit() -> void:
 
 
 ## Пунктир прицілу: точки траєкторії, що тьмяніють до кінця; світлі, «біжать» уперед.
-func _draw_throw_preview(p: Sim.Player) -> void:
+func _draw_throw_preview(ci: CanvasItem, p: Sim.Player) -> void:
 	var pts := sim.throw_preview(p)
 	var c: Color = ZONE_COLORS[LevelData.ZONE_THROW]
 	var n := pts.size()
 	for i in n:
 		var k := 1.0 - float(i) / maxf(1.0, n)
 		var r := 1.3 + 0.5 * k + 0.4 * sin(_time * 10.0 - i * 0.8)
-		draw_circle(pts[i], r, Color(c, 0.25 + 0.65 * k), true, -1.0, true)
+		ci.draw_circle(pts[i], r, Color(c, 0.25 + 0.65 * k), true, -1.0, true)
 
 
 ## Кулька-підказка над героєм з кнопкою, яку можна натиснути.
-func _draw_prompt(p: Sim.Player, label: String) -> void:
+func _draw_prompt(ci: CanvasItem, p: Sim.Player, label: String) -> void:
 	var pos := interpolated_pos(p)
 	var center := Vector2(pos.x + p.w / 2, pos.y - 30.0 + sin(_time * 6.0) * 0.8)
-	draw_circle(center, 5.0, Color(1, 1, 1, 0.92), true, -1.0, true)
-	draw_circle(center, 5.0, Color(ZONE_COLORS[LevelData.ZONE_THROW], 1.0), false, 0.8, true)
+	ci.draw_circle(center, 5.0, Color(1, 1, 1, 0.92), true, -1.0, true)
+	ci.draw_circle(center, 5.0, Color(ZONE_COLORS[LevelData.ZONE_THROW], 1.0), false, 0.8, true)
 	# Текст малюємо у дрібнішому масштабі, щоб шрифт не розмивався при ×4
 	var font := _prompt_font()
 	var size := 28
 	var k := 1.0 / PX_PER_UNIT
 	var text_w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	draw_set_transform(center, 0.0, Vector2(k, k))
-	draw_string(font, Vector2(-text_w / 2, size * 0.35), label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, UiTokens.BG_100)
-	draw_set_transform(Vector2.ZERO)
+	ci.draw_set_transform(center, 0.0, Vector2(k, k))
+	ci.draw_string(font, Vector2(-text_w / 2, size * 0.35), label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, UiTokens.BG_100)
+	ci.draw_set_transform(Vector2.ZERO)
 
 
 ## Шрифт кульки-підказки: той самий жирний Comfortaa, що й у плашках HUD (з теми проєкту).
@@ -414,24 +511,44 @@ func _draw_poster(pos: Vector2, ty: int) -> void:
 	draw_rect(Rect2(pos + Vector2(2, 0), Vector2(1, TILE)), Color(0, 0, 0, 0.25))
 
 
-func _draw_player(p: Sim.Player) -> void:
-	var c := colors[p.id]
-	var alpha := 1.0 if active[p.id] else 0.35
-	var pos := interpolated_pos(p)
-	var feet := pos + Vector2(p.w / 2, p.h)
+## Прозорість героя: неактивний слот (ніхто не керує) напівпрозорий.
+func _alpha(p: Sim.Player) -> float:
+	return 1.0 if active[p.id] else 0.35
+
+
+## Масштаб героя: пружний squash & stretch від подій плюс деформація в русі.
+func _body_scale(p: Sim.Player) -> Vector2:
 	var s := _squash[p.id]
-	# У повітрі легко витягуємо за вертикальною швидкістю
-	if not p.on_ground:
+	# Під час ривка — витягнутий уздовж ривка й приплюснутий; інакше в повітрі легко витягуємо
+	# за вертикальною швидкістю
+	if p.dashing():
+		s *= Vector2(1.2, 0.85)
+	elif not p.on_ground:
 		var stretch := clampf(absf(p.vy) / 900.0, 0.0, 0.18)
 		s *= Vector2(1.0 - stretch * 0.6, 1.0 + stretch)
+	return s
+
+
+## Тінь під ногами.
+func _draw_shadow(p: Sim.Player) -> void:
+	var feet := interpolated_pos(p) + Vector2(p.w / 2, p.h)
+	draw_set_transform(feet, 0.0, Vector2(1.0, 0.3))
+	draw_circle(Vector2.ZERO, p.w * _body_scale(p).x * 0.6, Color(0, 0, 0, 0.35 * _alpha(p)), true, -1.0, true)
+	draw_set_transform(Vector2.ZERO)
+
+
+## Тимчасова фігурка героя (легкий; важкий — коли риг вимкнено).
+func _draw_player(p: Sim.Player) -> void:
+	var c := colors[p.id]
+	var alpha := _alpha(p)
+	var pos := interpolated_pos(p)
+	var feet := pos + Vector2(p.w / 2, p.h)
+	var s := _body_scale(p)
 	var w := p.w * s.x
 	var h := p.h * s.y
 	var heavy := p.body == Sim.HEAVY
 
-	# Тінь під ногами
-	draw_set_transform(feet, 0.0, Vector2(1.0, 0.3))
-	draw_circle(Vector2.ZERO, w * 0.6, Color(0, 0, 0, 0.35 * alpha), true, -1.0, true)
-	draw_set_transform(Vector2.ZERO)
+	_draw_shadow(p)
 
 	# Тулуб (важкий — ширший, з плечима; легкий — тонший)
 	var head_r := w * (0.32 if heavy else 0.42)
@@ -457,6 +574,31 @@ func _draw_player(p: Sim.Player) -> void:
 		var eye := head + Vector2(eye_dx + side * head_r * 0.32, -head_r * 0.05)
 		draw_circle(eye, head_r * 0.2, Color(1, 1, 1, alpha), true, -1.0, true)
 		draw_circle(eye + Vector2(p.facing * head_r * 0.07, 0), head_r * 0.1, Color(0.05, 0.04, 0.1, alpha), true, -1.0, true)
+
+
+## Ривок: тануть силуети шлейфу (колір героя) і швидкісні риски позаду героя, що тягнуться за ним.
+func _draw_dash_fx() -> void:
+	for g in _dash_ghosts:
+		var k: float = float(g.life) / DASH_GHOST_LIFE # 1 → 0
+		var size: Vector2 = g.size * (0.7 + 0.3 * k) # тане й зменшується
+		var feet: Vector2 = g.pos + Vector2(g.size.x / 2, g.size.y)
+		var c := Color(colors[g.id], 0.3 * k)
+		# Силует фігурки: тулуб і голова (як у _draw_player, без деталей)
+		var head_r := size.x * 0.42
+		var body_h := size.y - head_r * 1.8
+		draw_rect(Rect2(feet.x - size.x * 0.32, feet.y - body_h, size.x * 0.64, body_h), c)
+		draw_circle(Vector2(feet.x, feet.y - body_h - head_r * 0.85), head_r, c, true, -1.0, true)
+	for dl in _dash_lines:
+		var p := sim.players[dl.id]
+		var k: float = float(dl.life) / DASH_LINES_LIFE
+		var pos := interpolated_pos(p)
+		var dir: float = float(dl.dir)
+		var back_x := pos.x + (p.w * 0.5) - dir * (p.w * 0.5 + 2.0)
+		for r in 3:
+			var y := pos.y + p.h * (0.25 + 0.25 * r)
+			var length := (10.0 + 6.0 * ((r + 1) % 2)) * (0.4 + 0.6 * k)
+			var start := back_x - dir * (2.0 + r % 2 * 3.0)
+			draw_line(Vector2(start, y), Vector2(start - dir * length, y), Color(COLOR_DASH_LINE, 0.75 * k), 0.9, true)
 
 
 ## Гиря: кругле тіло з ручкою зверху й відблиском. Позиція інтерполюється, як у героїв.
@@ -486,7 +628,7 @@ func _draw_bell() -> void:
 
 ## Хльост батога: хвиляста лінія від легкого до цілі (або на всю дальність), що швидко гасне.
 ## Влучання — яскравий спалах на кінці.
-func _draw_whips() -> void:
+func _draw_whips(ci: CanvasItem) -> void:
 	for wh in _whips:
 		var k: float = float(wh.life) / WHIP_FX_LIFE # 1 → 0
 		var from: Vector2 = wh.from
@@ -499,8 +641,8 @@ func _draw_whips() -> void:
 			var u := float(i) / segs
 			var wave := sin(u * PI * 3.0 + (1.0 - k) * 12.0) * 2.0 * k * sin(u * PI)
 			pts.append(from + d * u + n * wave)
-		draw_polyline(pts, Color(COLOR_WHIP, 0.35 + 0.65 * k), 1.3, true)
+		ci.draw_polyline(pts, Color(COLOR_WHIP, 0.35 + 0.65 * k), 1.3, true)
 		if wh.hit:
-			draw_arc(to, 2.0 + 6.0 * (1.0 - k), 0.0, TAU, 16, Color(COLOR_STAR, k), 1.2, true)
+			ci.draw_arc(to, 2.0 + 6.0 * (1.0 - k), 0.0, TAU, 16, Color(COLOR_STAR, k), 1.2, true)
 		else:
-			draw_circle(to, 1.0 + k, Color(COLOR_WHIP, k), true, -1.0, true)
+			ci.draw_circle(to, 1.0 + k, Color(COLOR_WHIP, k), true, -1.0, true)
