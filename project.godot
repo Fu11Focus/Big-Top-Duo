@@ -20,6 +20,10 @@ window/size/window_height_override=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 
+[gui]
+
+theme/custom="res://assets/theme/duo_theme.tres"
+
 [internationalization]
 
 locale/translations=PackedStringArray("res://locale/en.po", "res://locale/uk.po")
