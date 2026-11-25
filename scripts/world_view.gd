@@ -55,6 +55,17 @@ const WHIP_FX_LIFE := 0.18     # скільки секунд видно хльо
 const DASH_GHOST_LIFE := 0.2   # скільки секунд тане кожен силует шлейфу
 const DASH_LINES_LIFE := 0.28  # скільки секунд видно швидкісні риски після початку ривка
 const COLOR_DASH_LINE := Color(Color.WHITE * DASH_GLOW, 1.0)
+## Об'єкти світу (P3). Колір літери зв'язує плиту з її дверима (a → A): неон дизайн-системи,
+## рожевий — останнім, бо ним уже світиться зона кидка.
+const LETTER_COLORS: Array[Color] = [UiTokens.NEON_LIME, UiTokens.NEON_VIOLET, UiTokens.NEON_CYAN,
+		UiTokens.NEON_PINK]
+const PLATE_GLOW := 2.2         # лампочка натиснутої плити й відчинених дверей світиться
+const PLATE_PAD_UP := 3.0       # висота подушки плити, коли її не натиснуто, в одиницях
+const PLATE_PAD_DOWN := 1.0     # і коли натиснуто
+const PLATE_PRESS_SPEED := 18.0 # як швидко плита опускається й піднімається в рендері (більше — різкіше)
+const DOOR_ANIM_SPEED := 5.0    # як швидко ґрати дверей ховаються вгору чи опускаються (частка за секунду)
+const COLOR_CRATE := Color("8a5230")      # дерево ящика
+const COLOR_CRATE_DARK := Color("5e3420") # щілини між дошками
 
 var sim: Sim
 var _cached_prompt_font: Font
@@ -76,6 +87,12 @@ var _flashes: Array[Dictionary] = []
 ## Squash & stretch гирі (приземлилась — сплющилась).
 var _bell_squash := Vector2.ONE
 var _bell_squash_vel := Vector2.ZERO
+## Об'єкти світу в рендері: глибина натискання плит (0..1), відкритість дверей (0..1),
+## squash ящиків. Тягнуться до стану Sim, на нього не впливають.
+var _plate_anim: Array[float] = []
+var _door_anim: Array[float] = []
+var _crate_squash: Array[Vector2] = []
+var _crate_squash_vel: Array[Vector2] = []
 ## Хльости батога: { from, to, hit, life, id }. Суто візуальні.
 var _whips: Array[Dictionary] = []
 ## Шлейф ривка: силуети { pos, size, id, life } і риски { id, dir, life }. Суто візуальні.
@@ -122,6 +139,17 @@ func reset() -> void:
 	for p in sim.players:
 		_squash.append(Vector2.ONE)
 		_squash_vel.append(Vector2.ZERO)
+	_plate_anim.clear()
+	for d in sim.plate_down:
+		_plate_anim.append(1.0 if d else 0.0)
+	_door_anim.clear()
+	for o in sim.door_open:
+		_door_anim.append(1.0 if o else 0.0)
+	_crate_squash.clear()
+	_crate_squash_vel.clear()
+	for c in sim.crates:
+		_crate_squash.append(Vector2.ONE)
+		_crate_squash_vel.append(Vector2.ZERO)
 	if _heavy_rig != null:
 		_heavy_rig.reset()
 
@@ -161,6 +189,8 @@ func on_events(events: Array[Dictionary]) -> void:
 			"seesaw":
 				if e.get("kettlebell", false):
 					_bell_squash = Vector2(1.4, 0.65)
+				elif e.get("crate", -1) != -1:
+					_crate_squash[e.crate] = Vector2(1.3, 0.7)
 				else:
 					_squash[id] = Vector2(1.45, 0.6) # той, хто впав, присідає разом із краєм
 				if e.target != -1:
@@ -209,6 +239,11 @@ func on_events(events: Array[Dictionary]) -> void:
 					_squash[e.target] = Vector2(0.7, 1.4)
 				elif e.kettlebell:
 					_bell_squash = Vector2(0.75, 1.3)
+			"crate_land":
+				var kc := clampf(float(e.speed) / 400.0, 0.15, 1.0)
+				_crate_squash[e.index] = Vector2(1.0 + 0.25 * kc, 1.0 - 0.22 * kc)
+			"crate_return":
+				_crate_squash[e.index] = Vector2(0.7, 1.3)
 			"dash":
 				_squash[id] = Vector2(1.5, 0.68) # витягується вздовж ривка
 				_dash_lines.append({"id": id, "dir": int(e.dir), "life": DASH_LINES_LIFE})
@@ -267,6 +302,15 @@ func _process(delta: float) -> void:
 	var k :=minf(1.0, delta * SEESAW_TILT_SPEED)
 	for i in _seesaw_tilt.size():
 		_seesaw_tilt[i] = lerpf(_seesaw_tilt[i], float(sim.seesaw_down[i]), k)
+	var kp := minf(1.0, delta * PLATE_PRESS_SPEED)
+	for i in _plate_anim.size():
+		_plate_anim[i] = lerpf(_plate_anim[i], 1.0 if sim.plate_down[i] else 0.0, kp)
+	for i in _door_anim.size():
+		_door_anim[i] = move_toward(_door_anim[i], 1.0 if sim.door_open[i] else 0.0, DOOR_ANIM_SPEED * delta)
+	for i in _crate_squash.size():
+		var cf := (Vector2.ONE - _crate_squash[i]) * 320.0 - _crate_squash_vel[i] * 18.0
+		_crate_squash_vel[i] += cf * delta
+		_crate_squash[i] += _crate_squash_vel[i] * delta
 	_update_rig(delta)
 	queue_redraw()
 	_front.queue_redraw()
@@ -291,8 +335,11 @@ func _draw() -> void:
 	_draw_zones()
 	_draw_seesaws()
 	_draw_tiles()
+	_draw_doors()
+	_draw_plates()
 	_draw_exit()
 	_draw_stars()
+	_draw_crates()
 	if sim.bell.holder == -1:
 		_draw_bell()
 	_draw_dash_fx()
@@ -335,14 +382,14 @@ func _draw_tiles() -> void:
 
 	for ty in range(y0, y1 + 1):
 		for tx in range(x0, x1 + 1):
-			if not level.solid_at(tx, ty) or _is_pivot(tx, ty):
+			if not level.solid_at(tx, ty) or _is_pivot(tx, ty) or level.door_at(tx, ty):
 				continue
 			var pos := Vector2(tx * TILE, ty * TILE)
 			if level.poster_at(tx, ty):
 				_draw_poster(pos, ty)
 				continue
 			var exposed_top := not level.solid_at(tx, ty - 1) or level.poster_at(tx, ty - 1) \
-					or _is_pivot(tx, ty - 1)
+					or _is_pivot(tx, ty - 1) or level.door_at(tx, ty - 1)
 			draw_rect(Rect2(pos, Vector2(TILE, TILE)), COLOR_TILE if exposed_top else COLOR_TILE_DARK)
 			if exposed_top:
 				draw_rect(Rect2(pos, Vector2(TILE, 1.0)), COLOR_EDGE)
@@ -397,6 +444,106 @@ func _draw_seesaws() -> void:
 		var pa := Vector2(span.x, center_y + slope * (span.x - pivot_x))
 		var pb := Vector2(span.y, center_y + slope * (span.y - pivot_x))
 		draw_line(pa - n * 0.8, pb - n * 0.8, Color(COLOR_STAR, 0.25 + 0.45 * pulse), 1.6, true)
+
+
+## Плита-кнопка: низький постамент на підлозі клітинки, подушка, що опускається, і лампочка кольору
+## літери (натиснута — світиться). Плита «на один раз» має замок: відчинений, поки не спрацювала,
+## і замкнений, світлий — коли зафіксувалась назавжди.
+func _draw_plates() -> void:
+	for i in sim.level.plates.size():
+		var pl: Dictionary = sim.level.plates[i]
+		var cell: Vector2i = pl.cell
+		var c: Color = LETTER_COLORS[int(pl.letter)]
+		var t := _plate_anim[i]
+		var floor_y := (cell.y + 1) * TILE
+		var x0 := cell.x * TILE + 1.5
+		var w := TILE - 3.0
+		# Постамент
+		draw_rect(Rect2(x0 - 0.5, floor_y - 1.2, w + 1.0, 1.2), UiTokens.BG_300)
+		# Подушка: опускається при натисканні
+		var pad_h := lerpf(PLATE_PAD_UP, PLATE_PAD_DOWN, t)
+		var pad := Rect2(x0 + 1.0, floor_y - 1.2 - pad_h, w - 2.0, pad_h)
+		draw_rect(pad, UiTokens.BG_200.lerp(c, 0.25))
+		draw_rect(Rect2(pad.position, Vector2(pad.size.x, 0.6)), Color(c, 0.5 + 0.5 * t))
+		# Лампочка: тьмяна, коли відпущена, яскраве сяйво, коли натиснута
+		var lamp := Vector2(cell.x * TILE + TILE / 2.0, pad.position.y - 1.2)
+		var lit := Atmosphere.hdr(c, PLATE_GLOW)
+		draw_circle(lamp, 4.5, Color(c, 0.1 + 0.2 * t), true, -1.0, true)
+		draw_circle(lamp, 1.8, c.darkened(0.55).lerp(lit, t), true, -1.0, true)
+		if pl.latch:
+			_draw_latch_lock(Vector2(x0 + w - 2.0, pad.position.y - 2.5), c, sim.plate_latched[i])
+
+
+## Замочок плити «на один раз»: дужка відкрита — ще не спрацювала, закрита й світиться — назавжди.
+func _draw_latch_lock(pos: Vector2, c: Color, locked: bool) -> void:
+	var body_c := Atmosphere.hdr(c, PLATE_GLOW) if locked else c.darkened(0.3)
+	var shackle_y := pos.y - 1.6 if locked else pos.y - 2.6
+	var shackle_x := pos.x if locked else pos.x + 0.9
+	draw_arc(Vector2(shackle_x, shackle_y), 1.1, PI, TAU, 10, body_c, 0.6, true)
+	draw_line(Vector2(shackle_x - 1.1, shackle_y), Vector2(shackle_x - 1.1, pos.y - 0.6), body_c, 0.6, true)
+	if locked:
+		draw_line(Vector2(shackle_x + 1.1, shackle_y), Vector2(shackle_x + 1.1, pos.y - 0.6), body_c, 0.6, true)
+	draw_rect(Rect2(pos.x - 1.6, pos.y - 0.8, 3.2, 2.4), body_c)
+
+
+## Двері: ґрати кольору літери під балкою з лампочкою. Відчиняючись, ґрати плавно ховаються вгору
+## (лише рендер, у Sim двері відчиняються миттєво); відчинені — лишається тьмяна рамка прорізу.
+func _draw_doors() -> void:
+	for i in sim.level.doors.size():
+		var d: Dictionary = sim.level.doors[i]
+		var c: Color = LETTER_COLORS[int(d.letter)]
+		var rect := Rect2(int(d.x) * TILE, int(d.y0) * TILE, TILE, int(d.h) * TILE)
+		var t := _door_anim[i]
+		var closed_h := rect.size.y * (1.0 - t)
+		# Тло прорізу: зачинені — завіса кольору літери, відчинені — ледь помітна
+		draw_rect(Rect2(rect.position, Vector2(rect.size.x, closed_h)), Color(c.darkened(0.5), 0.55))
+		draw_rect(rect, Color(c, 0.05 + 0.05 * t))
+		# Бокові стійки
+		draw_rect(Rect2(rect.position, Vector2(1.5, rect.size.y)), UiTokens.BG_300)
+		draw_rect(Rect2(rect.end.x - 1.5, rect.position.y, 1.5, rect.size.y), UiTokens.BG_300)
+		# Ґрати: три прути з гострими кінцями, ховаються вгору
+		if closed_h > 0.5:
+			for k in 3:
+				var x := rect.position.x + rect.size.x * (k + 1) / 4.0
+				var bottom := rect.position.y + closed_h
+				draw_line(Vector2(x, rect.position.y), Vector2(x, bottom - 1.0), c, 1.2, true)
+				draw_colored_polygon(PackedVector2Array([Vector2(x - 1.0, bottom - 1.5), Vector2(x + 1.0, bottom - 1.5),
+						Vector2(x, bottom)]), c)
+			draw_rect(Rect2(rect.position.x + 1.5, rect.position.y + closed_h - 3.0, rect.size.x - 3.0, 0.8),
+					Color(c, 0.9))
+		# Балка з лампочкою: світиться, коли двері відчинені
+		draw_rect(Rect2(rect.position.x, rect.position.y, rect.size.x, 2.0), UiTokens.BG_300)
+		draw_rect(Rect2(rect.position.x, rect.position.y + 2.0, rect.size.x, 0.5), Color(c, 0.6))
+		var lamp := Vector2(rect.get_center().x, rect.position.y + 1.0)
+		draw_circle(lamp, 0.9, c.darkened(0.5).lerp(Atmosphere.hdr(c, PLATE_GLOW), t), true, -1.0, true)
+
+
+## Ящик: дерев'яні дошки з діагональною розпоркою й бурштиновою кромкою, як у платформ.
+func _draw_crates() -> void:
+	var it := Engine.get_physics_interpolation_fraction()
+	for i in sim.crates.size():
+		var c := sim.crates[i]
+		var pos := Vector2(lerpf(c.prev_x, c.x, it), lerpf(c.prev_y, c.y, it))
+		var s := _crate_squash[i]
+		var base := pos + Vector2(c.w / 2, c.h)
+		# Тінь
+		draw_set_transform(base, 0.0, Vector2(s.x, 0.3))
+		draw_circle(Vector2.ZERO, c.w * 0.55, Color(0, 0, 0, 0.35), true, -1.0, true)
+		draw_set_transform(base, 0.0, s)
+		var r := Rect2(-c.w / 2, -c.h, c.w, c.h)
+		draw_rect(r, COLOR_CRATE)
+		# Дошки: горизонтальні щілини
+		for k in range(1, 3):
+			draw_rect(Rect2(r.position.x + 1.5, r.position.y + c.h * k / 3.0 - 0.3, c.w - 3.0, 0.6), COLOR_CRATE_DARK)
+		# Рамка й розпорка
+		draw_rect(r.grow(-0.75), COLOR_PLANK_DARK, false, 1.5)
+		draw_line(Vector2(r.position.x + 1.5, r.end.y - 1.5), Vector2(r.end.x - 1.5, r.position.y + 1.5),
+				COLOR_PLANK_DARK, 1.6, true)
+		# Кромка: світла бурштинова зверху, як у платформ
+		draw_rect(Rect2(r.position, Vector2(c.w, 1.0)), COLOR_EDGE)
+		draw_rect(Rect2(r.position + Vector2(0, 1.0), Vector2(c.w, 1.0)), Color(COLOR_EDGE, 0.25))
+		draw_rect(r, Color(COLOR_CRATE_DARK, 0.9), false, 0.5)
+		draw_set_transform(Vector2.ZERO)
 
 
 ## Спалах «впіймав ритм»: кільце, що розходиться, і промені.

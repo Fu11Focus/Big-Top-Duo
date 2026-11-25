@@ -47,6 +47,16 @@ const RING_LIFE := 0.4
 ## Найбільший радіус кільця-спалаху, од.
 const RING_RADIUS := 22.0
 
+# --- Об'єкти світу (P3) ---
+
+## З якої висоти падіння (пів тайла) ящик здіймає пил.
+const CRATE_DUST_DROP := 8.0
+## Скільки клубів пилу від ящика, що впав на повній швидкості.
+const CRATE_DUST_PUFFS := 8
+## Скільки іскор від натиснутої плити і від плити «на один раз», що зафіксувалась.
+const PLATE_SPARKS := 6
+const PLATE_SPARKS_LATCH := 14
+
 # --- Конфеті ---
 
 ## Скільки конфеті вистрілює кожна з двох гармат при виконаному номері.
@@ -156,6 +166,19 @@ func on_events(events: Array[Dictionary]) -> void:
 				if e.get("drop", 0.0) >= TILE:
 					var bell := sim.bell
 					_dust(Vector2(bell.x + bell.w / 2, bell.y + bell.h), 6, 0.8, bell.w)
+			"crate_land":
+				if e.get("drop", 0.0) >= CRATE_DUST_DROP:
+					var crate: Sim.Crate = sim.crates[e.index]
+					var kc := clampf(float(e.speed) / DUST_FULL_SPEED, 0.3, 1.0)
+					_dust(Vector2(crate.x + crate.w / 2, crate.bottom()), roundi(CRATE_DUST_PUFFS * kc), kc, crate.w)
+			"plate_down", "plate_latch":
+				var cell: Vector2i = sim.level.plates[e.index].cell
+				var spot := Vector2((cell.x + 0.5) * TILE, (cell.y + 1) * TILE - 3.0)
+				var pc: Color = WorldView.LETTER_COLORS[int(e.letter)]
+				var latch: bool = e.type == "plate_latch"
+				_sparks(spot, PLATE_SPARKS_LATCH if latch else PLATE_SPARKS, pc, latch)
+				if latch:
+					_rings.append({"pos": spot, "life": RING_LIFE, "color": pc})
 
 
 func _feet(p: Sim.Player) -> Vector2:

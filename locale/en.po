@@ -74,5 +74,11 @@ msgstr "The Kettlebell"
 msgid "room.whip.title"
 msgstr "The Whip"
 
+msgid "room.plate.title"
+msgstr "Pressure Plate"
+
+msgid "room.two_plates.title"
+msgstr "Two Plates"
+
 msgid "room.sandbox.title"
 msgstr "Sandbox"

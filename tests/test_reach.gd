@@ -56,6 +56,17 @@ const EXPECT := {
 	"pyramid_bell.ledge": 5,
 	"pyramid_jump_bell.height": 5.7,
 	"pyramid_jump_bell.ledge": 5,
+	# Ящик (P3) — опора рівно в тайл (гиря 14/16 тайла), тож усе з ящика трохи вище, ніж з гирі
+	"light_crate.height": 4.4,
+	"light_crate.ledge": 4,
+	"heavy_crate.height": 3.3,
+	"heavy_crate.ledge": 3,
+	"heavy_carry_crate.height": 2.4,
+	"heavy_carry_crate.ledge": 2,
+	"pyramid_crate.height": 5.6,
+	"pyramid_crate.ledge": 5,
+	"pyramid_jump_crate.height": 5.8,
+	"pyramid_jump_crate.ledge": 5,
 	# 6. Удар пузом
 	"bump.ground.height": 3.4,
 	"bump.ground.dist": 11.7,
@@ -95,6 +106,8 @@ const EXPECT := {
 	"run.light": 8.2,
 	"push.light_pushes_heavy": 0.4,
 	"push.heavy_pushes_light": 5.2,
+	"push.heavy_pushes_crate": 2.75,
+	"push.light_pushes_crate": 0.4,
 	# 10. Підкидна дошка (висоти від підлоги; цикл — номер підкидання цього героя)
 	"seesaw.jump_on.heavy": 2.0,
 	"seesaw.jump_on.heavy_timed": 2.8,
@@ -173,7 +186,7 @@ func _group_jumps() -> void:
 
 
 func _group_stacks() -> void:
-	print("\n## 3–5. Стоси (носіння, піраміда, гиря)")
+	print("\n## 3–5. Стоси (носіння, піраміда, гиря, ящик)")
 	var rows := [
 		[S_HEAVY_CARRY, "heavy_carry", "Важкий з легким на голові: стрибок важкого"],
 		[S_LIGHT_CARRY, "light_carry", "Легкий з важким на голові: стрибок легкого"],
@@ -184,6 +197,11 @@ func _group_stacks() -> void:
 		[S_HEAVY_CARRY_BELL, "heavy_carry_bell", "Важкий на гирі з легким на голові: стрибок важкого"],
 		[S_PYRAMID_BELL, "pyramid_bell", "Піраміда на гирі: важкий на гирі, легкий стрибає з його голови"],
 		[S_PYRAMID_JUMP_BELL, "pyramid_jump_bell", "Піраміда в стрибку з гирі"],
+		[S_LIGHT_CRATE, "light_crate", "Легкий з ящика"],
+		[S_HEAVY_CRATE, "heavy_crate", "Важкий з ящика"],
+		[S_HEAVY_CARRY_CRATE, "heavy_carry_crate", "Важкий на ящику з легким на голові: стрибок важкого"],
+		[S_PYRAMID_CRATE, "pyramid_crate", "Піраміда на ящику: важкий на ящику, легкий стрибає з його голови"],
+		[S_PYRAMID_JUMP_CRATE, "pyramid_jump_crate", "Піраміда в стрибку з ящика"],
 	]
 	for r in rows:
 		_row(r[1] + ".height", r[2] + " — висота", _stack_height(r[0]))
@@ -262,6 +280,8 @@ func _group_passive() -> void:
 	_row("run.light", "Біг легкого, тайлів/с", _run_speed(1))
 	_row("push.light_pushes_heavy", "Легкий пхає важкого, тайлів/с", _push_speed(1))
 	_row("push.heavy_pushes_light", "Важкий штовхає легкого, тайлів/с", _push_speed(0))
+	_row("push.heavy_pushes_crate", "Важкий штовхає ящик, тайлів/с", _push_crate_speed(0))
+	_row("push.light_pushes_crate", "Легкий зсуває ящик, тайлів/с", _push_crate_speed(1))
 
 
 # --- Карти й допоміжне ----------------------------------------------------
@@ -353,12 +373,14 @@ func _tiles(units: float) -> float:
 # --- 1–5. Стрибки й стоси ------------------------------------------------------
 
 enum {S_LIGHT, S_HEAVY, S_HEAVY_BELL_HANDS, S_HEAVY_CARRY, S_LIGHT_CARRY, S_PYRAMID, S_PYRAMID_JUMP,
-		S_LIGHT_BELL, S_HEAVY_BELL, S_HEAVY_CARRY_BELL, S_PYRAMID_BELL, S_PYRAMID_JUMP_BELL}
+		S_LIGHT_BELL, S_HEAVY_BELL, S_HEAVY_CARRY_BELL, S_PYRAMID_BELL, S_PYRAMID_JUMP_BELL,
+		S_LIGHT_CRATE, S_HEAVY_CRATE, S_HEAVY_CARRY_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE}
 
 const BELL_STACKS := [S_LIGHT_BELL, S_HEAVY_BELL, S_HEAVY_CARRY_BELL, S_PYRAMID_BELL, S_PYRAMID_JUMP_BELL]
+const CRATE_STACKS := [S_LIGHT_CRATE, S_HEAVY_CRATE, S_HEAVY_CARRY_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE]
 const LIGHT_JUMPS := [S_LIGHT, S_LIGHT_CARRY, S_PYRAMID, S_PYRAMID_JUMP, S_LIGHT_BELL, S_PYRAMID_BELL,
-		S_PYRAMID_JUMP_BELL]
-const TIMED_STACKS := [S_PYRAMID_JUMP, S_PYRAMID_JUMP_BELL]
+		S_PYRAMID_JUMP_BELL, S_LIGHT_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE]
+const TIMED_STACKS := [S_PYRAMID_JUMP, S_PYRAMID_JUMP_BELL, S_PYRAMID_JUMP_CRATE]
 
 
 ## Стос притиснутий правим краєм до x = WALL·T (там стіна уступу, якщо ledge_h > 0).
@@ -370,6 +392,8 @@ func _stack_sim(kind: int, ledge_h: int) -> Sim:
 		bell_cell = Vector2i(WALL - 1, F - 1)
 	elif kind == S_HEAVY_BELL_HANDS:
 		bell_cell = Vector2i(-1, -1)
+	if kind in CRATE_STACKS:
+		_put_char(g, WALL - 1, F - 1, "O") # ящик притиснутий до стіни уступу
 	var w := _make(g, bell_cell)
 	var heavy := w.players[0]
 	var light := w.players[1]
@@ -378,12 +402,15 @@ func _stack_sim(kind: int, ledge_h: int) -> Sim:
 	if kind in BELL_STACKS:
 		right = w.bell.x + w.bell.w
 		bottom = w.bell.y
+	elif kind in CRATE_STACKS:
+		right = w.crates[0].x + w.crates[0].w
+		bottom = w.crates[0].y
 	match kind:
-		S_LIGHT, S_LIGHT_BELL:
+		S_LIGHT, S_LIGHT_BELL, S_LIGHT_CRATE:
 			_place(heavy, 6 * T, FLOOR_Y)
 			_place(light, right - light.w, bottom)
 			_settle(w)
-		S_HEAVY, S_HEAVY_BELL, S_HEAVY_BELL_HANDS:
+		S_HEAVY, S_HEAVY_BELL, S_HEAVY_BELL_HANDS, S_HEAVY_CRATE:
 			_place(light, 6 * T, FLOOR_Y)
 			_place(heavy, right - heavy.w, bottom)
 			_settle(w)
@@ -847,6 +874,26 @@ func _push_speed(pusher: int) -> float:
 		inp[pusher] = _in(1.0)
 		w.step(inp)
 	return _tiles(q.x - x0) / 3.0
+
+
+## Швидкість ящика, коли герой штовхає його з розбігу (за 3 с після розгону), тайлів/с.
+func _push_crate_speed(pusher: int) -> float:
+	var g := _grid()
+	_put_char(g, 12, F - 1, "O")
+	var w := _make(g)
+	var p := w.players[pusher]
+	_place(w.players[1 - pusher], 30 * T, FLOOR_Y)
+	_place(p, 12 * T - p.w - 0.5, FLOOR_Y)
+	_settle(w)
+	var c := w.crates[0]
+	var x0 := 0.0
+	for i in 240:
+		if i == 60:
+			x0 = c.x
+		var inp := [_in(), _in()]
+		inp[pusher] = _in(1.0)
+		w.step(inp)
+	return _tiles(c.x - x0) / 3.0
 
 
 # --- 10. Підкидна дошка ------------------------------------------------------------

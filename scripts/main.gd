@@ -171,6 +171,19 @@ func _feedback(events: Array[Dictionary]) -> void:
 				input.rumble_slot(Sim.HEAVY, 0.5, 0.15)
 			"dash":
 				input.rumble_slot(id, 0.25, 0.06) # легкий короткий «вжух»
+			"plate_down":
+				if id >= 0:
+					input.rumble_slot(id, 0.2, 0.06) # легкий «клац» плити під ногами
+			"plate_latch":
+				if id >= 0:
+					input.rumble_slot(id, 0.45, 0.12) # плита «на один раз» клацнула назавжди
+				_shake = maxf(_shake, 2.0)
+			"door_open":
+				input.rumble_slot(0, 0.12, 0.08)
+				input.rumble_slot(1, 0.12, 0.08)
+			"crate_land":
+				if e.drop >= BELL_SHAKE_DROP:
+					_shake = maxf(_shake, 2.0)
 			"whip":
 				input.rumble_slot(id, 0.4 if e.hit else 0.15, 0.08)
 				if e.target != -1:

@@ -144,6 +144,19 @@ const DASH_STEPS := 9     # скільки кроків триває (0.15 с): 
 const DASH_SPEED := DASH_DIST / (DASH_STEPS * STEP) # ≈267 од./с — вдвічі швидше за біг легкого.
                                                     # Після ривка швидкість гасне до бігової
 
+## Ящики (P3, docs/design/abilities.md): лише штовхаються й тягнуться батогом, не носяться.
+const CRATE_SIZE := 16.0           # ящик — рівно тайл: сходинка на 1 тайл, затуляє прірву на тайл
+const CRATE_GRAVITY := KETTLEBELL_GRAVITY   # падає, як гиря: важкий дерев'яний ящик
+const CRATE_MAX_FALL := KETTLEBELL_MAX_FALL
+const CRATE_FRICTION := 1200.0     # як швидко ящик зупиняється, ковзнувши по землі після батога
+const CRATE_WEIGHT := 2.0          # вага на підкидній дошці: як важкий і гиря
+## Яку частку заходу героя в ящик забирає ящик (решту героя відштовхує назад), як у поштовхах героїв.
+const CRATE_PUSH_SHARE_HEAVY := 0.5          # важкий штовхає ящик удвічі повільніше за біг (≈2.75 тайла/с)
+const CRATE_PUSH_SHARE_LIGHT := PUSH_SHARE_HEAVY # легкий ледь зсуває ящик, як і важкого (≈0.4 тайла/с)
+## Плити-кнопки: тіло натискає плиту, коли стоїть ногами в її клітинці й заходить на неї хоча б на
+## стільки (чверть тайла) — щоб плита не спрацьовувала від самого краєчка.
+const PLATE_MIN_OVERLAP := 4.0
+
 const EMPTY_INPUT := {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false,
 		"ability": false, "aim_digital": false, "dash": false}
 
@@ -160,6 +173,7 @@ class Body:
 	var prev_y := 0.0
 	var on_ground := false
 	var standing_on := -1 # id героя, на якому стоїть, або -1
+	var on_crate := -1    # індекс ящика, на якому стоїть, або -1
 	var air_top_y := 0.0  # найвища точка поточного польоту (для висоти падіння)
 	var launched := false  # летить після удару пузом або кидка: не гальмує в повітрі, рве афіші
 	## Політ від батога: за pull_n кроків долітає до легкого (горизонталь наздоганяє розрахункову).
@@ -180,7 +194,17 @@ class Kettlebell extends Body:
 	var holder := -1
 
 	func to_array() -> Array:
-		return [x, y, vx, vy, on_ground, standing_on, air_top_y, holder, pull_n, pull_k, pull_x0, pull_dx]
+		return [x, y, vx, vy, on_ground, standing_on, on_crate, air_top_y, holder, pull_n, pull_k, pull_x0, pull_dx]
+
+
+## Ящик (P3). Падає, стоїть на тайлах, ящиках, гирі, краях дошки й головах героїв; герої штовхають
+## його збоку й стають на нього згори. home — звідки повертається, впавши в прірву.
+class Crate extends Body:
+	var home := Vector2.ZERO
+	var moved_x := 0.0 # зсув за поточний крок (поштовхи, батіг), щоб везти тих, хто стоїть зверху
+
+	func to_array() -> Array:
+		return [x, y, vx, vy, on_ground, standing_on, on_crate, air_top_y, pull_n, pull_k, pull_x0, pull_dx]
 
 
 class Player extends Body:
@@ -232,7 +256,7 @@ class Player extends Body:
 				seesaw_launch_y, seesaw_timed_rise, seesaw_memory, seesaw_chain, seesaw_bonus_ready,
 				prev_ability, whip_cd, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
-				prev_dash, dash_ready, dash_left, dash_dir, dash_fall]
+				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate]
 
 
 var level: LevelData
@@ -240,7 +264,9 @@ var tick := 0
 var players: Array[Player] = []
 ## Події останнього кроку: [{ "type": "jump"|"land"|"land_on_partner"|"fell"|"bump"|"throw"
 ## |"seesaw"|"seesaw_timed"|"poster_broken"|"star"|"exit_open"|"room_complete"
-## |"kettlebell_place"|"kettlebell_drop"|"kettlebell_blocked"|"kettlebell_pickup"|..., "id": int, ... }].
+## |"kettlebell_place"|"kettlebell_drop"|"kettlebell_blocked"|"kettlebell_pickup"
+## |"plate_down"|"plate_up"|"plate_latch"|"door_open"|"door_close"|"crate_land"|"crate_return"|...,
+## "id": int, ... }]. Подіям об'єктів світу id — герой, що натиснув плиту, або -1.
 ## Рендер і вібрація читають їх, але не змінюють стан.
 var events: Array[Dictionary] = []
 var star_taken: Array[bool] = [] # за індексом level.stars
@@ -249,6 +275,11 @@ var completed := false           # обидва дійшли до відчине
 var seesaw_down: Array[int] = []
 ## Гиря важкого (ADR-0007). На старті в руках важкого, якщо карта не кладе її символом W.
 var bell := Kettlebell.new()
+## Об'єкти світу (P3). Ящики — за індексом level.crate_cells, плити — level.plates, двері — level.doors.
+var crates: Array[Crate] = []
+var plate_down: Array[bool] = []    # плита натиснута (зокрема зафіксована «на один раз»)
+var plate_latched: Array[bool] = [] # плита «на один раз» уже спрацювала — натиснута назавжди
+var door_open: Array[bool] = []
 
 
 func _init(lvl: LevelData) -> void:
@@ -278,6 +309,27 @@ func _init(lvl: LevelData) -> void:
 	bell.prev_x = bell.x
 	bell.prev_y = bell.y
 	bell.air_top_y = bell.y
+	for c in lvl.crate_cells:
+		var crate := Crate.new()
+		crate.w = CRATE_SIZE
+		crate.h = CRATE_SIZE
+		crate.x = c.x * TILE + (TILE - crate.w) / 2
+		crate.y = (c.y + 1) * TILE - crate.h
+		crate.home = Vector2(crate.x, crate.y)
+		crate.prev_x = crate.x
+		crate.prev_y = crate.y
+		crate.air_top_y = crate.y
+		crates.append(crate)
+	for i in lvl.plates.size():
+		plate_down.append(false)
+		plate_latched.append(false)
+	for i in lvl.doors.size():
+		door_open.append(false)
+
+
+## Стан об'єктів світу для знімків детермінізму (тайли дверей — у level.tiles).
+func world_state() -> Array:
+	return [crates.map(func(c: Crate) -> Array: return c.to_array()), plate_down, plate_latched, door_open]
 
 
 func body_of(p: Player) -> Dictionary:
@@ -297,13 +349,18 @@ func step(inputs: Array) -> void:
 		p.firm = p.on_ground and (p.standing_on == -1 or players[p.standing_on].on_ground)
 	bell.prev_x = bell.x
 	bell.prev_y = bell.y
+	for c in crates:
+		c.prev_x = c.x
+		c.prev_y = c.y
+		c.moved_x = 0.0
 	for p in players:
 		var inp: Dictionary = inputs[p.id] if p.id < inputs.size() else EMPTY_INPUT
 		_apply_input(p, inp)
 	_apply_bumps()
 	_apply_actions()
 	_apply_abilities()
-	# Гиря рухається раніше за героїв: скинута в повітрі, вона встигає відлетіти з-під ніг важкого
+	# Ящики й гиря рухаються раніше за героїв: скинута в повітрі гиря встигає відлетіти з-під ніг важкого
+	_move_crates()
 	_move_bell()
 	for p in players:
 		_move(p)
@@ -313,7 +370,10 @@ func step(inputs: Array) -> void:
 		# Фактичний зсув за крок з усіма поштовхами (його читають гиря на голові й наступний крок)
 		p.moved_x = p.x - p.prev_x
 	_bell_follow()
+	_crates_follow()
 	_check_bell_fall()
+	_check_crates_fall()
+	_update_plates_and_doors()
 	_check_goals()
 	tick += 1
 
@@ -665,6 +725,9 @@ func _bell_fits(x: float, y: float) -> bool:
 	for q in players:
 		if x < q.x + q.w and x + bell.w > q.x and y < q.bottom() and y + bell.h > q.y:
 			return false
+	for c in crates:
+		if x < c.x + c.w and x + bell.w > c.x and y < c.bottom() and y + bell.h > c.y:
+			return false
 	for i in level.seesaws.size():
 		var side := 1 - seesaw_down[i]
 		var e := seesaw_edge_span(i, side)
@@ -704,10 +767,14 @@ func _move_bell() -> void:
 		_move_x(bell, bell.vx * STEP)
 	bell.on_ground = false
 	bell.standing_on = -1
+	bell.on_crate = -1
 	_move_y(bell, bell.vy * STEP)
 	if bell.vy >= 0.0:
 		_bell_land_on_seesaw(prev_bottom)
-	if bell.vy >= 0.0 and not bell.on_ground and (not bell.pulled() or bell.pull_k >= bell.pull_n):
+	var arc_done := not bell.pulled() or bell.pull_k >= bell.pull_n
+	if bell.vy >= 0.0 and not bell.on_ground and arc_done:
+		_land_on_crates(bell, prev_bottom)
+	if bell.vy >= 0.0 and not bell.on_ground and arc_done:
 		_bell_land_on_players(prev_bottom)
 	if bell.pulled():
 		_pull_check_end(bell)
@@ -737,7 +804,7 @@ func _bell_land_on_seesaw(prev_bottom: float) -> void:
 			bell.vy = 0.0
 			bell.on_ground = true
 			var drop := bell.y - bell.air_top_y
-			if drop >= SEESAW_MIN_DROP:
+			if drop >= SEESAW_MIN_DROP and not _crate_on_low_edge(i):
 				_flip_seesaw(i, bell, drop)
 			return
 
@@ -870,10 +937,16 @@ func _whip(p: Player) -> void:
 				break
 		if target == null and bell.holder == -1 and _point_near(pt, bell):
 			target = bell
+		if target == null:
+			for c in crates:
+				if not c.pulled() and _point_near(pt, c):
+					target = c
+					break
 		if target != null:
 			break
 	events.append({"type": "whip", "id": p.id, "hit": target != null, "target": target_id,
-			"kettlebell": target == bell, "from": from, "to": to, "dir": dir})
+			"kettlebell": target == bell, "crate": crates.find(target) if target is Crate else -1,
+			"from": from, "to": to, "dir": dir})
 	if target != null:
 		_start_pull(p, target)
 
@@ -903,7 +976,13 @@ func _point_near(pt: Vector2, b: Body) -> bool:
 func _start_pull(p: Player, t: Body) -> void:
 	var land := _pull_landing(p, t)
 	var n := roundi(WHIP_PULL_TIME / STEP)
-	var g: float = KETTLEBELL_GRAVITY if t == bell else float(body_of(t as Player).gravity)
+	var g: float
+	if t == bell:
+		g = KETTLEBELL_GRAVITY
+	elif t is Crate:
+		g = CRATE_GRAVITY
+	else:
+		g = float(body_of(t as Player).gravity)
 	t.pull_n = n
 	t.pull_k = 0
 	t.pull_x0 = t.x
@@ -915,6 +994,7 @@ func _start_pull(p: Player, t: Body) -> void:
 	t.vx = t.pull_dx / (n * STEP)
 	t.on_ground = false
 	t.standing_on = -1
+	t.on_crate = -1
 	t.launched = false
 	t.air_top_y = t.y
 	if t is Player:
@@ -947,10 +1027,16 @@ func _landing_ok(t: Body, x: float, bottom: float, need_support: bool) -> bool:
 	if t != bell and _bell_solid() and x < bell.x + bell.w and x + t.w > bell.x \
 			and y < bell.bottom() and bottom > bell.y:
 		return false
+	for c in crates:
+		if c != t and not c.pulled() and x < c.x + c.w and x + t.w > c.x and y < c.bottom() and bottom > c.y:
+			return false
 	if not need_support:
 		return true
 	if _box_hits_tile(x, bottom + 0.01, t.w, 1.0):
 		return true
+	for c in crates:
+		if c != t and not c.pulled() and x < c.x + c.w and x + t.w > c.x and absf(c.y - bottom) < 0.5:
+			return true
 	return t != bell and _bell_solid() and x < bell.x + bell.w and x + t.w > bell.x \
 			and absf(bell.y - bottom) < 0.5
 
@@ -1130,6 +1216,7 @@ func _move(p: Player) -> void:
 	else:
 		_move_x(p, p.vx * STEP + carry)
 	_push_out_of_bell(p, start_x)
+	_push_crates(p, start_x)
 	p.moved_x = p.x - start_x
 
 	var fall_speed := p.vy
@@ -1138,15 +1225,20 @@ func _move(p: Player) -> void:
 	var prev_top := p.y
 	p.on_ground = false
 	p.standing_on = -1
+	p.on_crate = -1
 	_move_y(p, p.vy * STEP)
 	if p.vy < 0.0 or p.y < prev_top:
 		_bell_ceiling(p, prev_top)
+		_crate_ceilings(p, prev_top)
 	if p.y < prev_top:
 		_lift_bell(p)
+		_lift_crates(p)
 	if p.vy >= 0.0:
 		_land_on_seesaw(p, prev_bottom)
 	if p.vy >= 0.0 and not p.on_ground:
 		_land_on_bell(p, prev_bottom)
+	if p.vy >= 0.0 and not p.on_ground:
+		_land_on_crates(p, prev_bottom)
 	# Летячи від батога, не стає напарнику на голову посеред дуги (дуга проходить над легким)
 	if p.vy >= 0.0 and not p.on_ground and (not p.pulled() or p.pull_k >= p.pull_n):
 		_land_on_partner(p, prev_bottom)
@@ -1188,6 +1280,420 @@ func _land_on_partner(p: Player, prev_bottom: float) -> void:
 			p.on_ground = true
 			p.standing_on = q.id
 			return
+
+
+# --- Ящики, плити-кнопки й двері (P3) ------------------------------------------
+
+## Порядок руху ящиків: спершу нижні (так верхній у стосі стає на вже зрушений нижній),
+## за рівної висоти — за індексом. Детерміновано.
+func _crate_order() -> Array[int]:
+	var order: Array[int] = []
+	for i in crates.size():
+		order.append(i)
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var ba := crates[a].bottom()
+		var bb := crates[b].bottom()
+		return ba > bb if ba != bb else a < b)
+	return order
+
+
+func _move_crates() -> void:
+	for i in _crate_order():
+		_move_crate(i)
+
+
+## Рух ящика: як у гирі — ковзання після батога, гравітація, приземлення на тайли, край дошки,
+## інші ящики, гирю й голови героїв.
+func _move_crate(i: int) -> void:
+	var c := crates[i]
+	var was_on_ground := c.on_ground
+	var fall_speed := c.vy
+	var prev_bottom := c.bottom()
+	var start_x := c.x
+	if c.pulled():
+		_pull_step_x(c)
+	elif c.vx != 0.0:
+		if c.on_ground:
+			c.vx = move_toward(c.vx, 0.0, CRATE_FRICTION * STEP)
+		_move_x(c, c.vx * STEP)
+		_crate_stop_at_props(c, start_x)
+	c.moved_x += c.x - start_x
+	c.on_ground = false
+	c.standing_on = -1
+	c.on_crate = -1
+	_move_y(c, c.vy * STEP)
+	if c.vy >= 0.0:
+		_crate_land_on_seesaw(c, prev_bottom)
+	var arc_done := not c.pulled() or c.pull_k >= c.pull_n
+	if c.vy >= 0.0 and not c.on_ground and arc_done:
+		_land_on_crates(c, prev_bottom)
+	if c.vy >= 0.0 and not c.on_ground and arc_done:
+		_crate_land_on_bell(c, prev_bottom)
+	if c.vy >= 0.0 and not c.on_ground and arc_done:
+		_crate_land_on_players(c, prev_bottom)
+	if c.pulled():
+		_pull_check_end(c)
+	if c.on_ground:
+		if not was_on_ground:
+			events.append({"type": "crate_land", "id": -1, "index": i, "speed": fall_speed,
+					"drop": c.y - c.air_top_y})
+		c.air_top_y = c.y
+	else:
+		c.air_top_y = minf(c.air_top_y, c.y)
+	if c.pulled():
+		c.vy += CRATE_GRAVITY * STEP
+	else:
+		c.vy = minf(c.vy + CRATE_GRAVITY * STEP, CRATE_MAX_FALL)
+
+
+## Ящик, що ковзає після батога, упирається в інші ящики й гирю, як у стіну.
+func _crate_stop_at_props(c: Crate, start_x: float) -> void:
+	var others: Array[Body] = []
+	for o in crates:
+		if o != c and not o.pulled():
+			others.append(o)
+	if _bell_solid():
+		others.append(bell)
+	for o in others:
+		if not _boxes_overlap(c, o, 0.5):
+			continue
+		if start_x + c.w <= o.x + 0.5:
+			c.x = o.x - c.w
+		elif start_x >= o.x + o.w - 0.5:
+			c.x = o.x + o.w
+		c.vx = 0.0
+
+
+func _boxes_overlap(a: Body, b: Body, margin_y: float) -> bool:
+	return a.x + a.w > b.x + 0.01 and a.x < b.x + b.w - 0.01 \
+			and a.bottom() > b.y + margin_y and a.y < b.bottom() - margin_y
+
+
+## Згори ящик — підлога для героя, гирі чи іншого ящика (b). Не стає на ящик, що їде в нього
+## на голові чи стоїть на ньому самому.
+func _land_on_crates(b: Body, prev_bottom: float) -> void:
+	var pid := (b as Player).id if b is Player else -1
+	var self_i := crates.find(b) if b is Crate else -1
+	for i in crates.size():
+		var c := crates[i]
+		if i == self_i or c.pulled() or (pid != -1 and c.standing_on == pid) \
+				or (self_i != -1 and c.on_crate == self_i):
+			continue
+		if b.x + b.w <= c.x or b.x >= c.x + c.w:
+			continue
+		# Був над верхом ящика на початку кроку (з урахуванням його руху) і перетнув його
+		if prev_bottom <= maxf(c.y, c.prev_y) + 0.5 and b.bottom() >= c.y:
+			b.y = c.y - b.h
+			b.vy = 0.0
+			b.on_ground = true
+			b.on_crate = i
+			return
+
+
+func _crate_land_on_bell(c: Crate, prev_bottom: float) -> void:
+	if not _bell_solid() or c.x + c.w <= bell.x or c.x >= bell.x + bell.w:
+		return
+	if prev_bottom <= bell.y + 0.5 and c.bottom() >= bell.y:
+		c.y = bell.y - c.h
+		c.vy = 0.0
+		c.on_ground = true
+
+
+## Ящик падає на героя — стає йому на голову і їде з ним (як гиря).
+func _crate_land_on_players(c: Crate, prev_bottom: float) -> void:
+	for q in players:
+		var over_now := c.x + c.w > q.x and c.x < q.x + q.w
+		var over_before := c.x + c.w > q.prev_x and c.x < q.prev_x + q.w
+		if not over_now and not over_before:
+			continue
+		if prev_bottom <= maxf(q.y, q.prev_y) + 0.5 and c.bottom() >= q.y:
+			c.y = q.y - c.h
+			c.vy = 0.0
+			c.on_ground = true
+			c.standing_on = q.id
+			return
+
+
+## Ящик стає на піднятий край дошки згори; з висоти SEESAW_MIN_DROP+ перекидає її (вага CRATE_WEIGHT).
+func _crate_land_on_seesaw(c: Crate, prev_bottom: float) -> void:
+	for i in level.seesaws.size():
+		var side := 1 - seesaw_down[i]
+		if not _over_edge(c, i, side):
+			continue
+		var top := seesaw_edge_top(i, side)
+		if prev_bottom <= top + 0.5 and c.bottom() >= top - 0.01:
+			c.y = top - c.h
+			c.vy = 0.0
+			c.on_ground = true
+			var drop := c.y - c.air_top_y
+			if drop >= SEESAW_MIN_DROP and not _bell_on_edge(i, seesaw_down[i], seesaw_low_top(i)) \
+					and not _crate_on_low_edge(i):
+				_flip_seesaw(i, c, drop)
+			return
+
+
+## Чи лежить ящик на краю side дошки i на висоті top.
+func _crate_on_edge(c: Crate, i: int, side: int, top: float) -> bool:
+	return not c.pulled() and _over_edge(c, i, side) and not _over_pivot(c, i) \
+			and absf(c.bottom() - top) < 0.5
+
+
+## Ящик на нижньому краю тримає його, як гиря: дошка не перекидається.
+func _crate_on_low_edge(i: int) -> bool:
+	for c in crates:
+		if _crate_on_edge(c, i, seesaw_down[i], seesaw_low_top(i)):
+			return true
+	return false
+
+
+## Ящик збоку від героя. Важкий на землі штовхає його (ящик забирає CRATE_PUSH_SHARE_HEAVY заходу),
+## легкий ледь зсуває. У повітрі, у польоті (удар пузом, кидок, батіг), у ривку, а також коли
+## ящик сам падає, — він як стіна.
+func _push_crates(p: Player, start_x: float) -> void:
+	for i in crates.size():
+		var c := crates[i]
+		if c.pulled() or c.standing_on == p.id or not _boxes_overlap(p, c, 0.5):
+			continue
+		var dir := 0.0 # куди зсувати ящик
+		if start_x + p.w <= c.x + 0.5:
+			dir = 1.0
+		elif start_x >= c.x + c.w - 0.5:
+			dir = -1.0
+		else:
+			dir = 1.0 if p.x + p.w / 2 < c.x + c.w / 2 else -1.0
+		var overlap := p.x + p.w - c.x if dir > 0.0 else c.x + c.w - p.x
+		if overlap <= 0.0:
+			continue
+		var can_push := p.on_ground and c.on_ground and not p.launched and not p.pulled() \
+				and p.dash_left == 0 and p.held_by == -1
+		var moved := 0.0
+		if can_push:
+			var share := CRATE_PUSH_SHARE_HEAVY if p.body == HEAVY else CRATE_PUSH_SHARE_LIGHT
+			moved = absf(_push_crate(i, dir * overlap * share))
+		var rest := overlap - moved
+		if rest > 0.0:
+			_move_x(p, -dir * rest)
+		if not can_push:
+			p.vx = 0.0
+			p.launched = false
+
+
+## Зсуває ящик i на dx разом із тим, що стоїть на ньому. Крізь стіни й гирю не проходить; ящик
+## на шляху штовхає далі ланцюжком (якщо той стоїть на опорі). Повертає фактичний зсув.
+func _push_crate(i: int, dx: float, depth := 0) -> float:
+	var c := crates[i]
+	var x0 := c.x
+	_move_x(c, dx)
+	var dir := signf(dx)
+	for j in crates.size():
+		var o := crates[j]
+		if j == i or o.pulled() or o.on_crate == i or not _boxes_overlap(c, o, 0.5):
+			continue
+		var over := c.x + c.w - o.x if dir > 0.0 else o.x + o.w - c.x
+		if over <= 0.0:
+			continue
+		var pushed := 0.0
+		if o.on_ground and depth < crates.size():
+			pushed = absf(_push_crate(j, dir * over, depth + 1))
+		if over - pushed > 0.0:
+			c.x -= dir * (over - pushed)
+	if _bell_solid() and bell.on_crate != i and _boxes_overlap(c, bell, 0.5):
+		c.x = bell.x - c.w if dir > 0.0 else bell.x + bell.w
+	# Не відкочуємось назад далі, ніж стояли
+	c.x = maxf(c.x, x0) if dir > 0.0 else minf(c.x, x0)
+	var moved := c.x - x0
+	if moved == 0.0:
+		return 0.0
+	c.moved_x += moved
+	# Те, що стоїть на ящику, їде з ним (уперлося в стіну — лишається й далі падає саме)
+	for j in crates.size():
+		if crates[j].on_crate == i and not crates[j].pulled():
+			_push_crate(j, moved, depth + 1)
+	if _bell_solid() and bell.on_crate == i:
+		_move_x(bell, moved)
+	for q in players:
+		if q.on_ground and q.on_crate == i and q.held_by == -1:
+			_move_x(q, moved)
+	return moved
+
+
+## Знизу ящик — стеля (крім ящика, що стоїть у героя на голові: його він несе вгору).
+func _crate_ceilings(p: Player, prev_top: float) -> void:
+	for c in crates:
+		if c.pulled() or c.standing_on == p.id or p.x + p.w <= c.x or p.x >= c.x + c.w:
+			continue
+		if prev_top >= c.bottom() - 0.5 and p.y < c.bottom():
+			p.y = c.bottom()
+			p.vy = 0.0
+
+
+## Ящик на голові їде вгору разом із героєм (з усім, що стоїть на ньому); уперся в стелю — тепер
+## він стеля й для героя.
+func _lift_crates(p: Player) -> void:
+	for i in crates.size():
+		var c := crates[i]
+		if c.pulled() or c.standing_on != p.id:
+			continue
+		_lift_crate(i, p.y - c.h - c.y)
+		if p.y < c.bottom():
+			p.y = c.bottom()
+			p.vy = 0.0
+
+
+func _lift_crate(i: int, dy: float, depth := 0) -> void:
+	var c := crates[i]
+	var y0 := c.y
+	_move_y(c, dy)
+	var moved := c.y - y0
+	if moved == 0.0 or depth >= crates.size():
+		return
+	for j in crates.size():
+		if crates[j].on_crate == i and not crates[j].pulled():
+			_lift_crate(j, moved, depth + 1)
+	if _bell_solid() and bell.on_crate == i:
+		_move_y(bell, moved)
+
+
+## Після руху героїв: ящик на голові їде за тим, на кому стоїть.
+func _crates_follow() -> void:
+	for c in crates:
+		if c.standing_on == -1 or c.pulled():
+			continue
+		var q := players[c.standing_on]
+		var nx := c.x + q.moved_x
+		var ny := q.y - c.h
+		if not _box_hits_tile(nx, ny, c.w, c.h):
+			c.moved_x += nx - c.x
+			c.x = nx
+			c.y = ny
+		# Уперся (стіна, стеля), а герой пішов з-під нього — падає сам
+		if c.x + c.w <= q.x or c.x >= q.x + q.w:
+			c.standing_on = -1
+			c.on_ground = false
+
+
+## Ящик упав у прірву — повертається на стартову клітинку, щойно вона вільна.
+func _check_crates_fall() -> void:
+	var limit := level.height * TILE + FALL_MARGIN
+	for i in crates.size():
+		var c := crates[i]
+		if c.y <= limit:
+			continue
+		c.vx = 0.0
+		c.vy = 0.0
+		c.pull_n = 0
+		c.standing_on = -1
+		c.on_crate = -1
+		c.on_ground = false
+		if not _box_free(c.home.x, c.home.y, c.w, c.h, c):
+			c.y = limit + 1.0 # чекає під рівнем, доки старт не звільниться
+			continue
+		c.x = c.home.x
+		c.y = c.home.y
+		c.prev_x = c.x
+		c.prev_y = c.y
+		c.air_top_y = c.y
+		events.append({"type": "crate_return", "id": -1, "index": i})
+
+
+## Чи вільний прямокутник: без тайлів, героїв, гирі й інших ящиків (крім skip).
+func _box_free(x: float, y: float, w: float, h: float, skip: Body) -> bool:
+	if _box_hits_tile(x, y, w, h):
+		return false
+	var others: Array[Body] = []
+	others.assign(players)
+	if bell.holder == -1:
+		others.append(bell)
+	for c in crates:
+		others.append(c)
+	for o in others:
+		if o != skip and x < o.x + o.w and x + w > o.x and y < o.bottom() and y + h > o.y:
+			return false
+	return true
+
+
+## Хто натискає плиту i: id героя, -1 — гиря чи ящик, -2 — ніхто.
+func _plate_presser(i: int) -> int:
+	var cell: Vector2i = level.plates[i].cell
+	for p in players:
+		if p.held_by == -1 and _presses(p, cell):
+			return p.id
+	if _bell_solid() and _presses(bell, cell):
+		return -1
+	for c in crates:
+		if not c.pulled() and _presses(c, cell):
+			return -1
+	return -2
+
+
+## Тіло стоїть ногами в клітинці плити й заходить на неї хоча б на PLATE_MIN_OVERLAP.
+func _presses(b: Body, cell: Vector2i) -> bool:
+	if not b.on_ground or b.bottom() <= cell.y * TILE or b.bottom() > (cell.y + 1) * TILE + 0.5:
+		return false
+	var overlap := minf(b.x + b.w, (cell.x + 1) * TILE) - maxf(b.x, cell.x * TILE)
+	return overlap >= PLATE_MIN_OVERLAP
+
+
+## Чи натиснуті всі плити літери (двері без жодної плити не відчиняються).
+func letter_pressed(letter: int) -> bool:
+	var any := false
+	for i in level.plates.size():
+		if int(level.plates[i].letter) != letter:
+			continue
+		any = true
+		if not plate_down[i]:
+			return false
+	return any
+
+
+## Чи є в клітинках дверей d хтось чи щось (тоді вони не зачиняються: без розчавлювання).
+func door_occupied(d: int) -> bool:
+	var door: Dictionary = level.doors[d]
+	var x0: float = int(door.x) * TILE
+	var y0: float = int(door.y0) * TILE
+	var x1 := x0 + TILE
+	var y1: float = y0 + int(door.h) * TILE
+	var bodies: Array[Body] = []
+	bodies.assign(players)
+	if bell.holder == -1: # гиря в руках — частина важкого, двері зважають на нього самого
+		bodies.append(bell)
+	for c in crates:
+		bodies.append(c)
+	for b in bodies:
+		if b.x < x1 - 0.01 and b.x + b.w > x0 + 0.01 and b.y < y1 - 0.01 and b.bottom() > y0 + 0.01:
+			return true
+	return false
+
+
+## Після руху всіх: плити натискаються й відпускаються, двері відчиняються, коли натиснуті всі плити
+## їхньої літери, і зачиняються, щойно відпустили — але не на тому, хто стоїть у прорізі.
+## Нові тайли дверей діють з наступного кроку.
+func _update_plates_and_doors() -> void:
+	for i in level.plates.size():
+		var pl: Dictionary = level.plates[i]
+		var presser := _plate_presser(i)
+		var down := presser != -2 or plate_latched[i]
+		if down and not plate_down[i]:
+			var id := maxi(presser, -1)
+			if pl.latch:
+				plate_latched[i] = true
+				events.append({"type": "plate_latch", "id": id, "index": i, "letter": pl.letter})
+			else:
+				events.append({"type": "plate_down", "id": id, "index": i, "letter": pl.letter})
+		elif not down and plate_down[i]:
+			events.append({"type": "plate_up", "id": -1, "index": i, "letter": pl.letter})
+		plate_down[i] = down
+	for d in level.doors.size():
+		var letter: int = level.doors[d].letter
+		var want_open := letter_pressed(letter)
+		if want_open and not door_open[d]:
+			door_open[d] = true
+			level.set_door(d, false)
+			events.append({"type": "door_open", "id": -1, "index": d, "letter": letter})
+		elif not want_open and door_open[d] and not door_occupied(d):
+			door_open[d] = false
+			level.set_door(d, true)
+			events.append({"type": "door_close", "id": -1, "index": d, "letter": letter})
 
 
 # --- Підкидна дошка -------------------------------------------------------
@@ -1275,7 +1781,8 @@ func _land_on_seesaw(p: Player, prev_bottom: float) -> void:
 			p.on_ground = true
 			var drop := p.y - p.air_top_y
 			# Гиря на нижньому краю тримає його: дошка не перекидається, просто стаєш на піднятий
-			if drop >= SEESAW_MIN_DROP and not _bell_on_edge(i, seesaw_down[i], seesaw_low_top(i)):
+			if drop >= SEESAW_MIN_DROP and not _bell_on_edge(i, seesaw_down[i], seesaw_low_top(i)) \
+					and not _crate_on_low_edge(i):
 				_flip_seesaw(i, p, drop)
 			return
 
@@ -1293,15 +1800,25 @@ func _flip_seesaw(i: int, faller: Body, drop: float) -> void:
 	if _over_pivot(faller, i):
 		faller.x = pivot_x - faller.w if side == 0 else pivot_x + TILE
 	faller.y = low - faller.h
-	var faller_weight: float = KETTLEBELL_WEIGHT if faller == bell else float(body_of(faller as Player).weight)
-	var faller_id: int = -1 if faller == bell else (faller as Player).id
-	# Ланцюжок ритму: чи впіймав ритм той, хто впав, у своєму останньому підкиданні. Гиря й герой
+	var is_prop := not (faller is Player) # гиря чи ящик
+	var faller_weight: float
+	if faller == bell:
+		faller_weight = KETTLEBELL_WEIGHT
+	elif faller is Crate:
+		faller_weight = CRATE_WEIGHT
+	else:
+		faller_weight = float(body_of(faller as Player).weight)
+	var faller_id: int = -1 if is_prop else (faller as Player).id
+	# Ланцюжок ритму: чи впіймав ритм той, хто впав, у своєму останньому підкиданні. Гиря, ящик і герой
 	# без пам'яті (застрибнув з підлоги) — початок розгойдування, ланцюжок не рвуть.
-	var faller_in_rhythm: bool = faller == bell or (faller as Player).seesaw_memory <= 0.0 \
+	var faller_in_rhythm: bool = is_prop or (faller as Player).seesaw_memory <= 0.0 \
 			or (faller as Player).seesaw_chain
-	# Гиря, що лежала на тому самому піднятому краю, опускається разом із ним
+	# Гиря й ящики, що лежали на тому самому піднятому краю, опускаються разом із ним
 	if faller != bell and _bell_on_edge(i, side, high):
 		bell.y = low - bell.h
+	for c in crates:
+		if c != faller and _crate_on_edge(c, i, side, high):
+			c.y = low - c.h
 	var launched := false
 	for q in players:
 		if q == faller or q.held_by != -1:
@@ -1346,10 +1863,10 @@ func _flip_seesaw(i: int, faller: Body, drop: float) -> void:
 		q.air_top_y = q.y
 		launched = true
 		events.append({"type": "seesaw", "id": faller_id, "target": q.id, "rise": rise, "timed": early,
-				"board": i, "kettlebell": faller == bell})
+				"board": i, "kettlebell": faller == bell, "crate": crates.find(faller) if faller is Crate else -1})
 	if not launched:
 		events.append({"type": "seesaw", "id": faller_id, "target": -1, "rise": 0.0, "timed": false,
-				"board": i, "kettlebell": faller == bell})
+				"board": i, "kettlebell": faller == bell, "crate": crates.find(faller) if faller is Crate else -1})
 
 
 ## Після руху: того, хто стоїть зверху, тримаємо на голові напарника,

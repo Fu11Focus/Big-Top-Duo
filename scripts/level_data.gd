@@ -7,6 +7,10 @@ extends RefCounted
 ## S — підкидна дошка (ряд непарної довжини, базово SSSSS: посередині тверда опора, по боках краї;
 ## під дошкою має бути підлога), * — зірка (ціль номера), E — вихід, W — гиря важкого лежить тут на старті
 ## (без W гиря в руках важкого).
+## Об'єкти світу (P3): a–d — плита-кнопка (клітинка повітря над підлогою; натискає вага героя, гирі
+## чи ящика), A–D — двері (стовпчик тайлів, зачинені на старті; відчиняються, коли натиснуті ВСІ плити
+## тієї ж літери), O — ящик. Плити «на один раз» (фіксуються натиснутими назавжди) задає опис кімнати:
+## список літер latch у parse(), напр. ["b"] — усі плити b такі.
 ## На етапі 4 рівні будуватиме генератор.
 
 const TILE := 16
@@ -15,6 +19,11 @@ const EMPTY := 0
 const SOLID := 1
 ## Паперова стіна-афіша: тверда, але розривається, коли в неї влітає запущений герой.
 const POSTER := 2
+## Зачинені двері: тверді, як стіна. Відчинені — порожня клітинка (стан дверей міняє лише Sim).
+const DOOR := 3
+## Літери плит і дверей: індекс літери — «колір» зв'язку (плита a відчиняє двері A).
+const PLATE_CHARS := "abcd"
+const DOOR_CHARS := "ABCD"
 
 ## Зони вмінь (design/abilities.md). Клітинки зон — повітря, герой «у зоні», коли стоїть у ній ногами.
 const ZONE_NONE := 0
@@ -56,9 +65,17 @@ var exit_cells: Array[Vector2i] = []
 var seesaws: Array[Dictionary] = []
 ## Клітинка, де на старті лежить гиря важкого (W), або (-1, -1): тоді гиря в руках важкого.
 var kettlebell_cell := Vector2i(-1, -1)
+## Плити-кнопки: [{ "cell": Vector2i, "letter": 0..3, "latch": bool }] у порядку читання рядків.
+## Натиснутість — стан симуляції (Sim.plate_down, Sim.plate_latched).
+var plates: Array[Dictionary] = []
+## Двері: суцільні вертикальні групи тайлів однієї літери: [{ "letter", "x", "y0", "h" }] у тайлах,
+## по колонках зліва направо. Відчиненість — стан симуляції (Sim.door_open і тайли DOOR/EMPTY).
+var doors: Array[Dictionary] = []
+## Клітинки, де на старті стоять ящики (O), у порядку читання рядків.
+var crate_cells: Array[Vector2i] = []
 
 
-static func parse(rows: PackedStringArray) -> LevelData:
+static func parse(rows: PackedStringArray, latch: Array = []) -> LevelData:
 	var lvl := LevelData.new()
 	lvl.height = rows.size()
 	lvl.width = rows[0].length()
@@ -82,7 +99,14 @@ static func parse(rows: PackedStringArray) -> LevelData:
 				lvl.exit_cells.append(Vector2i(tx, ty))
 			elif ch == "W":
 				lvl.kettlebell_cell = Vector2i(tx, ty)
+			elif PLATE_CHARS.contains(ch):
+				lvl.plates.append({"cell": Vector2i(tx, ty), "letter": PLATE_CHARS.find(ch), "latch": latch.has(ch)})
+			elif DOOR_CHARS.contains(ch):
+				lvl.tiles[ty * lvl.width + tx] = DOOR
+			elif ch == "O":
+				lvl.crate_cells.append(Vector2i(tx, ty))
 	lvl._build_zone_areas()
+	lvl._parse_doors(rows)
 	lvl._parse_seesaws(rows)
 	return lvl
 
@@ -106,6 +130,21 @@ func _parse_seesaws(rows: PackedStringArray) -> void:
 			var pivot := start + int(n / 2.0)
 			tiles[ty * width + pivot] = SOLID
 			seesaws.append({"row": ty, "x0": start, "len": n, "pivot": pivot})
+
+
+## Двері: кожна колонка зверху вниз, суцільні ряди однієї літери — одні двері.
+func _parse_doors(rows: PackedStringArray) -> void:
+	for tx in width:
+		var ty := 0
+		while ty < height:
+			var ch := rows[ty][tx]
+			if not DOOR_CHARS.contains(ch):
+				ty += 1
+				continue
+			var start := ty
+			while ty < height and rows[ty][tx] == ch:
+				ty += 1
+			doors.append({"letter": DOOR_CHARS.find(ch), "x": tx, "y0": start, "h": ty - start})
 
 
 ## Прямокутники зон: жадібно, у порядку читання (детерміновано).
@@ -158,6 +197,19 @@ func poster_at(tx: int, ty: int) -> bool:
 	if tx < 0 or tx >= width or ty < 0 or ty >= height:
 		return false
 	return tiles[ty * width + tx] == POSTER
+
+
+func door_at(tx: int, ty: int) -> bool:
+	if tx < 0 or tx >= width or ty < 0 or ty >= height:
+		return false
+	return tiles[ty * width + tx] == DOOR
+
+
+## Зачиняє (тверді тайли DOOR) чи відчиняє (порожні) двері з індексом i. Викликає лише Sim.
+func set_door(i: int, closed: bool) -> void:
+	var d: Dictionary = doors[i]
+	for ty in range(int(d.y0), int(d.y0) + int(d.h)):
+		tiles[ty * width + int(d.x)] = DOOR if closed else EMPTY
 
 
 ## Прибирає тайл (розірвана афіша). Викликає лише Sim: рівень — частина стану симуляції.

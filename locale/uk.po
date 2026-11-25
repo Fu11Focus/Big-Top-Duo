@@ -74,5 +74,11 @@ msgstr "Гиря"
 msgid "room.whip.title"
 msgstr "Батіг"
 
+msgid "room.plate.title"
+msgstr "Кнопка"
+
+msgid "room.two_plates.title"
+msgstr "Дві кнопки"
+
 msgid "room.sandbox.title"
 msgstr "Пісочниця"

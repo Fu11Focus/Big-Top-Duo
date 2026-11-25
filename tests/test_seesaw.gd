@@ -772,7 +772,7 @@ func _tiles(values: Array) -> Array:
 
 func _snapshot(w: Sim) -> String:
 	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles, w.star_taken,
-			w.seesaw_down])
+			w.seesaw_down, w.world_state()])
 
 
 func _check(cond: bool, msg: String) -> void:

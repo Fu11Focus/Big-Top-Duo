@@ -738,7 +738,7 @@ func _room_index(title: String) -> int:
 ## важкому й стрибає з неї (піраміда на гирі) — бере зірку. Далі обидва до виходу.
 func _test_room_kettlebell_solvable() -> void:
 	var idx := _room_index("room.kettlebell.title")
-	_check(idx >= 0 and idx == Rooms.count() - 2, "кімната «Гиря» в черзі перед «Батогом»")
+	_check(idx >= 0 and idx == _room_index("room.whip.title") - 1, "кімната «Гиря» в черзі перед «Батогом»")
 	var w := _kettlebell_stack(idx)
 	_check(w.bell.holder == -1 and w.bell.on_ground and w.bell.x + w.bell.w <= 17 * T,
 			"гиря лягла біля уступу (x %.0f..%.0f)" % [w.bell.x, w.bell.x + w.bell.w])
@@ -801,7 +801,7 @@ func _test_room_kettlebell_needs_bell() -> void:
 ## легкий цвьохає вниз і витягує його. Обидва у виході.
 func _test_room_whip_solvable() -> void:
 	var idx := _room_index("room.whip.title")
-	_check(idx == Rooms.count() - 1, "кімната «Батіг» остання перед пісочницею")
+	_check(idx >= 0 and idx == _room_index("room.plate.title") - 1, "кімната «Батіг» у черзі перед «Кнопкою» (P3)")
 	var w := Sim.new(Rooms.load_room(idx))
 	var heavy := w.players[0]
 	var light := w.players[1]
@@ -1053,7 +1053,7 @@ func _drop_onto(w: Sim, p: Sim.Player, side: int, drop: float, dx: float) -> voi
 
 func _snapshot(w: Sim) -> String:
 	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles,
-			w.star_taken, w.completed, w.seesaw_down])
+			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
 
 
 func _check(cond: bool, msg: String) -> void:
