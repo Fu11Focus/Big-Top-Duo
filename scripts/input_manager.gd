@@ -7,6 +7,8 @@ extends Node
 ## Клавіші фізичні: працює незалежно від розкладки (укр/англ).
 
 signal slots_changed
+## Хтось із гравців протримав Back (геймпад) або R (клавіатура) HoldButton.HOLD_TIME: кімнату — спочатку.
+signal restart_requested
 
 ## Сімейство геймпада: визначає підписи кнопок у підказках (ADR-0005).
 enum PadFamily { XBOX, PLAYSTATION, NINTENDO, GENERIC }
@@ -32,6 +34,8 @@ const FAMILY_NAMES := {
 }
 
 const DEADZONE := 0.3
+## Клавіша перезапуску кімнати (фізична, тримати): не зайнята жодною половиною клавіатури.
+const RESTART_KEY := KEY_R
 ## Ривок (dash): F для WASD і «;» для стрілок. Shift/Ctrl не беремо: фізичні KEY_SHIFT/KEY_CTRL
 ## не розрізняють лівий і правий, тож ривок одного гравця спрацьовував би від клавіші іншого.
 const KEYBOARDS := {
@@ -43,12 +47,17 @@ var slots: Array[String] = ["", ""]
 var _devices := {}
 var _prev := {}
 var _prev_escape := false
+## Back кожного геймпада: коротке натискання — вийти зі слота, утримання — перезапуск кімнати.
+var _back_buttons := {}
+## R на клавіатурі: утримання — перезапуск кімнати (спільна для обох половин клавіатури).
+var _restart_key := HoldButton.new()
 
 
 ## Викликати раз на крок симуляції перед читанням вводу.
 func poll() -> void:
 	var before_slots := slots.duplicate()
 	var devices := _read_all()
+	var restart := false
 	for id: String in devices:
 		var s: Dictionary = devices[id]
 		var before: Dictionary = _prev.get(id, {})
@@ -59,9 +68,23 @@ func poll() -> void:
 				slots[free] = id
 				s.joined_now = true
 				_rumble(id, 0.4, 0.15)
-		elif slot != -1 and s.leave and not before.get("leave", false):
-			slots[slot] = ""
 		_prev[id] = s
+		if id.begins_with("pad"):
+			var back: HoldButton = _back_buttons.get(id, HoldButton.new())
+			_back_buttons[id] = back
+			match back.update(s.leave, _step()):
+				HoldButton.Event.TAP:
+					# Вийти зі слота — на відпусканні короткого натискання (див. HoldButton)
+					if slot != -1:
+						slots[slot] = ""
+				HoldButton.Event.HOLD:
+					if slot != -1: # перезапускає лише гравець, а не вільний геймпад
+						restart = true
+	for id: String in _back_buttons.keys():
+		if not devices.has(id):
+			_back_buttons.erase(id)
+	if _restart_key.update(Input.is_physical_key_pressed(RESTART_KEY), _step()) == HoldButton.Event.HOLD:
+		restart = true
 
 	# Геймпад відключився — звільняємо слот
 	for i in slots.size():
@@ -76,6 +99,22 @@ func poll() -> void:
 	_devices = devices
 	if slots != before_slots:
 		slots_changed.emit()
+	if restart:
+		restart_requested.emit()
+
+
+## Заповнення індикатора перезапуску 0..1: найдовше утримання серед Back гравців і клавіші R.
+func restart_progress() -> float:
+	var best := _restart_key.progress()
+	for id: String in _back_buttons:
+		if slots.has(id):
+			best = maxf(best, (_back_buttons[id] as HoldButton).progress())
+	return best
+
+
+## Тривалість одного опитування, с: poll() викликається раз на фізичний кадр.
+func _step() -> float:
+	return 1.0 / Engine.physics_ticks_per_second
 
 
 func player_input(slot: int) -> Dictionary:

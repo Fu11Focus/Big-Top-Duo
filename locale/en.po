@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — press {buttons}"
 
 msgid "hud.help"
-msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Ability: top button · Q · .\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓      Air dash (light): RB · F · ;\nLeave: Back · Reset: Esc · Language: F2 · Room: F3"
+msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Ability: top button · Q · .\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓      Air dash (light): RB · F · ;\nLeave: Back · Restart: hold Back · R · Reset: Esc · Language: F2 · Room: F3"
 
 #. Short toast after switching language, {language} — language name
 msgid "hud.language_changed"
@@ -58,6 +58,14 @@ msgstr "Exit open!"
 
 msgid "hud.room_complete"
 msgstr "Act complete!"
+
+#. Label next to the ring that fills while a player holds Back / R
+msgid "hud.restart_hold"
+msgstr "Restarting…"
+
+#. Short toast after restarting the room
+msgid "hud.room_restarted"
+msgstr "Room restarted"
 
 msgid "room.seesaw.title"
 msgstr "Teeterboard"

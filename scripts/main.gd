@@ -7,6 +7,10 @@ const COLORS: Array[Color] = [UiTokens.HERO_HEAVY, UiTokens.HERO_LIGHT]
 const HUD_EDGE_X := UiTokens.SPACE_6
 ## Відступ слотів гравців від верхнього краю екрана, px: та сама безпечна зона.
 const HUD_EDGE_TOP := UiTokens.SPACE_6
+## Відступ індикатора утримання перезапуску від верхнього краю, px: одразу під тостом.
+const RESTART_INDICATOR_TOP := 140.0
+## Скільки секунд висить тост «Кімнату перезапущено».
+const RESTART_TOAST_TIME := 1.5
 const ROLE_KEYS := ["hud.role.heavy", "hud.role.light"]
 const PX := WorldView.PX_PER_UNIT
 
@@ -18,6 +22,7 @@ var edge_markers: EdgeMarkers
 var slot_labels: Array[Label] = []
 var help_label: Label
 var toast_label: Label
+var restart_indicator: HoldIndicator
 var _toast_time := 0.0
 var _shake := 0.0
 ## Поточна кімната: 0..Rooms.count()-1 — уроки, Rooms.count() — пісочниця (тестова арена).
@@ -33,6 +38,7 @@ func _ready() -> void:
 
 	input = InputManager.new()
 	input.slots_changed.connect(_update_hud)
+	input.restart_requested.connect(_restart_room)
 	add_child(input)
 	Input.joy_connection_changed.connect(func(_d, _c): _update_hud())
 
@@ -74,6 +80,14 @@ func _start_room(index: int) -> void:
 	camera.snap(_tracked_boxes(), _room_size(), get_viewport_rect().size)
 	_next_room_in = -1.0
 	_toast(tr("hud.room_title").format({"number": index + 1, "title": _room_title(index)}), 2.5)
+
+
+## Перезапуск поточної кімнати (утримання Back / R): той самий стан, що й при вході.
+func _restart_room() -> void:
+	_start_room(room_index)
+	input.rumble_slot(0, 0.3, 0.1)
+	input.rumble_slot(1, 0.3, 0.1)
+	_toast(tr("hud.room_restarted"), RESTART_TOAST_TIME)
 
 
 ## Розмір кімнати в пікселях світу (для меж камери).
@@ -203,6 +217,7 @@ func _process(delta: float) -> void:
 		velocity += Vector2(p.vx, p.vy) * PX / tracked.size()
 	camera.follow(_tracked_boxes(), velocity, _room_size(), get_viewport_rect().size, delta)
 	_shake = move_toward(_shake, 0.0, 40.0 * delta)
+	_update_restart_indicator()
 	_toast_time = maxf(0.0, _toast_time - delta)
 	toast_label.modulate.a = clampf(_toast_time / 0.4, 0.0, 1.0)
 	camera.shake(Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake)
@@ -212,6 +227,13 @@ func _process(delta: float) -> void:
 		points.append(_hero_box(p).get_center())
 		marker_colors.append(COLORS[p.id])
 	edge_markers.update_markers(points, marker_colors, camera)
+
+
+func _update_restart_indicator() -> void:
+	restart_indicator.progress = input.restart_progress()
+	if restart_indicator.visible:
+		var screen := get_viewport_rect().size
+		restart_indicator.position = Vector2(roundf((screen.x - restart_indicator.size.x) * 0.5), RESTART_INDICATOR_TOP)
 
 
 ## Герої, за якими стежить камера: активні гравці (якщо ніхто не приєднався — обидва).
@@ -274,10 +296,14 @@ func _build_hud() -> void:
 	toast_label.modulate.a = 0.0
 	hud.add_child(toast_label)
 
+	restart_indicator = HoldIndicator.new()
+	hud.add_child(restart_indicator)
+
 
 func _update_hud() -> void:
 	var hint := input.join_hint()
 	help_label.text = tr("hud.help")
+	restart_indicator.set_text(tr("hud.restart_hold"))
 	for i in 2:
 		var device := input.slot_name(i)
 		var role := tr(ROLE_KEYS[i])
