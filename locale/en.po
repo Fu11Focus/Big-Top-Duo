@@ -88,5 +88,23 @@ msgstr "Pressure Plate"
 msgid "room.two_plates.title"
 msgstr "Two Plates"
 
+msgid "room.swap.title"
+msgstr "Swap Posts"
+
+msgid "room.one_crate.title"
+msgstr "One Crate, Two Jobs"
+
+msgid "room.ticket.title"
+msgstr "The Hidden Ticket"
+
+msgid "room.counterweight.title"
+msgstr "Counterweight"
+
+msgid "room.wrong_place.title"
+msgstr "Wrong Place"
+
+msgid "room.trust.title"
+msgstr "Trust"
+
 msgid "room.sandbox.title"
 msgstr "Sandbox"

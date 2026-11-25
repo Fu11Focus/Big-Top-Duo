@@ -88,5 +88,23 @@ msgstr "Кнопка"
 msgid "room.two_plates.title"
 msgstr "Дві кнопки"
 
+msgid "room.swap.title"
+msgstr "Обмін постами"
+
+msgid "room.one_crate.title"
+msgstr "Один ящик, дві справи"
+
+msgid "room.ticket.title"
+msgstr "Неочевидний квиток"
+
+msgid "room.counterweight.title"
+msgstr "Противага"
+
+msgid "room.wrong_place.title"
+msgstr "Гиря не там"
+
+msgid "room.trust.title"
+msgstr "Довіра"
+
 msgid "room.sandbox.title"
 msgstr "Пісочниця"
