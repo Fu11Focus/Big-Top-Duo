@@ -1,6 +1,7 @@
 extends RefCounted
 ## Перебір обхідних шляхів у кімнатах-уроках: усі дії з таблиці досяжності (docs/design/reach.md),
-## окрім кидка, батога й підкидної дошки. Кожну дію пробуємо в багатьох точках біля цілі,
+## окрім кидка, батога й підкидної дошки. Дії легкого — також із ривком (RB) у будь-який крок польоту.
+## Кожну дію пробуємо в багатьох точках біля цілі,
 ## з найкращим моментом натискання (перебором, як у tests/test_reach.gd) і двома способами кермування.
 ## Кімната вимагає задуманої дії, якщо жодна з цих спроб не дістає цілі.
 ##
@@ -57,12 +58,18 @@ const MAX_T := 30       # найпізніший момент другої ді�
 const STEER_ALWAYS := 0 # кермує до цілі одразу
 const STEER_LATE := 1   # летить прямо вгору й кермує, лише почавши падати… або вже вище за ціль
 
+## Підсумок останньої спроби легкого (для перебору моменту ривка): кроки польоту, з яких ривок
+## стартував би з верхом легкого вище низу зірки.
+static var _last_high: Array[int] = []
+static var _last_air := 0 # номер поточного кроку польоту (від відриву)
+
 
 ## Перша вдала спроба легкого дістати зірку star_i у кімнаті room, або "" — якщо жодна не дістала.
 static func light_star(room: int, star_i: int, kinds: Array) -> String:
 	var lvl := Rooms.load_room(room)
 	var star: Vector2i = lvl.stars[star_i]
 	var star_cx := (star.x + 0.5) * T
+	var star_bottom := (star.y + 1) * T
 	for kind: int in kinds:
 		var rng := BUMP_RANGE if kind in [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL,
 				BUMP_HEAD_JUMP_BELL] else RANGE
@@ -73,6 +80,14 @@ static func light_star(room: int, star_i: int, kinds: Array) -> String:
 				for steer in [STEER_ALWAYS, STEER_LATE]:
 					if _light_try(room, star_i, kind, cx, t, steer):
 						return "%s (x=%.1f тайла, t=%d)" % [_KIND_NAMES[kind], cx / T, t]
+					# Ривок (RB) висоти не додає: до ривка політ той самий, а з ривком і після нього
+					# легкий не вище точки, звідки рвонув. Тож пробуємо лише ті кроки польоту, де верх
+					# легкого (без ривка) вище низу зірки: з нижчої точки зірки вже не торкнутися
+					var highs := _last_high.duplicate()
+					for d: int in highs:
+						if _light_try(room, star_i, kind, cx, t, steer, d):
+							return "%s + ривок (x=%.1f тайла, t=%d, ривок на кроці польоту %d)" % [
+									_KIND_NAMES[kind], cx / T, t, d]
 	return ""
 
 
@@ -90,7 +105,11 @@ static func heavy_ledge(room: int, top_y: float, x_min: float, kinds: Array) -> 
 
 # --- Спроби --------------------------------------------------------------------
 
-static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, steer: int) -> bool:
+## dash_at — на якому кроці польоту (від відриву) легкий робить ривок у бік зірки; -1 — без ривка.
+## Після спроби в _last_high — кроки польоту, з яких ривок стартував би вище низу зірки.
+static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, steer: int, dash_at := -1) -> bool:
+	_last_high = []
+	_last_air = 0
 	var w := Sim.new(Rooms.load_room(room))
 	var heavy := w.players[Sim.HEAVY]
 	var light := w.players[Sim.LIGHT]
@@ -146,11 +165,19 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 			var dx := star_cx - (light.x + light.w / 2)
 			var go := steer == STEER_ALWAYS or light.vy >= 0.0 or light.bottom() < star_bottom
 			lin.move_x = clampf(dx / 4.0, -1.0, 1.0) if go else 0.0
+			if _last_air == dash_at:
+				lin.dash = true
+				lin.move_x = signf(dx) if dx != 0.0 else float(light.facing)
+			_last_air += 1
 		w.step([hin, lin])
 		if w.star_taken[star_i]:
 			return true
 		if not gone:
 			gone = light.launched or (not light.on_ground and light.standing_on == -1 and light.vy < 0.0)
+		# Звідси стартував би ривок наступного кроку польоту
+		if gone and light.y < star_bottom:
+			_last_high.append(_last_air)
+		if _last_air == 0:
 			if i > MAX_T + 10 and not gone:
 				return false
 			continue
@@ -276,4 +303,5 @@ static func _settle(w: Sim, n: int) -> void:
 
 
 static func _in() -> Dictionary:
-	return {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false, "ability": false}
+	return {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false, "ability": false,
+			"dash": false}

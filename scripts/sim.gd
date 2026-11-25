@@ -3,7 +3,7 @@ extends RefCounted
 ## Ігрова симуляція: чиста логіка без вузлів сцени, без годинника і без випадковості.
 ## Однаковий стан + однаковий ввід = однаковий результат. Це основа для онлайн-гри (ADR-0002).
 ## Ввід кожного гравця: { "move_x": -1..1, "move_y": -1..1 (вгору — від'ємне), "jump": bool,
-## "bump": bool, "action": bool }.
+## "bump": bool, "action": bool, "ability": bool, "aim_digital": bool (напрямок з клавіш чи хрестовини, а не стіка) }.
 ## Рівень (`level`) теж частина стану: афіші розриваються під час гри.
 ## Одиниці: тайл = 16 одиниць. Рендер масштабує їх у пікселі (ADR-0005).
 
@@ -59,6 +59,12 @@ const PUSH_SHARE_HEAVY := 0.05 # при зіткненні боками важк
 const CARRY_JUMP_LIGHT := 0.78 # несеш легкого: важкий стрибає на ≈1.4 тайла замість 2.3 — сходинку 2 не взяти
 const CARRY_JUMP_HEAVY := 0.55 # несеш важкого: легкий ледве підскакує, ≈1 тайл замість 3.4
 const FALL_MARGIN := 64.0      # наскільки нижче рівня вважаємо, що герой упав
+## Стрибок з голови напарника, який сам у повітрі («піраміда в стрибку»): опори немає,
+## тож поштовх слабший, а напарника відкидає вниз (протидія). Найкраща піраміда в стрибку
+## вища за стоячу (4.6 тайла), але уступу 5 не бере; з гирі — вища за 5.4, але не 6 (tests/test_reach.gd).
+const AIR_PUSH_MULT := 0.82         # частка звичайної сили стрибка з голови напарника в повітрі
+const AIR_PUSH_RECOIL_HEAVY := 150.0 # на скільки (од./с) униз відкидає важкого, коли з нього відштовхнувся легкий
+const AIR_PUSH_RECOIL_LIGHT := 300.0 # на скільки униз відкидає легкого з-під важкого: він легший — летить сильніше
 
 ## Удар пузом (кнопка B): важкий різко відкидає легкого вперед.
 ## Політ: ≈3 тайли вгору й ≈11 тайлів уперед по рівному, перелітає прірву 7 тайлів на уступ на 2 вище.
@@ -67,6 +73,7 @@ const BUMP_VX := 320.0       # горизонтальна швидкість з�
 const BUMP_VY := 360.0       # початкова швидкість угору
 const BUMP_COOLDOWN := 0.4   # пауза між ударами, с
 const BUMP_STEER := 300.0    # наскільки легкий може підрулити в польоті (прискорення)
+const BUMP_AIR_MULT := 0.8   # удар з голови важкого, що сам у повітрі: частка вертикальної сили (опори немає)
 const POSTER_SLOWDOWN := 0.85 # скільки швидкості лишається після прориву крізь афішу
 
 ## Підкидна дошка (цирковий teeterboard, design/abilities.md). Двоє розгойдуються по черзі:
@@ -104,7 +111,9 @@ const THROW_SPEED := 520.0    # швидкість кидка. Ноги легк
                               # швидкість, бо старт з голови важкого (+1.1 тайла, і падає нижче точки кидка),
                               # а в польоті легкий кермує: на крутому куті розганяється вбік до BUMP_VX
 const THROW_MIN_UP := 0.2     # мінімальна частка «вгору» в прицілі: кидати в підлогу не можна
-const THROW_AIM_DEADZONE := 0.3 # стік ближче до центру — приціл за замовчуванням (45° вперед)
+const THROW_AIM_DEADZONE := 0.3 # стік ближче до центру — приціл не змінюється (лишається останній)
+const THROW_AIM_TURN_DEG := 90.0 # клавіші й хрестовина обертають приціл з цією швидкістю, °/с:
+                                 # від стартових 45° до вертикалі — за пів секунди
 const THROW_PREVIEW_STEPS := 90 # на скільки кроків (1.5 с) малюємо пунктир траєкторії
 
 ## Персональні здібності на Y (ADR-0007). Важкий: гиря-підставка, легкий: батіг-підтягування.
@@ -126,8 +135,17 @@ const WHIP_LAND_GAP := 2.0         # зазор між легким і тим, �
 const WHIP_MAX_STEP_X := 8.0       # найбільший горизонтальний зсув підтягнутого за крок (наздоганяє після стіни)
 const WHIP_PULL_GRACE := 30        # скільки кроків після розрахункового часу ще чекаємо приземлення
 
+## Ривок у повітрі (RB, лише легкий, design/abilities.md): різкий ривок строго вбік. На підйомі чи
+## в верхній точці — без гравітації (зависає на висоті). Якщо легкий уже падає, ривок падіння не гасить:
+## лише штовхає вбік, а вниз він летить як завжди — так ривок не рятує від запізнілого стрибка.
+## Один за стрибок: відновлюється, щойно легкий стоїть на будь-якій опорі. Афіш не рве (це шолом).
+const DASH_DIST := 40.0   # на скільки зсуває ривок: 2.5 тайла по горизонталі, висоти не додає
+const DASH_STEPS := 9     # скільки кроків триває (0.15 с): увесь цей час легкий не падає й не кермує
+const DASH_SPEED := DASH_DIST / (DASH_STEPS * STEP) # ≈267 од./с — вдвічі швидше за біг легкого.
+                                                    # Після ривка швидкість гасне до бігової
+
 const EMPTY_INPUT := {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false,
-		"ability": false}
+		"ability": false, "aim_digital": false, "dash": false}
 
 
 ## Спільне для всього, що рухається тайлами: героїв і гирі.
@@ -196,6 +214,16 @@ class Player extends Body:
 	var ability_aim := Vector2.ZERO # стік на момент натискання Y (приціл батога)
 	var whip_cd := 0.0           # скільки ще чекати до наступного удару батогом
 	var braced := false          # на початку кроку стояв на твердому (не на напарнику): опора для батога
+	var firm := false            # на початку кроку мав опору для стрибка: земля або напарник, що сам стоїть
+	var prev_dash := false
+	var dash_ready := true       # ривок доступний: відновлюється на опорі, витрачається в повітрі
+	var dash_left := 0           # кроків ривка, що лишилися, +1 на завершальний (гасить швидкість); 0 — не ривок
+	var dash_dir := 1
+	var dash_fall := false       # ривок почато на спуску: падіння триває, ривок лише штовхає вбік
+
+	## Чи летить ривком саме зараз (для рендеру).
+	func dashing() -> bool:
+		return dash_left > 1
 
 	func to_array() -> Array:
 		return [x, y, vx, vy, on_ground, standing_on, coyote, buffer, prev_jump, facing,
@@ -203,7 +231,8 @@ class Player extends Body:
 				seesaw_flight, seesaw_jump_from, seesaw_jump_tick, seesaw_launch_tick,
 				seesaw_launch_y, seesaw_timed_rise, seesaw_memory, seesaw_chain, seesaw_bonus_ready,
 				prev_ability, whip_cd, moved_x,
-				pull_n, pull_k, pull_x0, pull_dx]
+				pull_n, pull_k, pull_x0, pull_dx,
+				prev_dash, dash_ready, dash_left, dash_dir, dash_fall]
 
 
 var level: LevelData
@@ -262,6 +291,10 @@ func step(inputs: Array) -> void:
 		p.prev_y = p.y
 		# Опору для батога беремо до стрибка: натиснув стрибок і Y разом — батіг ще тягне
 		p.braced = p.on_ground and p.standing_on == -1
+	# Опору для стрибка теж беремо до вводу: інакше важкий, що стрибнув раніше в черзі,
+	# забрав би опору в легкого в тому самому кроці, і результат залежав би від порядку гравців
+	for p in players:
+		p.firm = p.on_ground and (p.standing_on == -1 or players[p.standing_on].on_ground)
 	bell.prev_x = bell.x
 	bell.prev_y = bell.y
 	for p in players:
@@ -302,12 +335,20 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	p.prev_ability = ability
 	p.ability_aim = Vector2(move, clampf(inp.get("move_y", 0.0), -1.0, 1.0))
 	p.whip_cd = maxf(0.0, p.whip_cd - STEP)
+	if _dash_update(p, inp):
+		return
 
-	# Важкий цілиться: стік задає напрям кидка, сам стоїть, стрибок і удар вимкнені
+	# Важкий цілиться, сам стоїть, стрибок і удар вимкнені. Приціл «залипає»: змінюється лише
+	# від вводу напрямку, без нього лишається останній. Стік задає напрям прямо, клавіші й
+	# хрестовина плавно обертають його
 	if p.aiming:
-		if action: # у кадрі відпускання X лишаємо останній приціл, навіть якщо стік уже відпущено
-			p.aim = _aim_from(p, move, clampf(inp.get("move_y", 0.0), -1.0, 1.0))
-		p.facing = 1 if p.aim.x >= 0.0 else -1
+		var my := clampf(inp.get("move_y", 0.0), -1.0, 1.0)
+		if inp.get("aim_digital", false):
+			p.aim = _turn_aim(p, move, my)
+		elif Vector2(move, my).length() >= THROW_AIM_DEADZONE:
+			p.aim = _aim_from(p, move, my)
+		if p.aim.x != 0.0: # строго вгору — лишаємося обличчям туди, куди й були
+			p.facing = 1 if p.aim.x > 0.0 else -1
 		move = 0.0
 		p.wants_bump = false
 	# Легкий у руках: рухатися не може, стрибок — вирватися
@@ -340,10 +381,23 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	var pressed := jump and not p.prev_jump and not p.aiming
 	var released := not jump and p.prev_jump
 	p.prev_jump = jump
-	p.coyote = COYOTE if p.on_ground else maxf(0.0, p.coyote - STEP)
+	# Coyote дає лише тверда опора: земля або напарник, що сам стоїть. Поки напарник у повітрі,
+	# coyote не поповнюється (і обнуляється), а стрибок з його голови — окремий, слабший (нижче)
+	if p.firm:
+		p.coyote = COYOTE
+	elif p.on_ground:
+		p.coyote = 0.0
+	else:
+		p.coyote = maxf(0.0, p.coyote - STEP)
 	p.buffer = BUFFER if pressed else maxf(0.0, p.buffer - STEP)
-	if p.buffer > 0.0 and p.coyote > 0.0:
-		p.vy = -b.jump_vel * _carry_jump_mult(p)
+	# Стоїть на голові напарника, який летить: відштовхнутися можна, але без опори
+	var air_push := not p.firm and p.on_ground and p.standing_on != -1
+	if p.buffer > 0.0 and (p.coyote > 0.0 or air_push):
+		var mult := _carry_jump_mult(p)
+		if air_push:
+			mult *= AIR_PUSH_MULT
+			_recoil(players[p.standing_on])
+		p.vy = -b.jump_vel * mult
 		p.buffer = 0.0
 		p.coyote = 0.0
 		var edge := _low_edge_of(p)
@@ -379,16 +433,49 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	p.vy = minf(p.vy + g * STEP, b.max_fall)
 
 
+## Протидія поштовху з голови в повітрі: того, від кого відштовхнулися, відкидає вниз.
+func _recoil(q: Player) -> void:
+	var push := AIR_PUSH_RECOIL_HEAVY if q.body == HEAVY else AIR_PUSH_RECOIL_LIGHT
+	# Легкий летів ривком: поштовх обриває ривок, інакше ривок погасив би відкидання вниз
+	if q.dash_left > 0:
+		_end_dash(q)
+	q.vy = minf(q.vy + push, float(body_of(q).max_fall))
+
+
 ## Напрям кидка зі стіка. Без стіка — 45° туди, куди дивиться важкий. Завжди трохи вгору.
 func _aim_from(p: Player, mx: float, my: float) -> Vector2:
 	var v := Vector2(mx, my)
 	if v.length() < THROW_AIM_DEADZONE:
 		v = Vector2(p.facing, -1.0)
-	v = v.normalized()
+	return _clamp_aim(v.normalized(), p.facing)
+
+
+## Не нижче за мінімальний кут над горизонтом (одиничний вектор; side — бік, якщо x = 0).
+func _clamp_aim(v: Vector2, side: int) -> Vector2:
 	if v.y > -THROW_MIN_UP:
 		v.y = -THROW_MIN_UP
-		v.x = signf(v.x if v.x != 0.0 else float(p.facing)) * sqrt(1.0 - THROW_MIN_UP * THROW_MIN_UP)
+		v.x = signf(v.x if v.x != 0.0 else float(side)) * sqrt(1.0 - THROW_MIN_UP * THROW_MIN_UP)
 	return v
+
+
+## Цифровий приціл (клавіші, хрестовина): ←/→ обертають напрям по дузі ліворуч/праворуч
+## (через вертикаль можна за спину), ↑ — до вертикалі, ↓ — до горизонту на поточному боці.
+## Без тригонометрії (лише множення й корінь), щоб результат був однаковий на всіх платформах.
+func _turn_aim(p: Player, mx: float, my: float) -> Vector2:
+	var t := deg_to_rad(THROW_AIM_TURN_DEG) * STEP # тангенс кроку повороту ≈ кут у радіанах
+	var v := p.aim
+	if mx != 0.0:
+		# Вектор, перпендикулярний прицілу, «за годинниковою» на екрані: угору → праворуч → униз
+		v = (v + Vector2(-v.y, v.x) * t * mx).normalized()
+	if my < 0.0 and v.x != 0.0:
+		var side := signf(v.x)
+		v = (v - Vector2(-v.y, v.x) * t * side * -my).normalized()
+		if signf(v.x) != side or v.y > 0.0:
+			v = Vector2(0.0, -1.0) # дійшли до вертикалі — далі ↑ не крутить
+	elif my > 0.0:
+		var side := signf(v.x) if v.x != 0.0 else float(p.facing)
+		v = (v + Vector2(-v.y, v.x) * t * side * my).normalized()
+	return _clamp_aim(v, p.facing)
 
 
 ## Тип зони, у якій герой стоїть ногами (клітинка над ногами).
@@ -882,6 +969,67 @@ func _pull_check_end(t: Body) -> void:
 		t.vx = 0.0
 
 
+# --- Ривок легкого (RB) ------------------------------------------------------
+
+## RB: ривок легкого. Викликається з _apply_input до звичайного руху. true — цей крок летить
+## ривком: звичайні горизонталь і стрибок пропускаються; гравітація — лише якщо ривок почато на спуску.
+func _dash_update(p: Player, inp: Dictionary) -> bool:
+	var dash: bool = inp.get("dash", false)
+	var pressed := dash and not p.prev_dash
+	p.prev_dash = dash
+	if p.on_ground:
+		p.dash_ready = true # підлога, голова напарника, дошка, гиря — усе це опора
+	if p.dash_left > 1 and (p.on_ground or p.launched or p.pulled() or p.held_by != -1 or p.vx == 0.0):
+		# Перервано: стіна (_move_x обнулив швидкість), опора, удар пузом чи кидок (швидкість уже
+		# задали вони), батіг або руки важкого
+		p.dash_left = 0
+	elif p.dash_left == 1:
+		_end_dash(p)
+	if pressed and _can_dash(p):
+		_start_dash(p, clampf(inp.get("move_x", 0.0), -1.0, 1.0))
+	if p.dash_left <= 1:
+		return false
+	p.dash_left -= 1
+	p.vx = p.dash_dir * DASH_SPEED
+	if p.dash_fall:
+		# Падає далі, як без ривка (гравітація спуску)
+		var b := body_of(p)
+		p.vy = minf(p.vy + float(b.gravity) * b.fall_mult * STEP, float(b.max_fall))
+	else:
+		p.vy = 0.0
+	p.prev_jump = inp.get("jump", false)
+	return true
+
+
+## Ривок лише в легкого, лише в повітрі, один до наступної опори; не в руках і не в польоті від батога.
+func _can_dash(p: Player) -> bool:
+	return p.body == LIGHT and not p.on_ground and p.dash_ready and p.dash_left == 0 \
+			and p.held_by == -1 and not p.pulled() and not p.aiming
+
+
+## Напрям — куди тиснеш стік (←/→), без стіка — куди дивишся. Політ після удару пузом, кидка
+## чи дошки стає звичайним: афіш не рве, кермування як завжди.
+func _start_dash(p: Player, move: float) -> void:
+	p.dash_dir = int(signf(move)) if move != 0.0 else p.facing
+	p.facing = p.dash_dir
+	p.dash_left = DASH_STEPS + 1
+	p.dash_ready = false
+	p.dash_fall = p.vy > 0.0
+	p.launched = false
+	p.seesaw_flight = false
+	p.seesaw_bonus_ready = false
+	p.coyote = 0.0
+	p.buffer = 0.0
+	events.append({"type": "dash", "id": p.id, "dir": p.dash_dir})
+
+
+## Ривок скінчився: далі звичайне падіння, горизонталь гасне до бігової.
+func _end_dash(p: Player) -> void:
+	p.dash_left = 0
+	var run: float = body_of(p).run_speed
+	p.vx = clampf(p.vx, -run, run)
+
+
 ## Зірки збирає будь-хто дотиком. Вихід відчиняється, коли зібрано всі,
 ## а номер виконано, коли обидва герої стоять у виході.
 func _check_goals() -> void:
@@ -941,8 +1089,12 @@ func _apply_bumps() -> void:
 		if target == -1:
 			continue
 		var q := players[target]
+		# З голови важкого, що сам у повітрі: опори немає — підкидає слабше, а важкого відкидає вниз
+		var air := q.standing_on == p.id and not p.firm
 		q.vx = p.facing * BUMP_VX
-		q.vy = -BUMP_VY
+		q.vy = -BUMP_VY * (BUMP_AIR_MULT if air else 1.0)
+		if air:
+			_recoil(p)
 		q.launched = true
 		q.on_ground = false
 		q.standing_on = -1

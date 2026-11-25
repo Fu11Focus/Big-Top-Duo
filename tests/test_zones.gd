@@ -14,6 +14,7 @@ var failures := 0
 func _init() -> void:
 	_test_parse()
 	_test_throw()
+	_test_throw_aim()
 	_test_stars_and_exit()
 	_test_rooms_are_valid()
 	_test_room_throw_solvable()
@@ -131,6 +132,108 @@ func _test_throw() -> void:
 	_check(not w.can_throw(w.players[0]), "без напарника поруч кидати нікого")
 
 
+## Приціл «залипає»: без вводу напрямку лишається останній. Клавіші й хрестовина плавно обертають його.
+func _test_throw_aim() -> void:
+	var w := _side_by_side_at(_zones_level(), 17 * T + 8)
+	var heavy := w.players[0]
+	var light := w.players[1]
+	w.step([ACTION, IDLE])
+	_check(heavy.aim.is_equal_approx(Vector2(1.0, -1.0).normalized()), "на старті хвату приціл 45° вперед")
+	# Стік угору, потім відпущено (X тримаємо) — приціл лишається вертикальним
+	for i in 5:
+		w.step([_aim_in(0.0, -1.0, false), IDLE])
+	for i in 30:
+		w.step([_aim_in(0.0, 0.0, false), IDLE])
+	_check(heavy.aim.is_equal_approx(Vector2(0.0, -1.0)), "відпустив стік — приціл лишився вгору (%s)" % heavy.aim)
+	var preview := w.throw_preview(heavy)
+	_check(preview.size() > 5 and absf(preview[preview.size() / 2].x - preview[0].x) < 2.0,
+			"пунктир показує залиплий приціл")
+	w.step([IDLE, IDLE])
+	_check(light.held_by == -1 and light.vx == 0.0 and light.vy < 0.0, "кидок летить за залиплим прицілом (вертикально)")
+
+	# Цифрове обертання: ← від 45° праворуч — через вертикаль за спину, плавно, до межі
+	w = _side_by_side_at(_zones_level(), 17 * T + 8)
+	heavy = w.players[0]
+	w.step([ACTION, IDLE])
+	var per_step := Sim.THROW_AIM_TURN_DEG / 60.0
+	var smooth := true
+	var prev := _aim_deg(heavy.aim)
+	var deg_at_15 := 0.0
+	var deg_at_30 := 0.0
+	for i in 120:
+		w.step([_aim_in(-1.0, 0.0, true), IDLE])
+		var d := _aim_deg(heavy.aim)
+		if d > prev or prev - d > per_step + 0.01 or (prev - d < per_step - 0.05 and d > -78.0):
+			smooth = false
+		prev = d
+		if i == 14:
+			deg_at_15 = d
+		if i == 29:
+			deg_at_30 = d
+	_check(smooth, "← обертає приціл плавно, %.1f° за крок" % per_step)
+	_check(absf(deg_at_15 - 22.5) < 0.5 and absf(deg_at_30) < 0.5,
+			"від 45° до вертикалі — за пів секунди (%.1f° через 0.25 с, %.1f° через 0.5 с)" % [deg_at_15, deg_at_30])
+	_check(absf(heavy.aim.y + Sim.THROW_MIN_UP) < 0.001 and heavy.aim.x < 0.0 and heavy.facing == -1,
+			"за спиною приціл упирається в мінімальний кут над горизонтом")
+	# → назад до межі праворуч
+	for i in 240:
+		w.step([_aim_in(1.0, 0.0, true), IDLE])
+	_check(absf(heavy.aim.y + Sim.THROW_MIN_UP) < 0.001 and heavy.aim.x > 0.0 and heavy.facing == 1,
+			"→ доводить приціл до межі праворуч")
+	# ↑ — до вертикалі й там зупиняється
+	for i in 120:
+		w.step([_aim_in(0.0, -1.0, true), IDLE])
+	_check(heavy.aim == Vector2(0.0, -1.0), "↑ доводить приціл до вертикалі й не перекидає за спину")
+	_check(heavy.facing == 1, "строго вгору важкий дивиться туди ж, куди й був")
+	# ↓ — до горизонту на тому боці, куди дивиться
+	for i in 6:
+		w.step([_aim_in(0.0, 1.0, true), IDLE])
+	var after_down := _aim_deg(heavy.aim)
+	_check(absf(after_down - 6 * per_step) < 0.1, "↓ з вертикалі нахиляє вперед (%.1f°)" % after_down)
+	for i in 120:
+		w.step([_aim_in(0.0, 1.0, true), IDLE])
+	_check(absf(heavy.aim.y + Sim.THROW_MIN_UP) < 0.001 and heavy.aim.x > 0.0, "↓ упирається в мінімальний кут")
+	# Відпустив клавіші — приціл лишається, кидок летить за ним
+	for i in 10:
+		w.step([_aim_in(-1.0, 0.0, true), IDLE])
+	var aim := heavy.aim
+	for i in 20:
+		w.step([_aim_in(0.0, 0.0, true), IDLE])
+	_check(heavy.aim == aim, "відпустив клавіші — приціл не змінився")
+	var lt := w.players[1]
+	var held_cx := lt.x + lt.w / 2
+	var preview_first := w.throw_preview(heavy)[0]
+	w.step([IDLE, IDLE])
+	_check(lt.vx == aim.x * Sim.THROW_SPEED and lt.vy == aim.y * Sim.THROW_SPEED,
+			"кидок летить за залиплим цифровим прицілом")
+	_check((preview_first.x - held_cx) * aim.x > 0.0, "пунктир іде в бік залиплого прицілу")
+
+	# Детермінізм цифрового прицілу
+	var runs: Array[String] = []
+	for r in 2:
+		var s := _side_by_side_at(_zones_level(), 17 * T + 8)
+		s.step([ACTION, IDLE])
+		for i in 200:
+			var mx := -1.0 if (i / 23) % 3 == 0 else (1.0 if (i / 23) % 3 == 1 else 0.0)
+			var my := -1.0 if i % 17 < 5 else (1.0 if i % 29 < 4 else 0.0)
+			s.step([_aim_in(mx, my, i % 2 == 0), IDLE])
+		s.step([IDLE, IDLE])
+		for i in 60:
+			s.step([IDLE, IDLE])
+		runs.append(_snapshot(s))
+	_check(runs[0] == runs[1], "детермінізм цифрового прицілу")
+
+
+## Ввід важкого під час прицілу (X затиснуто).
+func _aim_in(mx: float, my: float, digital: bool) -> Dictionary:
+	return {"move_x": mx, "move_y": my, "jump": false, "bump": false, "action": true, "aim_digital": digital}
+
+
+## Кут прицілу від вертикалі, °: праворуч додатний, ліворуч від'ємний.
+func _aim_deg(v: Vector2) -> float:
+	return rad_to_deg(atan2(v.x, -v.y))
+
+
 func _test_stars_and_exit() -> void:
 	var w := Sim.new(LevelData.parse([
 		"####################",
@@ -171,7 +274,7 @@ func _test_rooms_are_valid() -> void:
 		_check(ok, "кімната %d (%s): є зірки, вихід і два спавни" % [i, Rooms.LIST[i].title])
 
 
-## Розв'язок кімнати кидка: два прицільні кидки на висоту 7 тайлів — «свічка» назад на ліву полицю
+## Розв'язок кімнати кидка: два прицільні кидки на висоту 6 тайлів — «свічка» назад на ліву полицю
 ## і дуга вперед на праву платформу. Легкий у польоті тримає стрибок і кермує до зірки.
 func _test_room_throw_solvable() -> void:
 	var w := Sim.new(Rooms.load_room(1))
@@ -180,14 +283,41 @@ func _test_room_throw_solvable() -> void:
 	var stars := w.level.stars
 	# Ліва зірка: легкий ліворуч, важкий дивиться на нього, кидок угору й трохи ліворуч
 	_pair_in_zone(w, zone_x, -1)
-	_steered_throw(w, Vector2(-0.2, -1.0), (stars[0].x + 0.5) * T)
+	_steered_throw(w, Vector2(-0.3, -1.0), stars[0])
 	_check(w.star_taken[0], "кімната кидка: свічка назад-угору дістала ліву зірку")
 	# Легкий зістрибує й повертається до важкого
 	_pair_in_zone(w, zone_x, 1)
-	_steered_throw(w, Vector2(0.275, -1.0), (stars[1].x + 0.5) * T)
+	_steered_throw(w, Vector2(0.4, -1.0), stars[1])
 	_check(w.exit_open(), "кімната кидка: дуга вперед дістала праву зірку")
 	_walk_both_to(w, 27 * T + 8, 900)
 	_check(w.completed, "кімната кидка пройдена")
+	# Вікно прицілу: зірку бере не одна точна позиція стіка, а цілий діапазон
+	for aim_x: float in [-0.35, -0.3, -0.25, -0.2]:
+		w = Sim.new(Rooms.load_room(1))
+		_settle(w)
+		_pair_in_zone(w, zone_x, -1)
+		_steered_throw(w, Vector2(aim_x, -1.0), stars[0])
+		_check(w.star_taken[0], "кімната кидка: ліва зірка зі стіком (%.2f, -1)" % aim_x)
+	for aim_x: float in [0.25, 0.35, 0.45, 0.5]:
+		w = Sim.new(Rooms.load_room(1))
+		_settle(w)
+		_pair_in_zone(w, zone_x, 1)
+		_steered_throw(w, Vector2(aim_x, -1.0), stars[1])
+		_check(w.star_taken[1], "кімната кидка: права зірка зі стіком (%.2f, -1)" % aim_x)
+	# З клавіатури: обертаємо від стартових 45° до вертикалі й відпускаємо — вікно в кілька кроків
+	for side in [-1, 1]:
+		var star_i := 0 if side == -1 else 1
+		var ok_steps: Array[int] = []
+		for n in range(0, 61, 2):
+			w = Sim.new(Rooms.load_room(1))
+			_settle(w)
+			_pair_in_zone(w, zone_x, side)
+			# Важкий дивиться на легкого: ← для правого боку і → для лівого крутять до вертикалі
+			_steered_throw(w, Vector2(-side, 0.0), stars[star_i], true, n)
+			if w.star_taken[star_i]:
+				ok_steps.append(n)
+		_check(ok_steps.size() >= 3, "кімната кидка з клавіатури: %s зірка, вдалі кроки обертання %s" % [
+				"ліва" if side == -1 else "права", ok_steps])
 
 
 func _test_room_poster_solvable() -> void:
@@ -302,17 +432,24 @@ func _pair_in_zone(w: Sim, cx: float, side: int) -> void:
 
 
 ## Прицільний кидок: важкий хапає, цілиться стіком aim і відпускає. Легкий тримає стрибок
-## і кермує до target_x, поки не приземлиться.
-func _steered_throw(w: Sim, aim: Vector2, target_x: float) -> void:
+## і, вже вище зірки або падаючи, кермує до неї, поки не приземлиться.
+## digital: aim.x — напрям обертання клавішами (←/→), steps — скільки кроків тримати клавішу.
+func _steered_throw(w: Sim, aim: Vector2, star: Vector2i, digital := false, steps := 5) -> void:
+	var target_x := (star.x + 0.5) * T
+	var star_bottom := (star.y + 1) * T
 	var light := w.players[1]
 	w.step([ACTION, IDLE])
-	var hold := {"move_x": aim.x, "move_y": aim.y, "jump": false, "bump": false, "action": true}
-	for i in 5:
+	var hold := _aim_in(aim.x, aim.y, digital)
+	for i in steps:
 		w.step([hold, IDLE])
+	for i in 10: # клавіші відпущено, X ще тримаємо — приціл залип
+		w.step([_aim_in(0.0, 0.0, digital), IDLE])
 	w.step([IDLE, IDLE])
 	for i in 150:
 		var dx := target_x - (light.x + light.w / 2)
-		w.step([IDLE, {"move_x": clampf(dx / 4.0, -1.0, 1.0), "jump": true, "bump": false, "action": false}])
+		var go := light.vy >= 0.0 or light.bottom() < star_bottom
+		var move := clampf(dx / 4.0, -1.0, 1.0) if go else 0.0
+		w.step([IDLE, {"move_x": move, "jump": true, "bump": false, "action": false}])
 		if light.on_ground:
 			break
 	for i in 30:

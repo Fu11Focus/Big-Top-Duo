@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — press {buttons}"
 
 msgid "hud.help"
-msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓\nAbility: top button · Q · .      Leave: Back · Reset: Esc · Language: F2 · Room: F3"
+msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Ability: top button · Q · .\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓      Air dash (light): RB · F · ;\nLeave: Back · Reset: Esc · Language: F2 · Room: F3"
 
 #. Short toast after switching language, {language} — language name
 msgid "hud.language_changed"

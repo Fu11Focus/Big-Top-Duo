@@ -1,7 +1,8 @@
 class_name InputManager
 extends Node
 ## Ввід. Кожен "пристрій" (геймпад або половина клавіатури) займає вільний слот
-## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід { move_x, move_y, jump, bump, action, ability }.
+## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід
+## { move_x, move_y, jump, bump, action, ability, aim_digital, dash }.
 ## Пізніше мережевий гравець стане ще одним джерелом такого самого вводу (ADR-0003).
 ## Клавіші фізичні: працює незалежно від розкладки (укр/англ).
 
@@ -31,9 +32,11 @@ const FAMILY_NAMES := {
 }
 
 const DEADZONE := 0.3
+## Ривок (dash): F для WASD і «;» для стрілок. Shift/Ctrl не беремо: фізичні KEY_SHIFT/KEY_CTRL
+## не розрізняють лівий і правий, тож ривок одного гравця спрацьовував би від клавіші іншого.
 const KEYBOARDS := {
-	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "bump": [KEY_S], "action": [KEY_E], "ability": [KEY_Q], "jump_label": "Space", "action_label": "E"},
-	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "bump": [KEY_DOWN], "action": [KEY_SLASH], "ability": [KEY_PERIOD], "jump_label": "Enter", "action_label": "/"},
+	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "bump": [KEY_S], "action": [KEY_E], "ability": [KEY_Q], "dash": [KEY_F], "jump_label": "Space", "action_label": "E"},
+	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "bump": [KEY_DOWN], "action": [KEY_SLASH], "ability": [KEY_PERIOD], "dash": [KEY_SEMICOLON], "jump_label": "Enter", "action_label": "/"},
 }
 
 var slots: Array[String] = ["", ""]
@@ -82,7 +85,7 @@ func player_input(slot: int) -> Dictionary:
 	if s.is_empty() or s.get("joined_now", false):
 		return Sim.EMPTY_INPUT.duplicate()
 	return {"move_x": s.move_x, "move_y": s.move_y, "jump": s.jump, "bump": s.bump, "action": s.action,
-			"ability": s.ability}
+			"ability": s.ability, "aim_digital": s.aim_digital, "dash": s.dash}
 
 
 func is_active(slot: int) -> bool:
@@ -172,20 +175,26 @@ func _read_all() -> Dictionary:
 		var move := (1.0 if _held(map.right) else 0.0) - (1.0 if _held(map.left) else 0.0)
 		# Вертикаль клавіатури (для прицілу кидка): клавіша стрибка — вгору, клавіша удару — вниз
 		var move_y := (1.0 if _held(map.bump) else 0.0) - (1.0 if _held(map.jump) else 0.0)
+		# Клавіші — цифровий напрямок: приціл кидка обертається плавно, а не стрибає між 8 напрямками
 		out[id] = {"move_x": move, "move_y": move_y, "jump": _held(map.jump), "bump": _held(map.bump),
-				"action": _held(map.action), "ability": _held(map.ability), "leave": false}
+				"action": _held(map.action), "ability": _held(map.ability), "aim_digital": true, "dash": _held(map.dash), "leave": false}
 
 	for d in Input.get_connected_joypads():
 		var move := _axis(d, JOY_AXIS_LEFT_X)
+		var dpad := false # хрестовина, як і клавіші, — цифровий напрямок
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT):
 			move = -1.0
+			dpad = true
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_RIGHT):
 			move = 1.0
+			dpad = true
 		var move_y := _axis(d, JOY_AXIS_LEFT_Y)
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_UP):
 			move_y = -1.0
+			dpad = true
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN):
 			move_y = 1.0
+			dpad = true
 		out["pad%d" % d] = {
 			"move_x": move,
 			"move_y": move_y,
@@ -193,6 +202,8 @@ func _read_all() -> Dictionary:
 			"bump": Input.is_joy_button_pressed(d, JOY_BUTTON_B),
 			"action": Input.is_joy_button_pressed(d, JOY_BUTTON_X),
 			"ability": Input.is_joy_button_pressed(d, JOY_BUTTON_Y),
+			"aim_digital": dpad,
+			"dash": Input.is_joy_button_pressed(d, JOY_BUTTON_RIGHT_SHOULDER), # RB / R1 / R
 			"leave": Input.is_joy_button_pressed(d, JOY_BUTTON_BACK),
 		}
 	return out

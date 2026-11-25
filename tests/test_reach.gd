@@ -42,8 +42,10 @@ const EXPECT := {
 	"light_carry.height": 1.0,
 	"pyramid.height": 4.6,
 	"pyramid.ledge": 4,
-	"pyramid_jump.height": 5.9,
-	"pyramid_jump.ledge": 5,
+	# З голови напарника в повітрі поштовх слабший (Sim.AIR_PUSH_MULT, BUMP_AIR_MULT): «в стрибку»
+	# трохи вище, ніж стоячи, але уступ 5 (з гирі — 6) не бере
+	"pyramid_jump.height": 4.8,
+	"pyramid_jump.ledge": 4,
 	"light_bell.height": 4.3,
 	"light_bell.ledge": 4,
 	"heavy_bell.height": 3.2,
@@ -52,8 +54,8 @@ const EXPECT := {
 	"heavy_carry_bell.ledge": 2,
 	"pyramid_bell.height": 5.4,
 	"pyramid_bell.ledge": 5,
-	"pyramid_jump_bell.height": 6.8,
-	"pyramid_jump_bell.ledge": 6,
+	"pyramid_jump_bell.height": 5.7,
+	"pyramid_jump_bell.ledge": 5,
 	# 6. Удар пузом
 	"bump.ground.height": 3.4,
 	"bump.ground.dist": 11.7,
@@ -61,7 +63,7 @@ const EXPECT := {
 	"bump.head.dist": 12.7,
 	"bump.head_bell.height": 5.4,
 	"bump.head_bell.dist": 13.3,
-	"bump.head_jump.height": 5.9,
+	"bump.head_jump.height": 4.8,
 	"bump.ground.gap": 11,
 	"bump.head.gap": 12,
 	"bump.ground.ledge": 3,
@@ -120,6 +122,20 @@ const EXPECT := {
 	"seesaw.light_only.heavy_max": 2.0,
 	"seesaw.heavy_only.light_max": 4.4,
 	"seesaw.heavy_only.heavy_max": 2.8,
+	# 11. Ривок легкого (RB)
+	"dash.dist": 2.5,
+	"dash.rise": 0.0,
+	"dash.run_dist": 7.3,
+	"dash.gap_stand": 6,
+	"dash.gap_run": 8,
+	"dash.ledge_gap": 7,
+	# Після удару пузом і кидка ривок далі не несе: швидкість там і так вища за бігову, ривок її
+	# гасить, а на спуску ще й не тримає висоту (ривок «б») — найкраще без ривка
+	"dash.bump.ground.dist": 11.7,
+	"dash.bump.ground.gap": 11,
+	"dash.bump.head.gap": 12,
+	"dash.throw.default.dist": 14.9,
+	"dash.throw.best.dist": 15.7,
 }
 
 var failures := 0
@@ -135,6 +151,7 @@ func _init() -> void:
 	_group_whip()
 	_group_passive()
 	_group_seesaw()
+	_group_dash()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
 
@@ -295,8 +312,10 @@ func _make(g: Array[String], bell_cell := Vector2i(1, F - 1)) -> Sim:
 	return Sim.new(_levels[key])
 
 
-func _in(mx := 0.0, my := 0.0, jump := false, bump := false, action := false, ability := false) -> Dictionary:
-	return {"move_x": mx, "move_y": my, "jump": jump, "bump": bump, "action": action, "ability": ability}
+func _in(mx := 0.0, my := 0.0, jump := false, bump := false, action := false, ability := false,
+		dash := false) -> Dictionary:
+	return {"move_x": mx, "move_y": my, "jump": jump, "bump": bump, "action": action, "ability": ability,
+			"dash": dash}
 
 
 func _settle(w: Sim, n := 20) -> void:
@@ -456,7 +475,8 @@ func _run_jump(id: int) -> Dictionary:
 
 
 ## Чи перелітає герой прірву n: з розбігу (перебір точки відштовхування, разом із coyote) або з місця від краю.
-func _gap_ok(id: int, n: int, run: bool) -> bool:
+## dash_at — на якому кроці польоту (від відриву) легкий робить ривок уперед; -1 — без ривка.
+func _gap_ok(id: int, n: int, run: bool, dash_at := -1) -> bool:
 	var offsets: Array = range(-16, 17) if run else [0]
 	for off in offsets:
 		var g := _grid()
@@ -468,12 +488,15 @@ func _gap_ok(id: int, n: int, run: bool) -> bool:
 		_settle(w)
 		var jumping := not run
 		var airborne := false
+		var air_k := 0
 		for i in 400:
 			if not jumping and p.x + p.w >= WALL * T + off:
 				jumping = true
 			var inp := [_in(), _in()]
-			inp[id] = _in(1.0, 0.0, jumping)
+			inp[id] = _in(1.0, 0.0, jumping, false, false, false, airborne and air_k == dash_at)
 			w.step(inp)
+			if airborne:
+				air_k += 1
 			if not p.on_ground:
 				airborne = true
 			elif airborne:
@@ -502,7 +525,8 @@ enum {B_GROUND, B_HEAD, B_HEAD_JUMP, B_HEAD_BELL}
 ## Удар пузом вправо. front_x — правий край переднього тіла (легкого на землі / важкого / гирі).
 ## Легкий після запуску тримає стрибок і кермує вправо. t_bump — крок удару (у B_HEAD_JUMP
 ## важкий стрибає на кроці 0). Повертає пік, дальність до підлоги і чи став на ціль.
-func _bump_run(kind: int, front_x: float, ledge_h: int, pit_n: int, t_bump := 0) -> Dictionary:
+## dash_at — на якому кроці після запуску легкий робить ривок уперед; -1 — без ривка.
+func _bump_run(kind: int, front_x: float, ledge_h: int, pit_n: int, t_bump := 0, dash_at := -1) -> Dictionary:
 	var g := _grid()
 	_add_ledge(g, ledge_h)
 	_add_pit(g, pit_n)
@@ -529,14 +553,16 @@ func _bump_run(kind: int, front_x: float, ledge_h: int, pit_n: int, t_bump := 0)
 	var target := FLOOR_Y - ledge_h * T
 	var launched := false
 	var launch_x := 0.0
+	var launch_i := 0
 	var peak := light.bottom()
 	for i in 400:
 		var hin := _in(0.0, 0.0, kind == B_HEAD_JUMP, i == t_bump)
-		var lin := _in(1.0, 0.0, true) if launched else _in()
+		var lin := _in(1.0, 0.0, true, false, false, false, i - launch_i == dash_at) if launched else _in()
 		var before := _cx(light)
 		w.step([hin, lin])
 		if not launched:
 			if light.launched:
+				launch_i = i + 1
 				launched = true
 				launch_x = before
 				peak = light.bottom()
@@ -579,7 +605,8 @@ func _bump_max_ledge(kind: int) -> int:
 ## Кидок легкого з голови важкого. Центр важкого — за ledge_n тайлів ліворуч від WALL
 ## (без уступу — за 10). Легкий після кидка тримає стрибок і кермує в бік кидка.
 ## passive — легкий нічого не тисне (для порівняння з найкращим керуванням).
-func _throw_run(aim: Vector2, on_bell: bool, ledge_n: int, ledge_h: int, passive := false) -> Dictionary:
+## dash_at — на якому кроці після кидка легкий робить ривок у бік кидка; -1 — без ривка.
+func _throw_run(aim: Vector2, on_bell: bool, ledge_n: int, ledge_h: int, passive := false, dash_at := -1) -> Dictionary:
 	var g := _grid()
 	_add_ledge(g, ledge_h)
 	var n := ledge_n if ledge_h > 0 else 10
@@ -604,14 +631,16 @@ func _throw_run(aim: Vector2, on_bell: bool, ledge_n: int, ledge_h: int, passive
 	var target := FLOOR_Y - ledge_h * T
 	var thrown := false
 	var throw_x := 0.0
+	var throw_i := 0
 	var peak := light.bottom()
 	for i in 400:
 		var hin := _in(aim.x, aim.y, false, false, i < 5)
-		var lin := _in(steer, 0.0, true) if thrown and not passive else _in()
+		var lin := _in(steer, 0.0, true, false, false, false, i - throw_i == dash_at) if thrown and not passive else _in()
 		var before := _cx(light)
 		w.step([hin, lin])
 		if not thrown:
 			if light.launched:
+				throw_i = i + 1
 				thrown = true
 				throw_x = before
 				peak = light.bottom()
@@ -1026,3 +1055,161 @@ func _row(key: String, label: String, value: Variant) -> void:
 	else:
 		failures += 1
 		printerr("  ✗ %s — %s (очікувалось %s ± %s) [%s]" % [label, shown, str(want), str(TOL) if value is float else "0", key])
+
+
+# --- 11. Ривок легкого -----------------------------------------------------------
+
+const DASH_TIMES := 60 # перебір моменту ривка: кроки польоту 0..59 (1 с)
+
+
+func _group_dash() -> void:
+	print("\n## 11. Ривок легкого (RB, у найкращий момент; кермує й тримає стрибок, ривок уперед)")
+	var d := _dash_at_apex()
+	_row("dash.dist", "Ривок у верхній точці стрибка з місця — зсув", d.dist)
+	_row("dash.rise", "  набір висоти за ривок", d.rise)
+	_row("dash.run_dist", "Стрибок з розбігу + ривок — дальність по рівному (без ривка %.1f)" % EXPECT["light.run_dist"],
+			_dash_run_dist())
+	_row("dash.gap_stand", "Найширша прірва з місця + ривок (без ривка %d)" % EXPECT["light.gap_stand"], _dash_max_gap(false))
+	_row("dash.gap_run", "Найширша прірва з розбігу + ривок (без ривка %d)" % EXPECT["light.gap_run"], _dash_max_gap(true))
+	_row("dash.ledge_gap", "Найширша прірва з розбігу + ривок на уступ 2 тайли", _dash_max_ledge_gap(2))
+	var best_bump := 0.0
+	for k in DASH_TIMES:
+		best_bump = maxf(best_bump, _bump_run(B_GROUND, WALL * T, 0, 0, 0, k).dist)
+	_row("dash.bump.ground.dist", "Удар пузом з землі + ривок — дальність (без ривка %.1f)" % EXPECT["bump.ground.dist"],
+			best_bump)
+	_row("dash.bump.ground.gap", "Удар пузом з землі + ривок — найширша прірва (без ривка %d)" % EXPECT["bump.ground.gap"],
+			_dash_bump_max_gap(B_GROUND))
+	_row("dash.bump.head.gap", "Удар пузом з голови + ривок — найширша прірва (без ривка %d)" % EXPECT["bump.head.gap"],
+			_dash_bump_max_gap(B_HEAD))
+	var a45 := Vector2(1.0, -1.0).normalized()
+	var best_45 := 0.0
+	for k in 90:
+		best_45 = maxf(best_45, _throw_run(a45, false, 0, 0, false, k).dist)
+	_row("dash.throw.default.dist", "Кидок без стіка (45°) + ривок — дальність (без ривка %.1f)" % EXPECT["throw.default.dist"],
+			best_45)
+	var best := {"dist": 0.0, "deg": 0}
+	for deg in range(30, 90, 4):
+		var a := deg_to_rad(float(deg))
+		for k in range(0, 90, 2):
+			var r := _throw_run(Vector2(cos(a), -sin(a)), false, 0, 0, false, k)
+			if r.dist > best.dist:
+				best = {"dist": r.dist, "deg": deg}
+	_row("dash.throw.best.dist", "Кидок під найкращим кутом (%d°) + ривок — дальність (без ривка %.1f)" % [best.deg,
+			EXPECT["throw.best.dist"]], best.dist)
+
+
+## Легкий стрибає з місця, у верхній точці — ривок управо. Зсув і набір висоти за час ривка.
+func _dash_at_apex() -> Dictionary:
+	var w := _make(_grid())
+	var p := w.players[1]
+	_place(w.players[0], 6 * T, FLOOR_Y)
+	_place(p, 20 * T, FLOOR_Y)
+	_settle(w)
+	w.step([_in(), _in(0.0, 0.0, true)])
+	# Останній крок підйому (біля піку швидкість росте на ≈11.5 за крок): ривок ще «зависає»
+	while p.vy < -12.0:
+		w.step([_in(), _in(0.0, 0.0, true)])
+	var x0 := p.x
+	var b0 := p.bottom()
+	var top := b0
+	for i in Sim.DASH_STEPS:
+		w.step([_in(), _in(0.0, 0.0, true, false, false, false, i == 0)])
+		top = minf(top, p.bottom())
+	return {"dist": _tiles(p.x - x0), "rise": _tiles(b0 - top)}
+
+
+## Стрибок з розбігу по рівному з ривком у найкращий момент: дальність від відриву до приземлення.
+func _dash_run_dist() -> float:
+	var best := 0.0
+	for k in DASH_TIMES:
+		var w := _make(_grid())
+		var p := w.players[1]
+		_place(w.players[0], 6 * T, FLOOR_Y)
+		_place(p, 10 * T, FLOOR_Y)
+		_settle(w)
+		var take := 0.0
+		var air_k := -1
+		for i in 300:
+			var before := _cx(p)
+			w.step([_in(), _in(1.0, 0.0, i >= 60, false, false, false, air_k == k)])
+			if air_k == -1 and not p.on_ground:
+				air_k = 0
+				take = before
+			elif air_k >= 0:
+				air_k += 1
+				if p.on_ground:
+					best = maxf(best, _tiles(_cx(p) - take))
+					break
+	return best
+
+
+func _dash_max_gap(run: bool) -> int:
+	var best := 0
+	for n in range(1, 20):
+		var ok := false
+		for k in DASH_TIMES:
+			if _gap_ok(1, n, run, k):
+				ok = true
+				break
+		if not ok:
+			break
+		best = n
+	return best
+
+
+## Прірва n, за нею уступ заввишки h (легкий з розбігу, стрибок + ривок): чи став на уступ.
+func _dash_ledge_gap_ok(n: int, h: int, dash_at: int) -> bool:
+	for off in range(-16, 17, 2):
+		var g := _grid()
+		_add_pit(g, n)
+		_fill(g, WALL + n, COLS - 2, F - h, F - 1, "#")
+		var w := _make(g)
+		var p := w.players[1]
+		_place(w.players[0], 6 * T, FLOOR_Y)
+		_place(p, 12 * T, FLOOR_Y)
+		_settle(w)
+		var jumping := false
+		var air_k := -1
+		for i in 400:
+			if not jumping and p.x + p.w >= WALL * T + off:
+				jumping = true
+			w.step([_in(), _in(1.0, 0.0, jumping, false, false, false, air_k == dash_at)])
+			if air_k == -1 and not p.on_ground:
+				air_k = 0
+			elif air_k >= 0:
+				air_k += 1
+				if p.on_ground:
+					if absf(p.bottom() - (FLOOR_Y - h * T)) < 0.01:
+						return true
+					break
+			if p.y > FLOOR_Y + T:
+				break
+	return false
+
+
+func _dash_max_ledge_gap(h: int) -> int:
+	var best := 0
+	for n in range(1, 20):
+		var ok := false
+		for k in range(0, DASH_TIMES, 2):
+			if _dash_ledge_gap_ok(n, h, k):
+				ok = true
+				break
+		if not ok:
+			break
+		best = n
+	return best
+
+
+func _dash_bump_max_gap(kind: int) -> int:
+	var best := 0
+	for n in range(1, 30):
+		var ok := false
+		for k in DASH_TIMES:
+			if _bump_run(kind, WALL * T, 0, n, 0, k).ok:
+				ok = true
+				break
+		if not ok:
+			break
+		best = n
+	return best

@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_stand_on_partner()
 	_test_ride_partner()
 	_test_pyramid_jump()
+	_test_jump_from_airborne_partner()
 	_test_side_push()
 	_test_carry_jump()
 	_test_tunnel()
@@ -97,6 +98,124 @@ func _test_pyramid_jump() -> void:
 		min_bottom = minf(min_bottom, w.players[1].bottom())
 	var rise := ground - min_bottom
 	_check(rise > 4 * T + 2, "легкий зі спини важкого застрибує на 4+ тайли (%.1f)" % rise)
+
+
+## «Піраміда в стрибку»: з голови напарника, що сам у повітрі, відштовхнутися можна, але опори немає —
+## поштовх слабший, а напарника відкидає вниз. Найкраща — вища за стоячу піраміду, але не 5 тайлів.
+func _test_jump_from_airborne_partner() -> void:
+	var w := _stacked()
+	var ground := w.players[0].bottom() # підлога
+	# Стояча піраміда: підйом від голови важкого, з якої відштовхнулися
+	var head := w.players[0].y
+	var stand_peak := ground
+	for i in 90:
+		w.step([IDLE, JUMP])
+		stand_peak = minf(stand_peak, w.players[1].bottom())
+	var stand_rise := head - stand_peak
+
+	# Контроль: важкий стрибає з легким, легкий не стрибає — траєкторія важкого без протидії
+	w = _stacked()
+	var heavy_y: Array[float] = []
+	for i in 60:
+		w.step([JUMP, IDLE])
+		heavy_y.append(w.players[0].y)
+
+	var best_peak := ground
+	var air_jumps := 0
+	var weaker := true
+	var min_recoil := INF # наскільки важкий нижче за контроль через 4 кроки після поштовху
+	var coyote_zero := true
+	for k in range(1, 30):
+		w = _stacked()
+		var heavy := w.players[0]
+		var light := w.players[1]
+		var takeoff := 0.0
+		var jumped_at := -1
+		var peak := ground
+		for i in 60:
+			var in_air := not heavy.on_ground
+			var before := light.bottom()
+			w.step([JUMP, JUMP if i >= k else IDLE])
+			for e: Dictionary in w.events:
+				if e.type == "jump" and e.id == light.id and in_air:
+					air_jumps += 1
+					jumped_at = i
+					takeoff = before
+			# Напарник на початку кроку вже летів, а легкий і далі на ньому: coyote має бути нуль
+			if in_air and light.standing_on == heavy.id and light.coyote > 0.0:
+				coyote_zero = false
+			peak = minf(peak, light.bottom())
+			# Через кілька кроків після поштовху важкий помітно нижче, ніж летів би без нього
+			if jumped_at != -1 and i == jumped_at + 4:
+				min_recoil = minf(min_recoil, heavy.y - heavy_y[i])
+		if jumped_at != -1:
+			best_peak = minf(best_peak, peak)
+			if takeoff - peak >= stand_rise - 1.0:
+				weaker = false
+	var best := (ground - best_peak) / T
+	_check(air_jumps > 0, "легкий відштовхується з голови важкого в повітрі (спроб: %d)" % air_jumps)
+	_check(weaker, "з голови в повітрі поштовх слабший, ніж з голови стоячого (підйом від точки відриву)")
+	_check(min_recoil >= 4.0, "після поштовху важкого відкидає вниз (за 4 кроки нижче на %.1f од., треба 4+)" % min_recoil)
+	_check(coyote_zero, "coyote від напарника в повітрі не поповнюється")
+	_check(best > (ground - stand_peak) / T + 0.05 and best < 5.0 - 0.05,
+			"найкраща піраміда в стрибку вища за стоячу (%.2f), але не 5 тайлів (%.2f)" % [
+			(ground - stand_peak) / T, best])
+
+	# Одночасне натискання: на початку кроку важкий ще стоїть — легкий стрибає на повну
+	w = _stacked()
+	w.step([JUMP, JUMP])
+	_check(absf(w.players[1].vy + float(Sim.BODIES[Sim.LIGHT].jump_vel) - float(Sim.BODIES[Sim.LIGHT].gravity) * Sim.STEP) < 0.01,
+			"одночасний стрибок: легкий відштовхується від важкого, що ще стоїть, на повну силу")
+
+	# Симетрично: важкий на голові легкого відштовхується, поки легкий у повітрі; легкого відкидає сильніше
+	var light_recoil := _heavy_on_light_recoil(true) - _heavy_on_light_recoil(false)
+	_check(light_recoil >= Sim.AIR_PUSH_RECOIL_LIGHT - 1.0,
+			"важкий з голови легкого в повітрі відштовхується, легкого відкидає вниз (+%.0f од./с)" % light_recoil)
+	_check(Sim.AIR_PUSH_RECOIL_LIGHT > Sim.AIR_PUSH_RECOIL_HEAVY, "легкого відкидає сильніше, ніж важкого")
+
+	# Удар пузом з голови важкого в повітрі: підкидає, але слабше, а важкого відкидає вниз
+	w = _stacked()
+	w.step([JUMP, IDLE])
+	for i in 9:
+		w.step([JUMP, IDLE])
+	var vy_before := w.players[0].vy
+	w.step([{"move_x": 0.0, "jump": true, "bump": true}, IDLE])
+	var light := w.players[1]
+	_check(light.launched and absf(light.vy + Sim.BUMP_VY * Sim.BUMP_AIR_MULT) < 0.01,
+			"удар пузом з голови важкого в повітрі підкидає легкого слабше (vy %.0f)" % light.vy)
+	_check(w.players[0].vy > vy_before + Sim.AIR_PUSH_RECOIL_HEAVY - 30.0,
+			"після удару в повітрі важкого відкидає вниз")
+	var floor_y := ground
+	var bump_peak := light.bottom()
+	for i in 90:
+		w.step([IDLE, JUMP])
+		bump_peak = minf(bump_peak, light.bottom())
+	_check((floor_y - bump_peak) / T < 5.0 - 0.05, "удар з голови в стрибку не дає 5 тайлів (%.2f)" % ((floor_y - bump_peak) / T))
+
+
+## Важкий стоїть на голові легкого, легкий стрибає; на 6-му кроці важкий тисне стрибок (або ні).
+## Повертає vy легкого одразу після того кроку.
+func _heavy_on_light_recoil(heavy_jumps: bool) -> float:
+	var w := _flat()
+	_settle(w)
+	var heavy := w.players[0]
+	var light := w.players[1]
+	heavy.x = light.x - 1
+	heavy.y = light.y - 30
+	for i in 40:
+		w.step([IDLE, IDLE])
+	_check(heavy.standing_on == light.id, "важкий стоїть на голові легкого")
+	for i in 6:
+		w.step([IDLE, JUMP])
+	var jumped := false
+	w.step([JUMP if heavy_jumps else IDLE, JUMP])
+	for e: Dictionary in w.events:
+		if e.type == "jump" and e.id == heavy.id:
+			jumped = true
+	if heavy_jumps:
+		_check(jumped and not light.on_ground, "важкий відштовхнувся з голови легкого в повітрі")
+		_check(heavy.vy < 0.0, "важкий летить угору після поштовху")
+	return light.vy
 
 
 func _test_side_push() -> void:

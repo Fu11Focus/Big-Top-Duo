@@ -734,8 +734,8 @@ func _room_index(title: String) -> int:
 	return -1
 
 
-## «Гиря»: важкий кладе гирю біля плаваючого уступу (6 тайлів), стає на неї, легкий на голову
-## важкому; важкий стрибає, легкий відштовхується в стрибку — бере зірку. Далі обидва до виходу.
+## «Гиря»: важкий кладе гирю біля плаваючого уступу (5 тайлів), стає на неї, легкий на голову
+## важкому й стрибає з неї (піраміда на гирі) — бере зірку. Далі обидва до виходу.
 func _test_room_kettlebell_solvable() -> void:
 	var idx := _room_index("room.kettlebell.title")
 	_check(idx >= 0 and idx == Rooms.count() - 2, "кімната «Гиря» в черзі перед «Батогом»")
@@ -744,15 +744,8 @@ func _test_room_kettlebell_solvable() -> void:
 			"гиря лягла біля уступу (x %.0f..%.0f)" % [w.bell.x, w.bell.x + w.bell.w])
 	_check(w.players[0].on_ground and absf(w.players[0].bottom() - w.bell.y) < 0.01, "важкий стоїть на гирі")
 	_check(w.players[1].standing_on == Sim.HEAVY, "легкий на голові важкого, що стоїть на гирі")
-	# Момент відштовхування легкого — перебором (як у tests/test_reach.gd)
-	var t_ok := -1
-	for t in range(0, 25):
-		w = _kettlebell_stack(idx)
-		_pyramid_jump(w, t, 6 * T)
-		if w.exit_open():
-			t_ok = t
-			break
-	_check(t_ok != -1, "піраміда в стрибку з гирі дістала зірку на уступі (легкий відштовхнувся на кроці %d)" % t_ok)
+	_pyramid_from_bell(w, 7 * T)
+	_check(w.exit_open(), "піраміда на гирі дістала зірку на уступі")
 	_walk_both_to(w, 27 * T + 8, 900)
 	_check(w.completed, "кімната «Гиря» пройдена")
 
@@ -780,28 +773,28 @@ func _kettlebell_stack(idx: int) -> Sim:
 	return w
 
 
-## Піраміда в стрибку: важкий стрибає (тримає), легкий тисне стрибок з кроку t і, вже вище уступу
+## Піраміда на гирі: важкий стоїть, легкий стрибає з його голови (тримає) і, вже вище уступу
 ## (верх ledge_top) або падаючи, кермує праворуч.
-func _pyramid_jump(w: Sim, t: int, ledge_top: float) -> void:
+func _pyramid_from_bell(w: Sim, ledge_top: float) -> void:
 	var light := w.players[1]
 	for i in 120:
-		var steer := i > t and (light.vy >= 0.0 or light.bottom() < ledge_top)
-		w.step([JUMP, {"move_x": 1.0 if steer else 0.0, "jump": i >= t}])
+		var steer := i > 0 and (light.vy >= 0.0 or light.bottom() < ledge_top)
+		w.step([IDLE, {"move_x": 1.0 if steer else 0.0, "jump": true}])
 	_settle(w)
 
 
 ## Без гирі не дістати: жодна дія з таблиці досяжності без гирі (стрибки, піраміда — зокрема
-## в стрибку, удари пузом) — перебором місця й моменту (tests/room_bypass.gd). І з гирею звичайна
-## піраміда (без стрибка) теж не дістає — потрібна саме піраміда в стрибку з гирі.
+## в стрибку, удари пузом) — перебором місця й моменту (tests/room_bypass.gd). І самої гирі мало:
+## легкий з гирі не дістає — потрібна піраміда на гирі.
 func _test_room_kettlebell_needs_bell() -> void:
 	var idx := _room_index("room.kettlebell.title")
 	var found: String = RB.light_star(idx, 0, RB.NO_BELL_KINDS)
 	_check(found == "", "кімната «Гиря»: без гирі зірку не взяти %s" % ("" if found == "" else "(обхід: %s)" % found))
-	found = RB.light_star(idx, 0, [RB.LIGHT_BELL, RB.PYRAMID_BELL, RB.BUMP_HEAD_BELL])
-	_check(found == "", "кімната «Гиря»: з гирі без стрибка важкого не дістати %s" % (
+	found = RB.light_star(idx, 0, [RB.LIGHT_BELL])
+	_check(found == "", "кімната «Гиря»: легкий сам з гирі не дістає %s" % (
 			"" if found == "" else "(обхід: %s)" % found))
-	found = RB.light_star(idx, 0, [RB.PYRAMID_JUMP_BELL])
-	_check(found != "", "кімната «Гиря»: піраміда в стрибку з гирі дістає (%s)" % found)
+	found = RB.light_star(idx, 0, [RB.PYRAMID_BELL])
+	_check(found != "", "кімната «Гиря»: піраміда на гирі дістає (%s)" % found)
 
 
 ## «Батіг»: легкий злітає на уступ кидком із зони, важкий підстрибує під уступом,
