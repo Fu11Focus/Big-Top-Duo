@@ -298,6 +298,69 @@ Landscape 1536x1024.
 
 
 
+## Спайк: цикл бігу (покадрово)
+
+Файл результату: `heavy/run-test.png` (2026-11-25, ChatGPT). Референси: `heavy/model-sheet.png` і `docs/art/references/style-frames/frame1-teeterboard.png`.
+
+```
+Attached: (1) the model sheet of the HEAVY acrobat (the second pose is
+his running pose), (2) a game frame showing the art style.
+
+Draw a RUN CYCLE animation sprite sheet of this exact character for a
+2D side-scrolling game: 8 frames of one seamless looping run.
+
+CONSISTENCY (most important)
+- The SAME character in every frame: identical face, hair bun,
+  red-orange costume with cream accents, belt with gold buckle, dark
+  boots, identical body proportions and size.
+- Same scale in every frame. Strict side view, facing right.
+- Run in place: the body stays at the same horizontal position in its
+  cell; only the limbs and the body bob move. Feet touch one shared
+  invisible ground line at the same height in every cell.
+- Same hand-painted style and outline weight as the references.
+
+LAYOUT
+- A grid of 4 columns x 2 rows, one frame per cell, read left to right,
+  top row then bottom row. Each cell the same size, the character
+  centered horizontally in it, generous empty space around.
+
+THE 8 FRAMES (classic run cycle, heavy and grounded, arms swing
+opposite to legs)
+1. Contact: right foot strikes the ground in front, left leg behind.
+2. Down: body at its lowest, right knee bent taking the weight.
+3. Passing: left leg swings forward past the right leg.
+4. Up: body at its highest, pushing off the right foot, both feet
+   almost off the ground.
+5. Contact: left foot strikes the ground in front, right leg behind.
+6. Down: body lowest, left knee bent.
+7. Passing: right leg swings forward past the left leg.
+8. Up: body highest, pushing off the left foot.
+The round belly bounces slightly with each step.
+
+BACKGROUND AND LIGHT
+- Perfectly flat, uniform background, solid grey #808080 everywhere.
+- Flat even lighting. NO glow, NO halo, NO shadows on the ground, NO
+  motion blur, NO speed lines, NO dust.
+
+No text, no labels, no numbers, no frame borders.
+Landscape 1536x1024.
+```
+
+Точкове виправлення (не допомогло, результат той самий):
+
+```
+Keep the same character, style, layout and size. Fix the motion:
+- Frames 5-8 must mirror frames 1-4 with the OTHER leg: in frames 1-4
+  the RIGHT leg leads, in frames 5-8 the LEFT leg leads.
+- Arms swing opposite to the legs: when the right leg is forward, the
+  left arm is forward and the right arm is back, and vice versa.
+  Clearly different arm positions in every frame.
+- Keep the feet on the same ground line and the body centered in each
+  cell.
+```
+
+Результат: зовнішність однакова в усіх кадрах (обличчя, пучок, пряжка, костюм, пропорції), стиль і фон правильні. Логіка руху хибна: ноги не чергуються (кадри 5–8 повторюють 1–4), руки майже не рухаються, позиція гуляє між клітинками. Висновок: покадрова анімація через AI зараз нежиттєздатна, лишаємо скелет. Повторити з новішими моделями тим самим промптом.
+
 ## Поради-виправлення (у той самий чат)
 
 - Персонаж «поплив»: `Match the character in the attached reference images more closely: same face shape, hair, costume colors and proportions.`
