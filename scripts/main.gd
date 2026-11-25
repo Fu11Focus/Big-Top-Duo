@@ -81,6 +81,14 @@ func _feedback(events: Array[Dictionary]) -> void:
 				input.rumble_slot(partner, 0.45, 0.1)
 			"fell":
 				input.rumble_slot(id, 0.8, 0.25)
+			"bump":
+				if e.target != -1:
+					input.rumble_slot(id, 0.5, 0.1)
+					input.rumble_slot(e.target, 0.7, 0.15)
+					_shake = maxf(_shake, 6.0)
+			"poster_broken":
+				input.rumble_slot(id, 0.3, 0.06)
+				_shake = maxf(_shake, 4.0)
 
 
 func _process(delta: float) -> void:

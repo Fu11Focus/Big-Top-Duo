@@ -2,7 +2,8 @@ class_name Sim
 extends RefCounted
 ## Ігрова симуляція: чиста логіка без вузлів сцени, без годинника і без випадковості.
 ## Однаковий стан + однаковий ввід = однаковий результат. Це основа для онлайн-гри (ADR-0002).
-## Ввід кожного гравця: { "move_x": -1..1, "jump": bool }.
+## Ввід кожного гравця: { "move_x": -1..1, "jump": bool, "bump": bool }.
+## Рівень (`level`) теж частина стану: афіші розриваються під час гри.
 ## Одиниці: тайл = 16 одиниць. Рендер масштабує їх у пікселі (ADR-0005).
 
 const TILE := LevelData.TILE
@@ -49,10 +50,23 @@ const APEX_SPEED := 45.0  # нижче цієї вертикальної шви�
 const JUMP_CUT := 0.45    # відпустив стрибок раніше — нижчий стрибок
 const COYOTE := 0.1       # можна стрибнути ще трохи після сходу з краю
 const BUFFER := 0.12      # натискання трохи до приземлення теж спрацює
-const PUSH_SHARE_HEAVY := 0.2  # при зіткненні боками важкий зсувається на 20%, легкий на 80%
+const PUSH_SHARE_HEAVY := 0.05 # при зіткненні боками важкий зсувається на 5%, легкий на 95%:
+                               # легкий ледь-ледь пхає важкого (≈0.4 тайла/с), важкий штовхає майже не гальмуючи
+## Стрибок з напарником на голові слабший (множник початкової швидкості; висота ∝ квадрату).
+const CARRY_JUMP_LIGHT := 0.78 # несеш легкого: важкий стрибає на ≈1.4 тайла замість 2.3 — сходинку 2 не взяти
+const CARRY_JUMP_HEAVY := 0.55 # несеш важкого: легкий ледве підскакує, ≈1 тайл замість 3.4
 const FALL_MARGIN := 64.0      # наскільки нижче рівня вважаємо, що герой упав
 
-const EMPTY_INPUT := {"move_x": 0.0, "jump": false}
+## Удар пузом (кнопка B): важкий різко відкидає легкого вперед.
+## Політ: ≈3 тайли вгору й ≈11 тайлів уперед по рівному, перелітає прірву 7 тайлів на уступ на 2 вище.
+const BUMP_REACH := 8.0      # на скільки перед пузом (пів тайла) дістає удар
+const BUMP_VX := 320.0       # горизонтальна швидкість запущеного легкого
+const BUMP_VY := 360.0       # початкова швидкість угору
+const BUMP_COOLDOWN := 0.4   # пауза між ударами, с
+const BUMP_STEER := 300.0    # наскільки легкий може підрулити в польоті (прискорення)
+const POSTER_SLOWDOWN := 0.85 # скільки швидкості лишається після прориву крізь афішу
+
+const EMPTY_INPUT := {"move_x": 0.0, "jump": false, "bump": false}
 
 
 class Player:
@@ -74,18 +88,23 @@ class Player:
 	var buffer := 0.0
 	var prev_jump := false
 	var facing := 1
+	var launched := false  # летить після удару пузом: не гальмує в повітрі, рве афіші
+	var bump_cd := 0.0     # скільки ще чекати до наступного удару
+	var prev_bump := false
+	var wants_bump := false # натиснув удар у цьому кроці (обробляється після вводу всіх)
 
 	func bottom() -> float:
 		return y + h
 
 	func to_array() -> Array:
-		return [x, y, vx, vy, on_ground, standing_on, coyote, buffer, prev_jump, facing]
+		return [x, y, vx, vy, on_ground, standing_on, coyote, buffer, prev_jump, facing,
+				launched, bump_cd, prev_bump]
 
 
 var level: LevelData
 var tick := 0
 var players: Array[Player] = []
-## Події останнього кроку: [{ "type": "jump"|"land"|"land_on_partner"|"fell", "id": int, ... }].
+## Події останнього кроку: [{ "type": "jump"|"land"|"land_on_partner"|"fell"|"bump"|"poster_broken", "id": int, ... }].
 ## Рендер і вібрація читають їх, але не змінюють стан.
 var events: Array[Dictionary] = []
 
@@ -115,6 +134,7 @@ func step(inputs: Array) -> void:
 	for p in players:
 		var inp: Dictionary = inputs[p.id] if p.id < inputs.size() else EMPTY_INPUT
 		_apply_input(p, inp)
+	_apply_bumps()
 	for p in players:
 		_move(p)
 	_separate_players()
@@ -127,9 +147,15 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	var b := body_of(p)
 	var move := clampf(inp.get("move_x", 0.0), -1.0, 1.0)
 	var jump: bool = inp.get("jump", false)
+	var bump: bool = inp.get("bump", false)
+	p.wants_bump = bump and not p.prev_bump
+	p.prev_bump = bump
+	p.bump_cd = maxf(0.0, p.bump_cd - STEP)
 
-	# Горизонталь
-	if move != 0.0:
+	# Горизонталь. Запущений ударом пузом летить за інерцією й лише трохи підрулює.
+	if p.launched:
+		p.vx = clampf(p.vx + move * BUMP_STEER * STEP, -BUMP_VX, BUMP_VX)
+	elif move != 0.0:
 		var accel: float = b.accel_ground if p.on_ground else b.accel_air
 		p.vx = move_toward(p.vx, move * b.run_speed, accel * STEP)
 		p.facing = int(signf(move))
@@ -144,13 +170,13 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	p.coyote = COYOTE if p.on_ground else maxf(0.0, p.coyote - STEP)
 	p.buffer = BUFFER if pressed else maxf(0.0, p.buffer - STEP)
 	if p.buffer > 0.0 and p.coyote > 0.0:
-		p.vy = -b.jump_vel
+		p.vy = -b.jump_vel * _carry_jump_mult(p)
 		p.buffer = 0.0
 		p.coyote = 0.0
 		p.on_ground = false
 		p.standing_on = -1
 		events.append({"type": "jump", "id": p.id})
-	if released and p.vy < 0.0:
+	if released and p.vy < 0.0 and not p.launched:
 		p.vy *= JUMP_CUT
 
 	# Гравітація: швидше вниз, повільніше біля верхньої точки (якщо тримаєш стрибок)
@@ -160,6 +186,52 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	elif jump and absf(p.vy) < APEX_SPEED:
 		g *= b.apex_mult
 	p.vy = minf(p.vy + g * STEP, b.max_fall)
+
+
+## Наскільки слабшає стрибок через того, хто стоїть на голові.
+func _carry_jump_mult(p: Player) -> float:
+	var mult := 1.0
+	for q in players:
+		if q.standing_on == p.id:
+			mult *= CARRY_JUMP_HEAVY if q.body == HEAVY else CARRY_JUMP_LIGHT
+	return mult
+
+
+## Удар пузом: лише важкий, лише в бік, куди дивиться. Влучає в легкого перед пузом
+## (на землі чи в повітрі) або в того, хто стоїть у нього на голові. Діє будь-де, без зон.
+func _apply_bumps() -> void:
+	for p in players:
+		if not p.wants_bump or p.body != HEAVY or p.bump_cd > 0.0:
+			continue
+		p.bump_cd = BUMP_COOLDOWN
+		var target := -1
+		for q in players:
+			if q != p and q.body == LIGHT and _in_bump_reach(p, q):
+				target = q.id
+				break
+		events.append({"type": "bump", "id": p.id, "target": target})
+		if target == -1:
+			continue
+		var q := players[target]
+		q.vx = p.facing * BUMP_VX
+		q.vy = -BUMP_VY
+		q.launched = true
+		q.on_ground = false
+		q.standing_on = -1
+		q.coyote = 0.0
+		q.buffer = 0.0
+		q.facing = p.facing
+
+
+func _in_bump_reach(p: Player, q: Player) -> bool:
+	if q.standing_on == p.id:
+		return true
+	var front := (q.x + q.w / 2 - (p.x + p.w / 2)) * p.facing
+	if front < 0.0:
+		return false
+	var overlap_y := q.y < p.bottom() and q.bottom() > p.y
+	var reach_x := q.x < p.x + p.w + BUMP_REACH and q.x + q.w > p.x - BUMP_REACH
+	return overlap_y and reach_x
 
 
 func _move(p: Player) -> void:
@@ -179,6 +251,9 @@ func _move(p: Player) -> void:
 	_move_y(p, p.vy * STEP)
 	if p.vy >= 0.0 and not p.on_ground:
 		_land_on_partner(p, prev_bottom)
+
+	if p.launched and (p.on_ground or p.vx == 0.0):
+		p.launched = false # приземлився або вперся в стіну
 
 	if p.on_ground:
 		if not was_on_ground:
@@ -295,18 +370,14 @@ func _move_x(p: Player, dx: float) -> void:
 	var bottom := floori((p.y + p.h - 0.001) / TILE)
 	if dx > 0.0:
 		var col := floori((p.x + p.w - 0.001) / TILE)
-		for ty in range(top, bottom + 1):
-			if level.solid_at(col, ty):
-				p.x = col * TILE - p.w
-				p.vx = 0.0
-				return
+		if _blocked(p, col, col, top, bottom):
+			p.x = col * TILE - p.w
+			p.vx = 0.0
 	elif dx < 0.0:
 		var col := floori(p.x / TILE)
-		for ty in range(top, bottom + 1):
-			if level.solid_at(col, ty):
-				p.x = (col + 1) * TILE
-				p.vx = 0.0
-				return
+		if _blocked(p, col, col, top, bottom):
+			p.x = (col + 1) * TILE
+			p.vx = 0.0
 
 
 func _move_y(p: Player, dy: float) -> void:
@@ -315,16 +386,32 @@ func _move_y(p: Player, dy: float) -> void:
 	var right := floori((p.x + p.w - 0.001) / TILE)
 	if dy > 0.0:
 		var row := floori((p.y + p.h - 0.001) / TILE)
-		for tx in range(left, right + 1):
-			if level.solid_at(tx, row):
-				p.y = row * TILE - p.h
-				p.vy = 0.0
-				p.on_ground = true
-				return
+		if _blocked(p, left, right, row, row):
+			p.y = row * TILE - p.h
+			p.vy = 0.0
+			p.on_ground = true
 	elif dy < 0.0:
 		var row := floori(p.y / TILE)
-		for tx in range(left, right + 1):
-			if level.solid_at(tx, row):
-				p.y = (row + 1) * TILE
-				p.vy = 0.0
-				return
+		if _blocked(p, left, right, row, row):
+			p.y = (row + 1) * TILE
+			p.vy = 0.0
+
+
+## Чи впирається герой у тверді тайли прямокутника [x0..x1]×[y0..y1].
+## Запущений ударом пузом спершу розриває афіші на шляху й летить далі, трохи сповільнившись.
+func _blocked(p: Player, x0: int, x1: int, y0: int, y1: int) -> bool:
+	if p.launched:
+		var smashed := false
+		for ty in range(y0, y1 + 1):
+			for tx in range(x0, x1 + 1):
+				if level.poster_at(tx, ty):
+					level.clear_tile(tx, ty)
+					smashed = true
+					events.append({"type": "poster_broken", "id": p.id, "tx": tx, "ty": ty})
+		if smashed:
+			p.vx *= POSTER_SLOWDOWN
+	for ty in range(y0, y1 + 1):
+		for tx in range(x0, x1 + 1):
+			if level.solid_at(tx, ty):
+				return true
+	return false
