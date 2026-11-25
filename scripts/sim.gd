@@ -129,7 +129,13 @@ const KETTLEBELL_CARRY_JUMP := 1.0 # множник стрибка, поки в�
 const WHIP_RANGE := 64.0           # дальність батога: 4 тайли від центру легкого
 const WHIP_HIT_PAD := 4.0          # наскільки батіг «пробачає» промах повз ціль (по краях її рамки)
 const WHIP_COOLDOWN := 0.5         # пауза між ударами батога, с
-const WHIP_AIM_DEADZONE := 0.38    # стік далі за це по осі — діагональ/вертикаль (8 напрямків)
+## Приціл батога (як кидок важкого): затиснув Y — легкий стоїть і цілиться, відпустив — удар.
+const WHIP_AIM_DEADZONE := 0.3     # стік ближче до центру — приціл не змінюється (лишається останній)
+const WHIP_AIM_TURN_DEG := 180.0   # клавіші й хрестовина повертають приціл до натиснутого напрямку
+                                   # з цією швидкістю, °/с: з горизонталі на діагональ — за ¼ с
+const WHIP_TAP_STEPS := 10         # відпустив Y раніше (≈0.17 с) — швидкий удар уперед, куди дивиться
+const WHIP_ASSIST_COS := 0.707     # автонаведення: ціль у межах ±45° від прицілу (косинус кута)
+                                   # притягує удар до центру своєї рамки
 const WHIP_PULL_TIME := 0.4        # за скільки секунд підтягнута ціль долітає до легкого
 const WHIP_LAND_GAP := 2.0         # зазор між легким і тим, кого він підтягнув
 const WHIP_MAX_STEP_X := 8.0       # найбільший горизонтальний зсув підтягнутого за крок (наздоганяє після стіни)
@@ -235,7 +241,10 @@ class Player extends Body:
 	var seesaw_bonus_ready := false # ще можна впіймати ритм стрибком «після»
 	var prev_ability := false
 	var wants_ability := false   # натиснув Y у цьому кроці
-	var ability_aim := Vector2.ZERO # стік на момент натискання Y (приціл батога)
+	var whip_aiming := false     # легкий тримає Y і цілиться батогом
+	var whip_aim := Vector2.ZERO # напрям прицілу батога (одиничний), до автонаведення
+	var whip_hold := 0           # скільки кроків тримає Y (коротко — швидкий удар уперед)
+	var whip_fire := false       # відпустив Y у цьому кроці: батіг б'є (обробляється після вводу всіх)
 	var whip_cd := 0.0           # скільки ще чекати до наступного удару батогом
 	var braced := false          # на початку кроку стояв на твердому (не на напарнику): опора для батога
 	var firm := false            # на початку кроку мав опору для стрибка: земля або напарник, що сам стоїть
@@ -254,7 +263,7 @@ class Player extends Body:
 				launched, bump_cd, prev_bump, prev_action, aiming, aim, held_by,
 				seesaw_flight, seesaw_jump_from, seesaw_jump_tick, seesaw_launch_tick,
 				seesaw_launch_y, seesaw_timed_rise, seesaw_memory, seesaw_chain, seesaw_bonus_ready,
-				prev_ability, whip_cd, moved_x,
+				prev_ability, whip_cd, whip_aiming, whip_aim, whip_hold, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
 				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate]
 
@@ -346,7 +355,7 @@ func step(inputs: Array) -> void:
 	# Опору для стрибка теж беремо до вводу: інакше важкий, що стрибнув раніше в черзі,
 	# забрав би опору в легкого в тому самому кроці, і результат залежав би від порядку гравців
 	for p in players:
-		p.firm = p.on_ground and (p.standing_on == -1 or players[p.standing_on].on_ground)
+		p.firm = _has_support(p)
 	bell.prev_x = bell.x
 	bell.prev_y = bell.y
 	for c in crates:
@@ -393,8 +402,9 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	var ability: bool = inp.get("ability", false)
 	p.wants_ability = ability and not p.prev_ability
 	p.prev_ability = ability
-	p.ability_aim = Vector2(move, clampf(inp.get("move_y", 0.0), -1.0, 1.0))
 	p.whip_cd = maxf(0.0, p.whip_cd - STEP)
+	if p.body == LIGHT:
+		_whip_aim_input(p, inp, ability)
 	if _dash_update(p, inp):
 		return
 
@@ -411,6 +421,9 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 			p.facing = 1 if p.aim.x > 0.0 else -1
 		move = 0.0
 		p.wants_bump = false
+	# Легкий цілиться батогом (і в кроці удару): стоїть, стік лише повертає приціл, стрибка немає
+	if p.whip_aiming or p.whip_fire:
+		move = 0.0
 	# Легкий у руках: рухатися не може, стрибок — вирватися
 	if p.held_by != -1:
 		if jump and not p.prev_jump:
@@ -438,7 +451,7 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 
 	# Стрибок: coyote time + буфер натискання + змінна висота
 	# Під час прицілу клавіша стрибка (W/↑) — це «вгору», стрибка немає
-	var pressed := jump and not p.prev_jump and not p.aiming
+	var pressed := jump and not p.prev_jump and not p.aiming and not p.whip_aiming and not p.whip_fire
 	var released := not jump and p.prev_jump
 	p.prev_jump = jump
 	# Coyote дає лише тверда опора: земля або напарник, що сам стоїть. Поки напарник у повітрі,
@@ -582,6 +595,7 @@ func _apply_actions() -> void:
 			continue
 		var q := players[t]
 		q.held_by = p.id
+		q.whip_aiming = false # схопили, поки цілився батогом, — без удару
 		q.standing_on = -1
 		q.on_ground = false
 		q.launched = false
@@ -663,12 +677,13 @@ func throw_preview(p: Player) -> PackedVector2Array:
 ## Y: важкий кладе, піднімає або скидає гирю; легкий цвьохає батогом. Діє скрізь, без зон.
 func _apply_abilities() -> void:
 	for p in players:
+		if p.body == LIGHT:
+			if p.whip_fire:
+				_whip(p)
+			continue
 		if not p.wants_ability or p.aiming or p.held_by != -1:
 			continue
-		if p.body == HEAVY:
-			_kettlebell_action(p)
-		else:
-			_whip(p)
+		_kettlebell_action(p)
 
 
 func _kettlebell_action(p: Player) -> void:
@@ -912,28 +927,161 @@ func _lift_bell(p: Player) -> void:
 		p.vy = 0.0
 
 
-## Батіг: удар у напрямку стіка (8 напрямків) на WHIP_RANGE. Стіни й афіші зупиняють лінію.
+## Приціл батога (Y): натиснув — легкий стає й цілиться, тримаєш — стік чи клавіші повертають
+## приціл, відпустив — удар (whip_fire, сам удар — у _apply_abilities). Приціл «залипає»: без вводу
+## напрямку лишається останній. Стартовий — уперед, куди дивиться легкий. У руках важкого не цілиться.
+func _whip_aim_input(p: Player, inp: Dictionary, ability: bool) -> void:
+	p.whip_fire = false
+	if p.whip_aiming:
+		if p.held_by != -1:
+			p.whip_aiming = false # схопили — приціл скасовано без удару
+			return
+		if not ability:
+			p.whip_aiming = false
+			p.whip_fire = true
+			return
+		p.whip_hold += 1
+		_whip_steer(p, inp)
+	elif p.wants_ability and p.held_by == -1 and not p.pulled():
+		p.whip_aiming = true
+		p.whip_hold = 1
+		p.whip_aim = Vector2(float(p.facing), 0.0)
+		_whip_steer(p, inp)
+
+
+## Стік задає напрям прицілу прямо (плавно, будь-який кут), клавіші й хрестовина повертають його
+## до натиснутого напрямку. Легкий дивиться в бік прицілу.
+func _whip_steer(p: Player, inp: Dictionary) -> void:
+	var v := Vector2(clampf(inp.get("move_x", 0.0), -1.0, 1.0), clampf(inp.get("move_y", 0.0), -1.0, 1.0))
+	if inp.get("aim_digital", false):
+		if v != Vector2.ZERO:
+			p.whip_aim = _whip_turn(p.whip_aim, v.normalized())
+	elif v.length() >= WHIP_AIM_DEADZONE:
+		p.whip_aim = v.normalized()
+	if p.whip_aim.x != 0.0: # строго вгору чи вниз — лишаємося обличчям туди, куди й були
+		p.facing = 1 if p.whip_aim.x > 0.0 else -1
+
+
+## Повертає одиничний v до одиничного tgt на крок WHIP_AIM_TURN_DEG коротшим шляхом
+## (протилежний — через верх). Без тригонометрії, як _turn_aim: однаково на всіх платформах.
+func _whip_turn(v: Vector2, tgt: Vector2) -> Vector2:
+	var t := deg_to_rad(WHIP_AIM_TURN_DEG) * STEP # тангенс кроку повороту ≈ кут у радіанах
+	var cross := v.x * tgt.y - v.y * tgt.x
+	if cross == 0.0 and v.dot(tgt) > 0.0:
+		return tgt
+	var perp := Vector2(-v.y, v.x) # «за годинниковою» на екрані: праворуч → униз
+	var s := signf(cross)
+	if s == 0.0: # ціль рівно позаду — повертаємо через верх
+		s = -1.0 if perp.y > 0.0 else 1.0
+	var nv := (v + perp * t * s).normalized()
+	var ncross := nv.x * tgt.y - nv.y * tgt.x
+	if cross != 0.0 and signf(ncross) != signf(cross):
+		return tgt # проскочили — ставимо точно
+	return nv
+
+
+## Батіг: удар у напрямку прицілу (швидкий удар — уперед, куди дивиться) на WHIP_RANGE,
+## з автонаведенням на ціль поруч із прицілом. Стіни й афіші зупиняють лінію.
 ## Влучив у напарника чи гирю — ціль летить по дузі й приземляється поруч із легким.
 func _whip(p: Player) -> void:
 	if p.whip_cd > 0.0:
 		return
 	p.whip_cd = WHIP_COOLDOWN
-	var dir := _whip_dir(p, p.ability_aim)
+	var dir := _whip_assist(p, _whip_raw_dir(p))
 	if dir.x != 0.0:
 		p.facing = 1 if dir.x > 0.0 else -1
-	var from := Vector2(p.x + p.w / 2, p.y + p.h / 2)
+	var from := _whip_origin(p, dir)
+	var hit := _whip_trace(p, from, dir)
+	var target: Body = hit.target
+	events.append({"type": "whip", "id": p.id, "hit": target != null,
+			"target": (target as Player).id if target is Player else -1,
+			"kettlebell": target == bell, "crate": crates.find(target) if target is Crate else -1,
+			"from": from, "to": hit.to, "dir": dir})
+	if target != null:
+		_start_pull(p, target)
+
+
+## Приціл батога для рендеру (без зміни стану): лінія від легкого до місця удару й ціль, у яку
+## влучить. Порожньо, якщо легкий не цілиться або тримає Y ще коротко (вийде швидкий удар).
+func whip_preview(p: Player) -> Dictionary:
+	if not p.whip_aiming or p.whip_hold < WHIP_TAP_STEPS:
+		return {}
+	var dir := _whip_assist(p, p.whip_aim, true)
+	var from := _whip_origin(p, dir)
+	var hit := _whip_trace(p, from, dir, true)
+	hit.from = from
+	hit.dir = dir
+	return hit
+
+
+## Звідки б'є батіг: з руки — бічного краю тіла легкого (на висоті центру) в бік удару.
+## Так легкий, що стоїть на самому краю уступу, б'є вниз-уперед повз край, не звисаючи.
+## Строго вгору чи вниз — з центру. Рука всередині тіла, тож крізь стіну, біля якої
+## легкий стоїть, лінія не проходить: перша ж точка вже в стіні.
+func _whip_origin(p: Player, dir: Vector2) -> Vector2:
+	var side := 0.0 if absf(dir.x) < 0.001 else signf(dir.x)
+	return Vector2(p.x + p.w / 2 + side * p.w / 2, p.y + p.h / 2)
+
+
+## Напрям удару до автонаведення: приціл, а коротке натискання — горизонтально, куди дивиться.
+func _whip_raw_dir(p: Player) -> Vector2:
+	if p.whip_hold < WHIP_TAP_STEPS or p.whip_aim == Vector2.ZERO:
+		return Vector2(float(p.facing), 0.0)
+	return p.whip_aim
+
+
+## Автонаведення: серед цілей у межах ±45° від прицілу, до яких лінія від легкого дістає
+## без перешкод, бере найближчу до прицілу за кутом і б'є в центр її рамки. Цілі перебираємо
+## у сталому порядку (герої за id, гиря, ящики), тож рівний кут вирішується однаково.
+func _whip_assist(p: Player, aim: Vector2, now := false) -> Vector2:
+	var center := Vector2(p.x + p.w / 2, p.y + p.h / 2)
+	var best := aim
+	var best_dot := WHIP_ASSIST_COS
+	for t in _whip_targets(p, now):
+		var tc := Vector2(t.x + t.w / 2, t.y + t.h / 2)
+		# Рука — з того боку, де ціль; лінія від руки до центру цілі
+		var from := _whip_origin(p, tc - center)
+		var d := tc - from
+		if d.length() < 0.001:
+			continue
+		var dir := d.normalized()
+		var dot := aim.dot(dir)
+		if dot < best_dot:
+			continue
+		if _whip_trace(p, from, dir, now).target == t:
+			best = dir
+			best_dot = dot
+	return best
+
+
+## Усе, що батіг може підтягнути зараз, у сталому порядку.
+func _whip_targets(p: Player, now := false) -> Array[Body]:
+	var out: Array[Body] = []
+	for q in players:
+		if q != p and _whip_can_pull(p, q, now):
+			out.append(q)
+	if bell.holder == -1:
+		out.append(bell)
+	for c in crates:
+		if not c.pulled():
+			out.append(c)
+	return out
+
+
+## Лінія батога від from у напрямку dir: до стіни чи на всю дальність. {to, target (Body або null)}.
+func _whip_trace(p: Player, from: Vector2, dir: Vector2, now := false) -> Dictionary:
 	var to := from
 	var target: Body = null
-	var target_id := -1
-	for s in range(1, int(WHIP_RANGE) + 1):
+	# Дальність рахуємо від центру легкого: удар з руки не додає досяжності
+	var reach := WHIP_RANGE - absf(from.x - (p.x + p.w / 2))
+	for s in range(1, int(reach) + 1):
 		var pt := from + dir * float(s)
 		if level.solid_at(floori(pt.x / TILE), floori(pt.y / TILE)):
 			break
 		to = pt
 		for q in players:
-			if q != p and _whip_can_pull(p, q) and _point_near(pt, q):
+			if q != p and _whip_can_pull(p, q, now) and _point_near(pt, q):
 				target = q
-				target_id = q.id
 				break
 		if target == null and bell.holder == -1 and _point_near(pt, bell):
 			target = bell
@@ -944,27 +1092,25 @@ func _whip(p: Player) -> void:
 					break
 		if target != null:
 			break
-	events.append({"type": "whip", "id": p.id, "hit": target != null, "target": target_id,
-			"kettlebell": target == bell, "crate": crates.find(target) if target is Crate else -1,
-			"from": from, "to": to, "dir": dir})
-	if target != null:
-		_start_pull(p, target)
+	return {"to": to, "target": target}
 
 
-## Напрям батога: 8 напрямків зі стіка, без стіка — вперед.
-func _whip_dir(p: Player, aim: Vector2) -> Vector2:
-	var dx := 0.0 if absf(aim.x) < WHIP_AIM_DEADZONE else signf(aim.x)
-	var dy := 0.0 if absf(aim.y) < WHIP_AIM_DEADZONE else signf(aim.y)
-	if dx == 0.0 and dy == 0.0:
-		dx = float(p.facing)
-	return Vector2(dx, dy).normalized()
+## Напарника тягнемо, лише коли обоє на опорі на початку кроку: легкий на твердому (важкого
+## без опори не втримати; стрибок у тому ж кроці не заважає), напарник на землі, гирі, ящику,
+## дошці чи голові (у польоті батіг його не чіпляє — інакше підстрибом витягували б на 7 тайлів
+## і ями та помости переставали б тримати). Напарник не цілиться кидком і вони не стоять
+## один на одному. Гирю й ящики батіг тягне і в повітрі (_whip_targets, _whip_trace).
+## now — для лінії прицілу між кроками: опору беремо з поточного стану, тобто ту, що стане
+## опорою на початку наступного кроку (тоді й прийде удар), щоб підсвітка не брехала.
+func _whip_can_pull(p: Player, q: Player, now := false) -> bool:
+	var p_ok := p.on_ground and p.standing_on == -1 if now else p.braced
+	var q_ok := _has_support(q) if now else q.firm
+	return p_ok and q_ok and q.held_by == -1 and not q.aiming and q.standing_on != p.id
 
 
-## Напарника тягнемо, лише коли легкий має опору під ногами на початку кроку (важкого без неї
-## не втримати; стрибок у тому ж кроці не заважає),
-## напарник не цілиться кидком і вони не стоять один на одному.
-func _whip_can_pull(p: Player, q: Player) -> bool:
-	return p.braced and q.held_by == -1 and not q.aiming and q.standing_on != p.id
+## Опора для стрибка зараз: земля, гиря, ящик, дошка або напарник, що сам стоїть (як Player.firm).
+func _has_support(p: Player) -> bool:
+	return p.on_ground and (p.standing_on == -1 or players[p.standing_on].on_ground)
 
 
 func _point_near(pt: Vector2, b: Body) -> bool:
@@ -1090,7 +1236,7 @@ func _dash_update(p: Player, inp: Dictionary) -> bool:
 ## Ривок лише в легкого, лише в повітрі, один до наступної опори; не в руках і не в польоті від батога.
 func _can_dash(p: Player) -> bool:
 	return p.body == LIGHT and not p.on_ground and p.dash_ready and p.dash_left == 0 \
-			and p.held_by == -1 and not p.pulled() and not p.aiming
+			and p.held_by == -1 and not p.pulled() and not p.aiming and not p.whip_aiming
 
 
 ## Напрям — куди тиснеш стік (←/→), без стіка — куди дивишся. Політ після удару пузом, кидка
@@ -1940,6 +2086,7 @@ func _check_fall(p: Player) -> void:
 	if p.held_by != -1:
 		players[p.held_by].aiming = false
 		p.held_by = -1
+	p.whip_aiming = false
 	if p.aiming:
 		p.aiming = false
 		var q := _held_by_player(p)

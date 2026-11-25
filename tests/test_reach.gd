@@ -91,13 +91,16 @@ const EXPECT := {
 	"throw.ledge_at_4": 8,
 	"throw.ledge_at_6": 7,
 	# 8. Батіг
-	"whip.reach_x": 4.0,
+	"whip.reach_x": 3.9, # було 4.0: удар з руки, дальність від центру легкого (цілі кроки від руки)
 	"whip.reach_up": 3.8,
-	"whip.reach_diag": 2.7,
+	"whip.reach_diag": 2.6, # було 2.7: те саме
 	"whip.ledge_stand": 4,
-	"whip.ledge_jump": 7,
+	"whip.ledge_jump": 4, # було 7: напарника в польоті батіг не тягне, тож як стоячи
 	"whip.ledge_bell": 5,
 	"whip.gap": 3,
+	"whip.gap_edge": 5, # P4: обоє звисають над прірвою, скільки стоять (легкий до 8.5, важкий до 11.5 од.)
+	"whip.ledge_carry": 4, # P4: важкий з гирею в руках — як без неї
+	"whip.ledge_crate": 4, # P4: ящик з підлоги на уступ (у польоті ящик теж ловиться)
 	# 9. Пасивні правила
 	"tunnel.light_1": true,
 	"tunnel.heavy_1": false,
@@ -119,6 +122,8 @@ const EXPECT := {
 	"seesaw.heavy_drop_50.light_timed": 9.1,
 	"seesaw.bell_drop.light": 5.4,
 	"seesaw.bell_drop.light_timed": 6.0,
+	"seesaw.crate_drop_70.light": 12.1, # P4, «Противага»: ящик з помосту h 7 на піднятий край
+	"seesaw.crate_drop_70.light_timed": 12.7,
 	"seesaw.duo.light": [5.0, 6.4, 7.6, 8.8, 10.0, 11.2, 12.5, 13.7, 14.9, 16.1, 16.4, 16.4, 16.4, 16.4, 16.4, 16.4],
 	"seesaw.duo.heavy": [2.8, 3.6, 4.2, 4.8, 5.4, 6.0, 6.7, 7.3, 7.9, 8.5, 9.1, 9.3, 9.3, 9.3, 9.3, 9.3],
 	"seesaw.cap.light": 16.4,
@@ -266,9 +271,12 @@ func _group_whip() -> void:
 	_row("whip.reach_up", "Вертикально вгору — зазор між головою легкого й ногами важкого", _whip_reach(Vector2(0, -1)))
 	_row("whip.reach_diag", "Діагональ — однаковий зазор по кожній осі", _whip_reach(Vector2(1, -1)))
 	_row("whip.ledge_stand", "Уступ: легкий нагорі, важкий стоїть на підлозі — найвищий", _whip_max_ledge(W_STAND))
-	_row("whip.ledge_jump", "Уступ: важкий підстрибує — найвищий", _whip_max_ledge(W_JUMP))
+	_row("whip.ledge_jump", "Уступ: важкий підстрибує — найвищий (у польоті не тягне)", _whip_max_ledge(W_JUMP))
 	_row("whip.ledge_bell", "Уступ: важкий стоїть на гирі — найвищий", _whip_max_ledge(W_BELL))
 	_row("whip.gap", "Найширша прірва, через яку легкий перетягує важкого", _whip_max_gap())
+	_row("whip.gap_edge", "Те саме, коли обоє звисають над краями прірви", _whip_max_gap(true))
+	_row("whip.ledge_carry", "Уступ: важкий стоїть на підлозі з гирею в руках — найвищий", _whip_max_ledge(W_CARRY))
+	_row("whip.ledge_crate", "Уступ: легкий нагорі витягує ящик з підлоги — найвищий", _whip_crate_max_ledge())
 
 
 func _group_passive() -> void:
@@ -699,7 +707,7 @@ func _throw_max_ledge(n: int) -> int:
 
 # --- 8. Батіг -----------------------------------------------------------------
 
-enum {W_STAND, W_JUMP, W_BELL}
+enum {W_STAND, W_JUMP, W_BELL, W_CARRY}
 
 
 ## Чи влучає батіг у важкого, що висить у точці (x — лівий край, bottom — ноги) цього ж кроку.
@@ -710,8 +718,12 @@ func _whip_hits(dir: Vector2, hx: float, h_bottom: float) -> bool:
 	_place(heavy, 6 * T, FLOOR_Y)
 	_place(light, 20 * T, FLOOR_Y)
 	_settle(w)
+	# Легкий затискає Y і цілиться, поки важкий осторонь; перед кроком удару (відпускання) ставимо важкого
+	for i in Sim.WHIP_TAP_STEPS:
+		w.step([_in(), _in(dir.x, dir.y, false, false, false, true)])
 	_place(heavy, hx, h_bottom)
-	w.step([_in(), _in(dir.x, dir.y, false, false, false, true)])
+	heavy.on_ground = true # ніби стоїть на опорі в цій точці: напарника в польоті батіг не тягне
+	w.step([_in(), _in(dir.x, dir.y)])
 	return _whip_hit_heavy(w)
 
 
@@ -749,7 +761,12 @@ func _whip_reach(dir: Vector2) -> float:
 func _whip_ledge_ok(h: int, mode: int, light_off: float, heavy_k: float, dir: Vector2, t: int) -> bool:
 	var g := _grid()
 	_add_ledge(g, h)
-	var w := _make(g, Vector2i(WALL - 1, F - 1) if mode == W_BELL else Vector2i(1, F - 1))
+	var bell_cell := Vector2i(1, F - 1)
+	if mode == W_BELL:
+		bell_cell = Vector2i(WALL - 1, F - 1)
+	elif mode == W_CARRY:
+		bell_cell = Vector2i(-1, -1) # гиря в руках важкого
+	var w := _make(g, bell_cell)
 	var heavy := w.players[0]
 	var light := w.players[1]
 	if mode == W_BELL:
@@ -760,8 +777,11 @@ func _whip_ledge_ok(h: int, mode: int, light_off: float, heavy_k: float, dir: Ve
 	light.facing = -1
 	_settle(w)
 	var target := FLOOR_Y - h * T
-	for i in t + 120:
-		w.step([_in(0.0, 0.0, mode == W_JUMP), _in(dir.x, dir.y, false, false, false, i == t)])
+	# Легкий тримає Y з прицілом dir і відпускає на кроці t (удар — у кроці відпускання)
+	var hold := Sim.WHIP_TAP_STEPS
+	for i in range(-hold, t + 120):
+		w.step([_in(0.0, 0.0, mode == W_JUMP and i >= 0),
+				_in(dir.x, dir.y, false, false, false, i >= t - hold and i < t)])
 		if i == t and not _whip_hit_heavy(w):
 			return false # промах: далі можна не симулювати
 		if i > t and heavy.on_ground and absf(heavy.bottom() - target) < 0.01:
@@ -773,7 +793,7 @@ func _whip_max_ledge(mode: int) -> int:
 	var best := 0
 	var dirs := [Vector2(0, 1), Vector2(-1, 1)]
 	# Перебір: важкий від самої стіни до 2 тайлів від неї, батіг униз і по діагоналі, момент — до 0.5 с
-	# після стрибка важкого (найвище він на кроці ≈14). На практиці рекорд дає батіг униз з навису.
+	# після стрибка важкого. Напарника в польоті батіг не тягне, тож підстриб нічого не додає.
 	var ks: Array = [0.0] if mode == W_BELL else range(0, 9).map(func(k: int) -> float: return k * 4.0)
 	var ts: Array = range(0, 30, 2) if mode == W_JUMP else [0]
 	for h in range(1, 20):
@@ -797,28 +817,82 @@ func _whip_max_ledge(mode: int) -> int:
 	return best
 
 
-## Легкий на лівому краю прірви n, важкий на правому. Батіг вправо: чи опинився важкий на лівому боці.
-func _whip_gap_ok(n: int) -> bool:
+## Легкий на краю уступу h (light_off — наскільки звисає), ящик на підлозі впритул до стіни.
+## Батіг у напрямку dir. Чи опинився ящик на уступі.
+func _whip_crate_ledge_ok(h: int, light_off: float, dir: Vector2) -> bool:
+	var g := _grid()
+	_add_ledge(g, h)
+	_put_char(g, WALL - 1, F - 1, "O")
+	var w := _make(g)
+	var heavy := w.players[0]
+	var light := w.players[1]
+	_place(heavy, 8 * T, FLOOR_Y)
+	_place(light, WALL * T - light_off, FLOOR_Y - h * T)
+	light.facing = -1
+	_settle(w)
+	var crate: Sim.Crate = w.crates[0]
+	var target := FLOOR_Y - h * T
+	for i in range(-Sim.WHIP_TAP_STEPS, 120):
+		w.step([_in(), _in(dir.x, dir.y, false, false, false, i < 0)])
+		if i > 0 and crate.on_ground and not crate.pulled() and absf(crate.bottom() - target) < 0.01:
+			return true
+	return false
+
+
+func _whip_crate_max_ledge() -> int:
+	var best := 0
+	for h in range(1, 20):
+		var ok := false
+		for light_off in [0.0, 3.0, 6.0, 8.0]:
+			for dir in [Vector2(0, 1), Vector2(-1, 1)]:
+				if _whip_crate_ledge_ok(h, light_off, dir):
+					ok = true
+					break
+			if ok:
+				break
+		if not ok:
+			break
+		best = h
+	return best
+
+
+## Легкий на лівому краю прірви n, важкий на правому; lo, ho — наскільки кожен звисає над прірвою.
+## Батіг вправо (aim_y — нахил прицілу): чи опинився важкий на лівому боці.
+func _whip_gap_ok(n: int, lo := 0.0, ho := 0.0, aim_y := 0.0) -> bool:
 	var g := _grid()
 	_add_pit(g, n)
 	var w := _make(g)
 	var heavy := w.players[0]
 	var light := w.players[1]
-	_place(light, WALL * T - light.w - 0.01, FLOOR_Y)
-	_place(heavy, (WALL + n) * T + 0.01, FLOOR_Y)
+	_place(light, WALL * T - light.w - 0.01 + lo, FLOOR_Y)
+	_place(heavy, (WALL + n) * T + 0.01 - ho, FLOOR_Y)
 	light.facing = 1
 	_settle(w)
-	for i in 120:
-		w.step([_in(), _in(1.0 if i == 0 else 0.0, 0.0, false, false, false, i == 0)])
+	if not light.on_ground or not heavy.on_ground:
+		return false
+	# Тримає Y з прицілом праворуч і відпускає на кроці 0
+	for i in range(-Sim.WHIP_TAP_STEPS, 120):
+		w.step([_in(), _in(1.0 if i <= 0 else 0.0, aim_y if i <= 0 else 0.0, false, false, false, i < 0)])
 		if i > 0 and heavy.on_ground and absf(heavy.bottom() - FLOOR_Y) < 0.01 and heavy.x < WALL * T:
 			return true
 	return false
 
 
-func _whip_max_gap() -> int:
+## edge — перебір звисання обох над краями (до пів од. від зриву) і нахилу прицілу.
+func _whip_max_gap(edge := false) -> int:
 	var best := 0
+	var light_w: float = Sim.BODIES[Sim.LIGHT].w
+	var heavy_w: float = Sim.BODIES[Sim.HEAVY].w
+	var los: Array = [0.0, 4.0, light_w - 0.5] if edge else [0.0]
+	var hos: Array = [0.0, 4.0, 8.0, heavy_w - 0.5] if edge else [0.0]
+	var aims: Array = [0.0, 0.2, -0.2] if edge else [0.0]
 	for n in range(1, 10):
-		if not _whip_gap_ok(n):
+		var ok := false
+		for lo in los:
+			for ho in hos:
+				for aim_y in aims:
+					ok = ok or _whip_gap_ok(n, lo, ho, aim_y)
+		if not ok:
 			break
 		best = n
 	return best
@@ -904,6 +978,7 @@ const SIDE_R := 1
 const JUMP_ON := 0    # легкий з підлоги застрибує на піднятий край, підкидає важкого
 const HEAVY_DROP := 1 # важкий падає на піднятий край з висоти (ноги на param тайлів над підлогою)
 const BELL_DROP := 2  # важкий стоїть на піднятому краю, стрибає й скидає гирю на кроці param
+const CRATE_DROP := 3 # ящик падає на піднятий край з висоти (низ ящика на param тайлів над підлогою)
 
 
 func _group_seesaw() -> void:
@@ -919,6 +994,10 @@ func _group_seesaw() -> void:
 	var b := _toss_best(BELL_DROP, range(0, 41))
 	_row("seesaw.bell_drop.light", "Гиря, скинута в стрибку важкого з піднятого краю — легкий злітає (без ритму)", b.idle)
 	_row("seesaw.bell_drop.light_timed", "  те саме, легкий упіймав ритм", b.timed)
+	# Кімната «Противага» (P4): ящик зіштовхнуто з помосту h 7 на піднятий край (падіння 6 тайлів)
+	var c := _toss_best(CRATE_DROP, [7.0])
+	_row("seesaw.crate_drop_70.light", "Ящик упав з помосту h 7 (6 тайлів до краю) — легкий злітає (без ритму)", c.idle)
+	_row("seesaw.crate_drop_70.light_timed", "  те саме, легкий упіймав ритм", c.timed)
 
 	# Розгойдування від стандартного старту: легкий застрибнув з підлоги на піднятий край
 	var start_drop := (_stack_height(S_LIGHT) - 1.0) * T
@@ -941,9 +1020,11 @@ func _group_seesaw() -> void:
 		_row("seesaw.%s.heavy_max" % m[1], "Розгойдування %s — найвище важкий" % m[2], r.heavy.max())
 
 
-func _board_sim(bell_cell := Vector2i(1, F - 1)) -> Sim:
+func _board_sim(bell_cell := Vector2i(1, F - 1), crate := false) -> Sim:
 	var g := _grid()
 	_fill(g, BOARD_X0, BOARD_X0 + 4, F - 1, F - 1, "S")
+	if crate:
+		_put_char(g, 8, F - 1, "O")
 	return _make(g, bell_cell)
 
 
@@ -964,7 +1045,7 @@ func _hang_edge(w: Sim, p: Sim.Body, side: int, drop: float) -> void:
 ## Одне підкидання. Ціль (той, кого підкидає) стоїть на лівому нижньому краю; press — з якого кроку
 ## ціль тисне й тримає стрибок (-1 — нічого не тисне). Повертає крок поштовху й найвищу точку ніг цілі.
 func _toss_run(setup: int, param: float, press: int) -> Dictionary:
-	var w := _board_sim(Vector2i(-1, -1) if setup == BELL_DROP else Vector2i(1, F - 1))
+	var w := _board_sim(Vector2i(-1, -1) if setup == BELL_DROP else Vector2i(1, F - 1), setup == CRATE_DROP)
 	var heavy := w.players[0]
 	var light := w.players[1]
 	var target := heavy if setup == JUMP_ON else light
@@ -972,13 +1053,15 @@ func _toss_run(setup: int, param: float, press: int) -> Dictionary:
 	match setup:
 		JUMP_ON:
 			_place(light, (BOARD_X0 + 6) * T, FLOOR_Y)
-		HEAVY_DROP:
+		HEAVY_DROP, CRATE_DROP:
 			_place(heavy, 10 * T, FLOOR_Y)
 		BELL_DROP:
 			_hang_edge(w, heavy, SIDE_R, 0.0)
 	_settle(w)
 	if setup == HEAVY_DROP:
 		_hang_edge(w, heavy, SIDE_R, param * T - (FLOOR_Y - w.seesaw_edge_top(0, SIDE_R)))
+	elif setup == CRATE_DROP:
+		_hang_edge(w, w.crates[0], SIDE_R, param * T - (FLOOR_Y - w.seesaw_edge_top(0, SIDE_R)))
 	var span := w.seesaw_edge_span(0, SIDE_R)
 	var edge_cx := (span.x + span.y) / 2
 	var flip := -1

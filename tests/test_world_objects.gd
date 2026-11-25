@@ -295,7 +295,7 @@ func _test_door_blocks_whip() -> void:
 	light.x = 18 * T + 2
 	_settle(w)
 	_face(w, light, -1)
-	var evs := _events_until(w, 1, func(e): return e.type == "whip", [IDLE, {"move_x": -1.0, "ability": true}])
+	var evs := _events_until(w, 2, func(e): return e.type == "whip", [IDLE, {"move_x": -1.0, "ability": true}])
 	_check(evs.size() == 1 and not evs[0].hit, "батіг крізь зачинені двері не дістає важкого")
 
 
@@ -532,7 +532,7 @@ func _test_crate_whip() -> void:
 	light.x = crate.x + crate.w + 2.5 * T
 	_settle(w)
 	_face(w, light, -1)
-	var evs := _events_until(w, 1, func(e): return e.type == "whip", [IDLE, {"move_x": -1.0, "ability": true}])
+	var evs := _events_until(w, 2, func(e): return e.type == "whip", [IDLE, {"move_x": -1.0, "ability": true}])
 	_check(evs.size() == 1 and evs[0].hit and evs[0].crate == 0, "батіг влучає в ящик")
 	_settle(w, 60)
 	_check(crate.on_ground and not crate.pulled() and absf(crate.bottom() - FLOOR) < 0.01 \
@@ -633,7 +633,7 @@ func _room(title: String) -> int:
 ## «Кнопка»: важкий заштовхує ящик на плиту, обидва проходять шлюз.
 func _test_room_plate_solvable() -> void:
 	var idx := _room("room.plate.title")
-	_check(idx == Rooms.count() - 2, "кімната «Кнопка» — передостання, перед «Дві кнопки» й пісочницею")
+	_check(idx >= 0 and idx == _room("room.two_plates.title") - 1, "кімната «Кнопка» — перед «Дві кнопки»")
 	var w := Sim.new(Rooms.load_room(idx))
 	_settle(w)
 	var heavy := w.players[0]
@@ -713,7 +713,7 @@ func _test_room_plate_sealed() -> void:
 ## за брамою плита c «на один раз» назавжди відчиняє ворота C — легкий виходить ними.
 func _test_room_two_plates_solvable() -> void:
 	var idx := _room("room.two_plates.title")
-	_check(idx == Rooms.count() - 1, "кімната «Дві кнопки» — остання перед пісочницею")
+	_check(idx >= 0 and idx == _room("room.swap.title") - 1, "кімната «Дві кнопки» — останній урок, далі головоломки P4")
 	var w := Sim.new(Rooms.load_room(idx))
 	_settle(w)
 	var heavy := w.players[0]

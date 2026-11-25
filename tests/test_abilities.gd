@@ -372,7 +372,7 @@ func _test_whip_partner() -> void:
 	_put(w, heavy, 6 * T + 3 * T)
 	w.step([IDLE, {"move_x": 0.1}])
 	_settle(w)
-	w.step([IDLE, ABILITY])
+	_tap(w)
 	var e := _event(w, "whip")
 	_check(not e.is_empty() and e.hit and e.target == heavy.id, "батіг влучає в напарника за 3 тайли")
 	_check(heavy.pulled(), "напарник летить до легкого")
@@ -390,10 +390,11 @@ func _test_whip_range_and_wall() -> void:
 	w.step([IDLE, {"move_x": 0.1}])
 	_settle(w)
 	var hx := heavy.x
-	w.step([IDLE, ABILITY])
+	_tap(w)
 	var e := _event(w, "whip")
-	_check(not e.is_empty() and not e.hit and absf(e.to.x - e.from.x - Sim.WHIP_RANGE) < 1.01,
-			"за 5 тайлів не дістає: удар у повітря на всю дальність")
+	_check(not e.is_empty() and not e.hit and absf(e.to.x - (light.x + light.w / 2) - Sim.WHIP_RANGE) < 1.01,
+			"за 5 тайлів не дістає: удар у повітря на всю дальність від центру легкого")
+	_check(absf(e.from.x - (light.x + light.w)) < 0.01, "батіг б'є з руки — з краю тіла в бік удару")
 	_settle(w)
 	_check(absf(heavy.x - hx) < 0.01 and not heavy.pulled(), "напарник на місці")
 	# Стіна між ними (колонка 26): батіг зупиняється на стіні
@@ -404,7 +405,7 @@ func _test_whip_range_and_wall() -> void:
 	_put(w, heavy, 27 * T + 8)
 	w.step([IDLE, {"move_x": 0.1}])
 	_settle(w)
-	w.step([IDLE, ABILITY])
+	_tap(w)
 	e = _event(w, "whip")
 	_check(not e.is_empty() and not e.hit and e.to.x <= 26 * T, "стіна зупиняє батіг (кінець %.0f)" % e.to.x)
 
@@ -417,7 +418,7 @@ func _test_whip_bell() -> void:
 	_put(w, light, w.bell.x + w.bell.w / 2 - 3 * T)
 	w.step([IDLE, {"move_x": 0.1}])
 	_settle(w)
-	w.step([IDLE, ABILITY])
+	_tap(w)
 	var e := _event(w, "whip")
 	_check(not e.is_empty() and e.hit and e.kettlebell and e.target == -1, "батіг влучає в гирю")
 	for i in 60:
@@ -461,25 +462,26 @@ func _test_whip_pulls_heavy_up() -> void:
 	_put(w, heavy, edge - heavy.w / 2 - 1.0)
 	_settle(w)
 	_check(light.on_ground and absf(light.bottom() - 7 * T) < 0.01, "легкий на уступі")
-	light.x = edge - light.w + 1.0 # звисає над краєм, центр — над прірвою
+	light.x = edge + 0.5 # стоїть на самому краю, не звисаючи
 	_settle(w)
-	# Зі стояння на підлозі вниз не дістає (5 тайлів), а в стрибку — так
-	w.step([IDLE, {"move_x": 0.0, "move_y": 1.0, "ability": true}])
+	# Зі стояння на підлозі вниз не дістає (5 тайлів)
+	_aimed(w, 0.0, 1.0)
 	var e := _event(w, "whip")
 	_check(not e.is_empty() and not e.hit, "важкий стоїть на підлозі — уступ 5 тайлів, батіг не дістає")
 	_settle(w)
+	# У стрибку важкий у повітрі — батіг напарника в польоті не чіпляє
 	var pulled := false
+	var whips := 0
 	for i in 120:
-		var l_in: Dictionary = {"move_x": 0.0, "move_y": 1.0, "ability": i >= 12 and not pulled}
+		# Тримає Y з прицілом униз і відпускає, коли важкий біля верхньої точки стрибка
+		var l_in: Dictionary = {"move_x": 0.0, "move_y": 1.0, "ability": i < 12}
 		w.step([JUMP if i < 20 else IDLE, l_in])
 		var ev := _event(w, "whip")
+		whips += 0 if ev.is_empty() else 1
 		pulled = pulled or (not ev.is_empty() and ev.hit and ev.target == heavy.id)
 	_settle(w)
-	_check(pulled, "у стрибку батіг дістає важкого")
-	_check(heavy.on_ground and absf(heavy.bottom() - 7 * T) < 0.01 and heavy.x + heavy.w > edge,
-			"легкий витягнув важкого на уступ")
-	_check_beside(w, heavy, light, "витягнутий важкий")
-	# Важкий на гирі під уступом — дістає й без стрибка
+	_check(whips == 1 and not pulled and heavy.bottom() > 7 * T + T, "у стрибку батіг важкого не дістає (у польоті не тягне)")
+	# Важкий на гирі під уступом, легкий на краю (не звисає) — вниз з руки дістає
 	w = _ledge()
 	heavy = w.players[0]
 	light = w.players[1]
@@ -492,15 +494,20 @@ func _test_whip_pulls_heavy_up() -> void:
 	heavy.x = w.bell.x + 1.0
 	heavy.y = w.bell.y - heavy.h - 1.0
 	_settle(w)
-	light.x = edge - light.w + 1.0
+	light.x = edge + 0.5
+	light.facing = -1
 	_settle(w)
-	w.step([IDLE, {"move_x": 0.0, "move_y": 1.0, "ability": true}])
+	_check(light.on_ground and light.x >= edge, "легкий стоїть на уступі, не звисаючи")
+	_aimed(w, 0.0, 1.0)
 	e = _event(w, "whip")
-	_check(not e.is_empty() and e.hit and e.target == heavy.id, "важкого на гирі батіг дістає без стрибка")
+	_check(not e.is_empty() and e.hit and e.target == heavy.id, "важкого на гирі батіг дістає вниз з краю уступу")
 	_settle(w, 60)
-	_check(heavy.on_ground and absf(heavy.bottom() - 7 * T) < 0.01, "важкого витягнуто з гирі на уступ")
+	_check(heavy.on_ground and absf(heavy.bottom() - 7 * T) < 0.01 and heavy.x + heavy.w > edge,
+			"важкого витягнуто з гирі на уступ")
+	_check_beside(w, heavy, light, "витягнутий важкий")
 
 
+## Напарник у польоті (падає в прірву) — не ціль для батога, гиря в падінні — ціль (_test_whip_bell).
 func _test_whip_catches_falling() -> void:
 	# Легкий на краю прірви (колонки 4..5), важкий падає в неї
 	var w := _ledge()
@@ -517,19 +524,17 @@ func _test_whip_catches_falling() -> void:
 	heavy.air_top_y = heavy.y
 	var caught := false
 	var fell := false
-	var pressed := false
+	var released := false
 	for i in 90:
-		# Цвьохає по діагоналі вниз-ліворуч, коли важкий пролітає повз
-		var press := not pressed and heavy.y >= FLOOR + 6.0
-		pressed = pressed or press
-		var l_in := {"move_x": -1.0 if press else 0.0, "move_y": 1.0, "ability": press}
+		# Тримає Y з прицілом по діагоналі вниз-ліворуч і відпускає, коли важкий пролітає повз
+		var release := not released and heavy.y >= FLOOR + 6.0
+		var l_in := {"move_x": 0.0 if released else -1.0, "move_y": 1.0, "ability": not released and not release}
+		released = released or release
 		w.step([IDLE, l_in])
 		var ev := _event(w, "whip")
 		caught = caught or (not ev.is_empty() and ev.hit)
 		fell = fell or w.events.any(func(e): return e.type == "fell")
-	_check(caught and not fell, "батіг (діагональ униз) ловить напарника, що падає в прірву")
-	_check(heavy.on_ground and absf(heavy.bottom() - FLOOR) < 0.01, "впійманий стоїть на підлозі")
-	_check_beside(w, heavy, light, "впійманий")
+	_check(released and not caught and fell, "напарника, що падає в прірву, батіг не ловить: у польоті не тягне")
 
 
 func _test_whip_cooldown() -> void:
@@ -545,8 +550,9 @@ func _test_whip_cooldown() -> void:
 		w.step([IDLE, inp])
 		if w.events.any(func(e): return e.type == "whip"):
 			ticks.append(i)
-	_check(ticks.size() == 2 and ticks[0] == 0, "за паузу WHIP_COOLDOWN лише один удар (%s)" % str(ticks))
-	_check(ticks.size() == 2 and ticks[1] >= frames and ticks[1] <= frames + 2, "після паузи батіг знову працює")
+	# Удар — у кроці відпускання (непарні кроки)
+	_check(ticks.size() == 2 and ticks[0] == 1, "за паузу WHIP_COOLDOWN лише один удар (%s)" % str(ticks))
+	_check(ticks.size() == 2 and ticks[1] >= frames + 1 and ticks[1] <= frames + 3, "після паузи батіг знову працює")
 
 
 func _test_abilities_by_body() -> void:
@@ -556,7 +562,7 @@ func _test_abilities_by_body() -> void:
 	w.players[0].x = 3 * T
 	_put(w, light, w.bell.x + w.bell.w + light.w / 2 + 1.0)
 	light.facing = 1
-	w.step([IDLE, ABILITY])
+	_tap(w)
 	_check(w.bell.holder == -1 and _event(w, "whip").size() > 0, "легкий не піднімає гирю: у нього батіг")
 	# Важкий ніколи не цвьохає
 	w = _flat()
@@ -663,7 +669,7 @@ func _test_held_light_carries_bell() -> void:
 	_check(light.held_by == heavy.id and ok, "легкий у руках — гиря на його голові їде з ним, не з'їжджає")
 
 
-## Стрибок і Y в одному кроці на землі: опору беремо на початок кроку, батіг тягне напарника.
+## Стрибок і Y в одному кроці на землі: приціл батога вимикає стрибок, батіг тягне напарника.
 func _test_whip_with_jump() -> void:
 	var w := _flat()
 	var heavy := w.players[0]
@@ -671,10 +677,11 @@ func _test_whip_with_jump() -> void:
 	_put(w, heavy, 8 * T)
 	_put(w, light, 8 * T + 40.0)
 	_face(w, light, -1)
-	w.step([IDLE, {"move_x": 0.0, "move_y": 0.0, "jump": true, "ability": true}])
+	_tap(w, {"jump": true})
 	var ev := _event(w, "whip")
 	_check(not ev.is_empty() and ev.hit and ev.target == heavy.id and heavy.pulled(),
 			"стрибок і батіг одночасно з землі — батіг тягне напарника")
+	_check(light.on_ground, "поки тримає Y, стрибок вимкнено: легкий лишився на землі")
 	# А в повітрі (опори на початку кроку немає) — не тягне
 	w = _flat()
 	heavy = w.players[0]
@@ -683,7 +690,7 @@ func _test_whip_with_jump() -> void:
 	_put(w, light, 8 * T + 40.0)
 	_face(w, light, -1)
 	w.step([IDLE, JUMP])
-	w.step([IDLE, {"jump": true, "ability": true}])
+	_tap(w, {"jump": true})
 	ev = _event(w, "whip")
 	_check(not ev.is_empty() and not heavy.pulled(), "у повітрі батіг напарника не тягне")
 
@@ -797,8 +804,8 @@ func _test_room_kettlebell_needs_bell() -> void:
 	_check(found != "", "кімната «Гиря»: піраміда на гирі дістає (%s)" % found)
 
 
-## «Батіг»: легкий злітає на уступ кидком із зони, важкий підстрибує під уступом,
-## легкий цвьохає вниз і витягує його. Обидва у виході.
+## «Батіг»: легкий злітає на уступ кидком із зони, важкий кладе гирю під уступом і стає на неї,
+## легкий з краю цвьохає вниз і витягує його. Обидва у виході.
 func _test_room_whip_solvable() -> void:
 	var idx := _room_index("room.whip.title")
 	_check(idx >= 0 and idx == _room_index("room.plate.title") - 1, "кімната «Батіг» у черзі перед «Кнопкою» (P3)")
@@ -823,17 +830,20 @@ func _test_room_whip_solvable() -> void:
 			break
 	_settle(w)
 	_check(light.on_ground and absf(light.bottom() - 7 * T) < 0.01, "кидок закинув легкого на уступ")
-	# Легкий іде до краю уступу й звисає над ним, важкий стає під уступ біля стіни
-	_walk_to(w, light, edge - light.w / 2 + 1.0, 300)
-	_walk_to(w, heavy, edge - heavy.w / 2 - 1.0, 300)
-	_check(light.on_ground and absf(light.bottom() - 7 * T) < 0.01, "легкий на краю уступу")
-	var pulled := false
-	for i in 120:
-		var l_in := {"move_y": 1.0, "ability": i >= 12 and not pulled}
-		w.step([JUMP if i < 20 else IDLE, l_in])
-		var ev := _event(w, "whip")
-		pulled = pulled or (not ev.is_empty() and ev.hit and ev.target == heavy.id)
+	# Легкий іде до краю уступу (не звисаючи), важкий кладе гирю під уступом і стає на неї
+	_walk_to(w, light, edge + light.w / 2 + 0.5, 300)
+	_walk_to(w, heavy, edge - Sim.KETTLEBELL_SIZE - Sim.KETTLEBELL_PLACE_GAP - heavy.w / 2 - 1.0, 400)
+	_face(w, heavy, 1)
+	w.step([ABILITY, IDLE])
 	_settle(w)
+	_check(w.bell.holder == -1 and w.bell.x + w.bell.w <= edge, "гиря під уступом")
+	_climb_bell(w, heavy)
+	_check(light.on_ground and absf(light.bottom() - 7 * T) < 0.01 and light.x >= edge, "легкий на краю уступу")
+	_check(heavy.on_ground and absf(heavy.bottom() - w.bell.y) < 0.01, "важкий стоїть на гирі")
+	_aimed(w, 0.0, 1.0)
+	var ev := _event(w, "whip")
+	var pulled: bool = not ev.is_empty() and ev.hit and ev.target == heavy.id
+	_settle(w, 60)
 	_check(pulled and heavy.on_ground and absf(heavy.bottom() - 7 * T) < 0.01, "легкий витягнув важкого на уступ")
 	_walk_both_to(w, 26 * T + 8, 900)
 	_check(w.completed, "кімната «Батіг» пройдена (зірка %s, важкий %.0f,%.0f, легкий %.0f,%.0f)" % [
@@ -1001,12 +1011,41 @@ func _climb(w: Sim, light: Sim.Player, heavy: Sim.Player) -> void:
 	_settle(w, 10)
 
 
+## Важкий застрибує на гирю, що лежить праворуч від нього (як гравець: стрибок і крок до неї).
+func _climb_bell(w: Sim, heavy: Sim.Player) -> void:
+	for i in 60:
+		var over := heavy.x + heavy.w / 2 > w.bell.x + w.bell.w / 2
+		var on := heavy.on_ground and absf(heavy.bottom() - w.bell.y) < 0.01
+		if on and absf(heavy.vx) < 0.01 and over:
+			break
+		w.step([{"jump": i < 10, "move_x": 0.0 if over else 1.0}, IDLE])
+	_settle(w)
+
+
 func _until_landed(w: Sim, p: Sim.Player, n: int) -> int:
 	for i in n:
 		w.step([IDLE, IDLE])
 		if p.on_ground and not p.pulled():
 			return i + 1
 	return n
+
+
+## Швидкий удар легкого: натиснув Y і відпустив наступного кроку (удар — у кроці відпускання).
+## light_in — решта вводу легкого в обох кроках.
+func _tap(w: Sim, light_in := {}, heavy_in := IDLE) -> void:
+	var press: Dictionary = light_in.duplicate()
+	press.ability = true
+	w.step([heavy_in, press])
+	var rel: Dictionary = light_in.duplicate()
+	rel.ability = false
+	w.step([heavy_in, rel])
+
+
+## Прицільний удар: затиснув Y, тримає стік (mx, my) steps кроків, відпустив (удар — в останньому кроці).
+func _aimed(w: Sim, mx: float, my: float, heavy_in := IDLE, digital := false, steps := Sim.WHIP_TAP_STEPS) -> void:
+	for i in steps:
+		w.step([heavy_in, {"move_x": mx, "move_y": my, "ability": true, "aim_digital": digital}])
+	w.step([heavy_in, {"move_x": mx, "move_y": my, "aim_digital": digital}])
 
 
 func _event(w: Sim, type: String) -> Dictionary:

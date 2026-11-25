@@ -51,6 +51,9 @@ const COLOR_BELL := Color("7a7396")
 const COLOR_BELL_SHINE := Color("d9d3f2")
 const COLOR_WHIP := Color("f2e3c6")
 const WHIP_FX_LIFE := 0.18     # скільки секунд видно хльост батога
+const WHIP_AIM_DASH := 3.0     # приціл батога: довжина риски пунктиру, в одиницях (проміжок такий самий)
+const WHIP_AIM_ALPHA := 0.7    # приціл батога: прозорість пунктиру
+const WHIP_TARGET_PAD := 2.5   # рамка підсвітки цілі, у яку влучить батіг: відступ від тіла, в одиницях
 ## Ривок легкого (RB): шлейф силуетів і швидкісні риски позаду.
 const DASH_GHOST_LIFE := 0.2   # скільки секунд тане кожен силует шлейфу
 const DASH_LINES_LIFE := 0.28  # скільки секунд видно швидкісні риски після початку ривка
@@ -361,6 +364,8 @@ func draw_front(ci: CanvasItem) -> void:
 	for p in sim.players:
 		if p.aiming:
 			_draw_throw_preview(ci, p)
+		elif p.whip_aiming:
+			_draw_whip_preview(ci, p)
 		elif active[p.id] and sim.can_throw(p):
 			_draw_prompt(ci, p, action_labels[p.id])
 	_draw_flashes(ci)
@@ -626,6 +631,37 @@ func _draw_throw_preview(ci: CanvasItem, p: Sim.Player) -> void:
 		var k := 1.0 - float(i) / maxf(1.0, n)
 		var r := 1.3 + 0.5 * k + 0.4 * sin(_time * 10.0 - i * 0.8)
 		ci.draw_circle(pts[i], r, Color(c, 0.25 + 0.65 * k), true, -1.0, true)
+
+
+## Приціл батога: пунктир від легкого до місця удару (обривається на стіні), що «біжить» уперед.
+## Ціль, у яку влучить, — у пульсуючій рамці кольору зірки, на кінці лінії — кільце.
+func _draw_whip_preview(ci: CanvasItem, p: Sim.Player) -> void:
+	var pv := sim.whip_preview(p)
+	if pv.is_empty():
+		return
+	var from: Vector2 = pv.from
+	var to: Vector2 = pv.to
+	var dir: Vector2 = pv.dir
+	var line_len := from.distance_to(to)
+	var step := WHIP_AIM_DASH * 2.0
+	var u := fmod(_time * 24.0, step)
+	while u < line_len:
+		var a := from + dir * u
+		var b := from + dir * minf(u + WHIP_AIM_DASH, line_len)
+		ci.draw_line(a, b, Color(COLOR_WHIP, WHIP_AIM_ALPHA * (1.0 - 0.5 * u / maxf(line_len, 1.0))), 1.0, true)
+		u += step
+	var target: Sim.Body = pv.target
+	if target == null:
+		ci.draw_circle(to, 1.2, Color(COLOR_WHIP, WHIP_AIM_ALPHA), true, -1.0, true)
+		return
+	var pos := Vector2(target.x, target.y)
+	if target is Sim.Player:
+		pos = interpolated_pos(target as Sim.Player)
+	var pulse := 0.5 + 0.5 * sin(_time * 10.0)
+	var pad := WHIP_TARGET_PAD + pulse * 0.8
+	var rect := Rect2(pos - Vector2(pad, pad), Vector2(target.w, target.h) + Vector2(pad, pad) * 2.0)
+	ci.draw_rect(rect, Color(COLOR_STAR, 0.6 + 0.4 * pulse), false, 1.0, true)
+	ci.draw_arc(to, 2.5, 0.0, TAU, 16, Color(COLOR_STAR, 0.9), 1.0, true)
 
 
 ## Кулька-підказка над героєм з кнопкою, яку можна натиснути.
