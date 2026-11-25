@@ -13,3 +13,6 @@ Thumbs.db
 
 # Локальні налаштування Claude
 .claude/settings.local.json
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
