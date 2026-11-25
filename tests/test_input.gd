@@ -54,6 +54,7 @@ func _init() -> void:
 	im.free()
 	_test_hold_button()
 	_test_back_and_restart()
+	_test_duplicate_pads()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
 
@@ -144,6 +145,153 @@ func _test_back_and_restart() -> void:
 	im.free()
 
 
+## Дублікати одного фізичного геймпада (DualShock 3 на macOS видно як два пристрої):
+## займає слот лише один, тінь звільняється, коли її кнопки розходяться з основним.
+func _test_duplicate_pads() -> void:
+	const GUID := "030000004c0500006802000000010000"
+	const NAME := "PLAYSTATION(R)3 Controller"
+	var im := FakePads.new()
+	im.add("pad0", GUID, NAME)
+	im.add("pad1", GUID, NAME)
+	# Обидва пристрої в один кадр показують те саме натискання стрибка
+	im.press("pad0", "jump")
+	im.press("pad1", "jump")
+	im.poll()
+	_check(im.slots == ["pad0", ""], "дублікат: зайнято один слот, основний — менший id")
+	_check(im.is_shadow("pad1"), "дублікат позначено тінню")
+	# Той самий стан і нові спільні натискання — друга копія не приєднується
+	for i in 10:
+		im.poll()
+	im.release("pad0", "jump")
+	im.release("pad1", "jump")
+	im.poll()
+	im.press("pad0", "jump")
+	im.press("pad1", "jump")
+	im.press("pad0", "action")
+	im.press("pad1", "action")
+	for i in 5:
+		im.poll()
+	_check(im.slots[1] == "" and im.is_shadow("pad1"), "спільні натискання в наступних кадрах — тінь не приєднується")
+	_check(im.player_input(0).action == true, "основний геймпад керує героєм")
+	# Драйвер запізнюється на кадр: дублікат натиснув на кадр пізніше
+	var lag := FakePads.new()
+	lag.add("pad0", GUID, NAME)
+	lag.add("pad1", GUID, NAME)
+	lag.press("pad1", "jump")
+	lag.poll()
+	lag.press("pad0", "jump")
+	lag.poll()
+	_check(lag.slots == ["pad1", ""] and lag.is_shadow("pad0"), "дублікат із запізненням на кадр — теж тінь")
+	lag.free()
+	# Стани розійшлися (на «тіні» натиснули інше) — це окремий геймпад, він може приєднатися
+	im.release("pad0", "jump")
+	im.release("pad1", "jump")
+	im.release("pad0", "action")
+	im.release("pad1", "action")
+	im.poll()
+	im.press("pad1", "bump")
+	for i in InputManager.SHADOW_DESYNC_FRAMES:
+		im.poll()
+	_check(not im.is_shadow("pad1"), "розбіжність кнопок — тінь стає окремим геймпадом")
+	_check(im.slots[1] == "", "звільнена тінь сама не займає слот")
+	im.release("pad1", "bump")
+	im.poll()
+	im.press("pad1", "jump")
+	im.poll()
+	_check(im.slots == ["pad0", "pad1"], "колишня тінь приєднується власним стрибком")
+	im.free()
+	# Один пристрій ніколи не займає два слоти, хоч би скільки разів натискав
+	var one := FakePads.new()
+	one.add("pad0", GUID, NAME)
+	for i in 4:
+		one.press("pad0", "jump")
+		one.poll()
+		one.release("pad0", "jump")
+		one.poll()
+	_check(one.slots == ["pad0", ""], "один геймпад займає щонайбільше один слот")
+	one.free()
+	# Два однакові справжні геймпади, натиснуті в різні моменти, — обидва грають
+	var two := FakePads.new()
+	two.add("pad0", GUID, NAME)
+	two.add("pad1", GUID, NAME)
+	two.press("pad0", "jump")
+	two.poll()
+	for i in InputManager.SHADOW_WINDOW_FRAMES + 1:
+		two.poll()
+	two.press("pad1", "jump")
+	two.poll()
+	_check(two.slots == ["pad0", "pad1"], "два однакові геймпади в різні моменти — обидва приєднуються")
+	two.free()
+	# Дублікат на мить розійшовся (основний тримав Select, якого тінь не бачить) і звільнився,
+	# поки стрибок затиснутий на обох: затиснутий стрибок не займає вільний слот
+	var blip := FakePads.new()
+	blip.add("pad0", GUID, NAME)
+	blip.add("pad1", GUID, NAME)
+	blip.press("pad0", "jump")
+	blip.press("pad1", "jump")
+	blip.poll()
+	blip.press("pad0", "leave")
+	for i in InputManager.SHADOW_DESYNC_FRAMES + 2:
+		blip.poll()
+	_check(not blip.is_shadow("pad1") and blip.slots == ["pad0", ""], "звільнена тінь із затиснутим стрибком не займає слот")
+	blip.free()
+	# Дублікат із запізненням у кілька кадрів (у межах вікна) — теж тінь
+	var slow := FakePads.new()
+	slow.add("pad0", GUID, NAME)
+	slow.add("pad1", GUID, NAME)
+	slow.press("pad0", "jump")
+	slow.poll()
+	for i in InputManager.SHADOW_WINDOW_FRAMES - 1:
+		slow.poll()
+	slow.press("pad1", "jump")
+	slow.poll()
+	_check(slow.slots == ["pad0", ""] and slow.is_shadow("pad1"), "дублікат із запізненням у межах вікна — тінь")
+	slow.free()
+	# Справжній випадок macOS: дублікат DualShock 3 має іншу назву, GUID і vendor
+	var mac := FakePads.new()
+	mac.add("pad0", GUID, NAME)
+	mac.add("pad1", "0500b7b5ac05000004000000ae796d04", "HID")
+	mac.press("pad0", "jump")
+	mac.press("pad1", "jump")
+	mac.poll()
+	_check(mac.slots == ["pad0", ""] and mac.is_shadow("pad1"), "дублікат з іншою назвою й GUID — теж тінь")
+	mac.free()
+	# Двоє людей влучили в те саме вікно: другий стає тінню, але звільняється й приєднується повторним стрибком
+	var race := FakePads.new()
+	race.add("pad0", GUID, NAME)
+	race.add("pad1", GUID, NAME)
+	race.press("pad0", "jump")
+	race.press("pad1", "jump")
+	race.poll()
+	race.release("pad1", "jump")
+	for i in InputManager.SHADOW_DESYNC_FRAMES:
+		race.poll()
+	race.press("pad1", "jump")
+	race.poll()
+	_check(race.slots == ["pad0", "pad1"], "випадковий збіг двох людей: другий приєднується повторним стрибком")
+	race.free()
+	# Клавіатура в той самий кадр — не дублікат геймпада
+	var kb := FakePads.new()
+	kb.add("pad0", GUID, NAME)
+	kb.add("kb1", "", "")
+	kb.press("pad0", "jump")
+	kb.press("kb1", "jump")
+	kb.poll()
+	_check(kb.slots.has("pad0") and kb.slots.has("kb1"), "клавіатура й геймпад в один кадр — обидва приєднуються")
+	kb.free()
+	# Тінь, основний якої відключився, звільняється
+	var gone := FakePads.new()
+	gone.add("pad0", GUID, NAME)
+	gone.add("pad1", GUID, NAME)
+	gone.press("pad0", "jump")
+	gone.press("pad1", "jump")
+	gone.poll()
+	gone.states.erase("pad0")
+	gone.poll()
+	_check(not gone.is_shadow("pad1") and gone.slots == ["", ""], "основний відключився — тінь звільнено, слот теж")
+	gone.free()
+
+
 func _all_keyboard_keys() -> Array:
 	var keys := []
 	for id: String in InputManager.KEYBOARDS:
@@ -160,6 +308,24 @@ class FakeInput extends InputManager:
 	func _read_all() -> Dictionary:
 		return {"pad0": {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false,
 				"ability": false, "aim_digital": false, "dash": false, "leave": back}}
+
+
+## InputManager з підміненим зчитуванням: набір геймпадів зі станом, який задає тест.
+class FakePads extends InputManager:
+	var states := {}
+
+	func add(id: String, guid: String, pad_name: String) -> void:
+		states[id] = {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false,
+				"ability": false, "aim_digital": false, "dash": false, "leave": false, "guid": guid, "name": pad_name}
+
+	func press(id: String, button: String) -> void:
+		states[id][button] = true
+
+	func release(id: String, button: String) -> void:
+		states[id][button] = false
+
+	func _read_all() -> Dictionary:
+		return states.duplicate(true)
 
 
 func _check(cond: bool, msg: String) -> void:

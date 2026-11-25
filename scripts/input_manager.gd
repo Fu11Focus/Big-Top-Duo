@@ -34,6 +34,17 @@ const FAMILY_NAMES := {
 }
 
 const DEADZONE := 0.3
+## Дублікати одного фізичного геймпада: DualShock 3 на macOS видно як два пристрої
+## («PS3 Controller» від Sony і «HID» від Apple, з різними назвами й GUID), обидва шлють ті самі натискання.
+## Тому дублікат розпізнаємо не за назвою, а за поведінкою: другий пристрій стає «тінню» основного й не займає слот.
+## Вікно, кадрів (60 Гц): якщо стрибок на двох геймпадах натиснули з різницею не більше цього числа кадрів
+## і решта кнопок збігається, — це один геймпад. ~100 мс. Якщо так влучать двоє людей, другий просто натисне ще раз.
+const SHADOW_WINDOW_FRAMES := 6
+## Скільки кадрів поспіль кнопки тіні й основного мають різнитися, щоб тінь стала окремим геймпадом.
+## ~170 мс: прощає запізнення одного інтерфейсу драйвера, але швидко відпускає справжній другий геймпад.
+const SHADOW_DESYNC_FRAMES := 10
+## Кнопки, за якими порівнюємо тінь з основним (осі не порівнюємо: калібрування інтерфейсів може різнитися).
+const SHADOW_BUTTONS: Array[String] = ["jump", "bump", "action", "ability", "dash", "leave"]
 ## Клавіша перезапуску кімнати (фізична, тримати): не зайнята жодною половиною клавіатури.
 const RESTART_KEY := KEY_R
 ## Ривок (dash): F для WASD і «;» для стрілок. Shift/Ctrl не беремо: фізичні KEY_SHIFT/KEY_CTRL
@@ -51,6 +62,13 @@ var _prev_escape := false
 var _back_buttons := {}
 ## R на клавіатурі: утримання — перезапуск кімнати (спільна для обох половин клавіатури).
 var _restart_key := HoldButton.new()
+## Тіні: id дубліката → id основного пристрою. Тінь не приєднується і не показується в підказках.
+var _shadows := {}
+## Скільки кадрів поспіль кнопки тіні розходяться з основним.
+var _shadow_desync := {}
+## Номер кадру опитування, на якому кожен пристрій востаннє натиснув стрибок (для пошуку дублікатів).
+var _jump_pressed_at := {}
+var _frame := 0
 
 
 ## Викликати раз на крок симуляції перед читанням вводу.
@@ -58,11 +76,26 @@ func poll() -> void:
 	var before_slots := slots.duplicate()
 	var devices := _read_all()
 	var restart := false
+	_frame += 1
+	_update_shadows(devices)
+	# Спершу фіксуємо всі натискання стрибка цього кадру, щоб дублікат розпізнавався незалежно від порядку
+	var pressed_jump := {}
 	for id: String in devices:
+		if devices[id].jump and not _prev.get(id, {}).get("jump", false):
+			pressed_jump[id] = true
+			_jump_pressed_at[id] = _frame
+	for id: String in _sorted_ids(devices):
 		var s: Dictionary = devices[id]
-		var before: Dictionary = _prev.get(id, {})
 		var slot := slots.find(id)
-		if slot == -1 and s.jump and not before.get("jump", false):
+		if slot == -1 and not _shadows.has(id) and pressed_jump.has(id):
+			var primary := _find_primary(id, devices)
+			if primary != "":
+				_shadows[id] = primary
+				_shadow_desync[id] = 0
+		if _shadows.has(id):
+			_prev[id] = s
+			continue # тінь — той самий фізичний геймпад: не приєднується й не має власного Back
+		if slot == -1 and pressed_jump.has(id):
 			var free := slots.find("")
 			if free != -1:
 				slots[free] = id
@@ -81,8 +114,13 @@ func poll() -> void:
 					if slot != -1: # перезапускає лише гравець, а не вільний геймпад
 						restart = true
 	for id: String in _back_buttons.keys():
-		if not devices.has(id):
+		if not devices.has(id) or _shadows.has(id):
 			_back_buttons.erase(id)
+	# Відключені пристрої забуваємо: перепідключений геймпад починає з чистого стану
+	for id: String in _prev.keys():
+		if not devices.has(id):
+			_prev.erase(id)
+			_jump_pressed_at.erase(id)
 	if _restart_key.update(Input.is_physical_key_pressed(RESTART_KEY), _step()) == HoldButton.Event.HOLD:
 		restart = true
 
@@ -110,6 +148,77 @@ func restart_progress() -> float:
 		if slots.has(id):
 			best = maxf(best, (_back_buttons[id] as HoldButton).progress())
 	return best
+
+
+## Чи є пристрій тінню (дублікатом) іншого геймпада.
+func is_shadow(id: String) -> bool:
+	return _shadows.has(id)
+
+
+## Звільняє тіні, чий основний пристрій відключився або чиї кнопки розійшлися з основним.
+func _update_shadows(devices: Dictionary) -> void:
+	for id: String in _shadows.keys():
+		var primary: String = _shadows[id]
+		if not devices.has(id) or not devices.has(primary):
+			_release_shadow(id)
+			continue
+		if _same_buttons(devices[id], devices[primary]):
+			_shadow_desync[id] = 0
+			continue
+		_shadow_desync[id] += 1
+		if _shadow_desync[id] >= SHADOW_DESYNC_FRAMES:
+			_release_shadow(id)
+
+
+## Звільняє тінь. Приєднатися колишня тінь зможе лише новим натисканням стрибка: затиснутий
+## стрибок не рахується, тож дублікат, що на мить розійшовся з основним, не вскочить у вільний слот.
+func _release_shadow(id: String) -> void:
+	_shadows.erase(id)
+	_shadow_desync.erase(id)
+
+
+## Основний пристрій для дубліката id: інший геймпад, на якому стрибок натиснуто майже одночасно
+## і всі кнопки збігаються. Із двох одночасних основним стає менший id. "" — дубліката немає.
+func _find_primary(id: String, devices: Dictionary) -> String:
+	if not id.begins_with("pad"):
+		return ""
+	var s: Dictionary = devices[id]
+	for other: String in _sorted_ids(devices):
+		if other == id or _shadows.has(other) or not other.begins_with("pad"):
+			continue
+		if not _same_buttons(s, devices[other]):
+			continue
+		var at: int = _jump_pressed_at.get(other, -1000000)
+		if _frame - at > SHADOW_WINDOW_FRAMES:
+			continue
+		# Одночасне натискання: основний — менший id; інакше основний той, хто натиснув раніше
+		if at < _frame or _pad_number(other) < _pad_number(id):
+			return other
+	return ""
+
+
+static func _same_buttons(a: Dictionary, b: Dictionary) -> bool:
+	for key in SHADOW_BUTTONS:
+		if a.get(key, false) != b.get(key, false):
+			return false
+	return true
+
+
+## Ідентифікатори пристроїв у сталому порядку: клавіатури, далі геймпади за зростанням номера.
+static func _sorted_ids(devices: Dictionary) -> Array[String]:
+	var ids: Array[String] = []
+	ids.assign(devices.keys())
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		if a.begins_with("pad") != b.begins_with("pad"):
+			return not a.begins_with("pad")
+		if a.begins_with("pad"):
+			return _pad_number(a) < _pad_number(b)
+		return a < b)
+	return ids
+
+
+static func _pad_number(id: String) -> int:
+	return int(id.substr(3))
 
 
 ## Тривалість одного опитування, с: poll() викликається раз на фізичний кадр.
@@ -155,7 +264,7 @@ func action_label(slot: int) -> String:
 func join_hint() -> String:
 	var parts: Array[String] = []
 	for d in Input.get_connected_joypads():
-		if slots.has("pad%d" % d):
+		if slots.has("pad%d" % d) or _shadows.has("pad%d" % d):
 			continue
 		var label := pad_button_label(d, JOY_BUTTON_A)
 		if not parts.has(label):
@@ -263,6 +372,12 @@ func _held(keys: Array) -> bool:
 	return false
 
 
+## Вібрація йде й на тіні геймпада: це той самий фізичний пристрій, і невідомо, через який інтерфейс
+## драйвер приймає вібрацію.
 func _rumble(id: String, strength: float, seconds: float) -> void:
-	if id.begins_with("pad"):
-		Input.start_joy_vibration(int(id.substr(3)), strength * 0.5, strength, seconds)
+	if not id.begins_with("pad"):
+		return
+	Input.start_joy_vibration(_pad_number(id), strength * 0.5, strength, seconds)
+	for shadow: String in _shadows:
+		if _shadows[shadow] == id:
+			Input.start_joy_vibration(_pad_number(shadow), strength * 0.5, strength, seconds)
