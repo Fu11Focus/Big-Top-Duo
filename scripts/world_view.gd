@@ -126,6 +126,12 @@ func reset() -> void:
 		_heavy_rig.reset()
 
 
+## Видимий на екрані прямокутник у локальних координатах вузла (для WorldView і фону — в
+## одиницях Sim). Враховує все, що робить камера: позицію, зум, трясіння.
+static func visible_local_rect(item: Node2D) -> Rect2:
+	return item.get_global_transform_with_canvas().affine_inverse() * item.get_viewport_rect()
+
+
 ## Позиція героя між попереднім і поточним кроком симуляції.
 func interpolated_pos(p: Sim.Player) -> Vector2:
 	var t := Engine.get_physics_interpolation_fraction()
@@ -319,10 +325,9 @@ func draw_front(ci: CanvasItem) -> void:
 
 func _draw_tiles() -> void:
 	var level := sim.level
-	var cam := get_viewport().get_camera_2d()
-	var view_size := get_viewport_rect().size / PX_PER_UNIT
-	var center := (cam.get_screen_center_position() / PX_PER_UNIT) if cam else view_size / 2
-	var top_left := center - view_size / 2
+	var on_screen := visible_local_rect(self)
+	var top_left := on_screen.position
+	var view_size := on_screen.size
 	var x0 := maxi(0, floori(top_left.x / TILE) - 1)
 	var y0 := maxi(0, floori(top_left.y / TILE) - 1)
 	var x1 := mini(level.width - 1, ceili((top_left.x + view_size.x) / TILE) + 1)

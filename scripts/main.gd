@@ -13,7 +13,8 @@ const PX := WorldView.PX_PER_UNIT
 var sim: Sim
 var input: InputManager
 var view: WorldView
-var camera: Camera2D
+var camera: GameCamera
+var edge_markers: EdgeMarkers
 var slot_labels: Array[Label] = []
 var help_label: Label
 var toast_label: Label
@@ -41,9 +42,7 @@ func _ready() -> void:
 	add_child(view)
 	_add_atmosphere()
 
-	camera = Camera2D.new()
-	camera.position_smoothing_enabled = true
-	camera.position_smoothing_speed = 6.0
+	camera = GameCamera.new()
 	add_child(camera)
 
 	_build_hud()
@@ -72,27 +71,14 @@ func _start_room(index: int) -> void:
 	sim = Sim.new(_load_level(index))
 	view.sim = sim
 	view.reset()
-	_fit_camera_limits()
-	camera.position = _camera_focus()
-	camera.reset_smoothing()
+	camera.snap(_tracked_boxes(), _room_size(), get_viewport_rect().size)
 	_next_room_in = -1.0
 	_toast(tr("hud.room_title").format({"number": index + 1, "title": _room_title(index)}), 2.5)
 
 
-## Межі камери по кімнаті; якщо кімната менша за екран — центруємо її.
-func _fit_camera_limits() -> void:
-	var size := Vector2(sim.level.width, sim.level.height) * LevelData.TILE * PX
-	var screen := get_viewport_rect().size
-	var lo := Vector2.ZERO
-	var hi := size
-	for axis in 2:
-		if size[axis] < screen[axis]:
-			lo[axis] = (size[axis] - screen[axis]) / 2
-			hi[axis] = lo[axis] + screen[axis]
-	camera.limit_left = int(lo.x)
-	camera.limit_top = int(lo.y)
-	camera.limit_right = int(hi.x)
-	camera.limit_bottom = int(hi.y)
+## Розмір кімнати в пікселях світу (для меж камери).
+func _room_size() -> Vector2:
+	return Vector2(sim.level.width, sim.level.height) * LevelData.TILE * PX
 
 
 func _toast(text: String, seconds: float) -> void:
@@ -198,27 +184,51 @@ func _process(delta: float) -> void:
 			_start_room((room_index + 1) % Rooms.count())
 	view.active = [input.is_active(0), input.is_active(1)]
 	view.action_labels = [input.action_label(0), input.action_label(1)]
-	camera.position = _camera_focus()
+	var tracked := _tracked_players()
+	var velocity := Vector2.ZERO
+	for p in tracked:
+		velocity += Vector2(p.vx, p.vy) * PX / tracked.size()
+	camera.follow(_tracked_boxes(), velocity, _room_size(), get_viewport_rect().size, delta)
 	_shake = move_toward(_shake, 0.0, 40.0 * delta)
 	_toast_time = maxf(0.0, _toast_time - delta)
 	toast_label.modulate.a = clampf(_toast_time / 0.4, 0.0, 1.0)
-	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake
-
-
-## Середина між активними героями (на етапі 7 камера стане розумнішою).
-func _camera_focus() -> Vector2:
-	var tracked := sim.players.filter(func(p): return input.is_active(p.id))
-	if tracked.is_empty():
-		tracked = sim.players
-	var sum := Vector2.ZERO
+	camera.shake(Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake)
+	var points: Array[Vector2] = []
+	var marker_colors: Array[Color] = []
 	for p in tracked:
-		sum += view.interpolated_pos(p) + Vector2(p.w / 2, p.h / 2)
-	return sum / tracked.size() * PX
+		points.append(_hero_box(p).get_center())
+		marker_colors.append(COLORS[p.id])
+	edge_markers.update_markers(points, marker_colors, camera)
+
+
+## Герої, за якими стежить камера: активні гравці (якщо ніхто не приєднався — обидва).
+func _tracked_players() -> Array[Sim.Player]:
+	var tracked: Array[Sim.Player] = []
+	for p in sim.players:
+		if input.is_active(p.id):
+			tracked.append(p)
+	if tracked.is_empty():
+		tracked.assign(sim.players)
+	return tracked
+
+
+## Прямокутник героя в пікселях світу (інтерпольований між кроками Sim).
+func _hero_box(p: Sim.Player) -> Rect2:
+	return Rect2(view.interpolated_pos(p) * PX, Vector2(p.w, p.h) * PX)
+
+
+func _tracked_boxes() -> Array[Rect2]:
+	var boxes: Array[Rect2] = []
+	for p in _tracked_players():
+		boxes.append(_hero_box(p))
+	return boxes
 
 
 func _build_hud() -> void:
 	var hud := CanvasLayer.new()
 	add_child(hud)
+	edge_markers = EdgeMarkers.new()
+	hud.add_child(edge_markers)
 	for i in 2:
 		var label := Label.new()
 		label.theme_type_variation = &"HudSlotHeavy" if i == 0 else &"HudSlotLight"

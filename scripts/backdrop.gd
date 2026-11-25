@@ -192,12 +192,9 @@ func _process(delta: float) -> void:
 	_lights.queue_redraw()
 
 
-## Видимий прямокутник світу в одиницях (з урахуванням камери).
+## Видимий прямокутник світу в одиницях (з урахуванням позиції, зуму й трясіння камери).
 func _view_rect() -> Rect2:
-	var view_size := get_viewport_rect().size / WorldView.PX_PER_UNIT
-	var cam := get_viewport().get_camera_2d()
-	var center := (cam.get_screen_center_position() / WorldView.PX_PER_UNIT) if cam else view_size / 2
-	return Rect2(center - view_size / 2, view_size)
+	return WorldView.visible_local_rect(self)
 
 
 ## Зсув шару з паралаксом: factor 1 — шар прив'язаний до світу, 0 — до екрана.
