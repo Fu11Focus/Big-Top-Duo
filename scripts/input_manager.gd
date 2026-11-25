@@ -1,7 +1,7 @@
 class_name InputManager
 extends Node
 ## Ввід. Кожен "пристрій" (геймпад або половина клавіатури) займає вільний слот
-## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід { move_x, jump }.
+## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід { move_x, jump, bump }.
 ## Пізніше мережевий гравець стане ще одним джерелом такого самого вводу (ADR-0003).
 ## Клавіші фізичні: працює незалежно від розкладки (укр/англ).
 
@@ -32,8 +32,8 @@ const FAMILY_NAMES := {
 
 const DEADZONE := 0.3
 const KEYBOARDS := {
-	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "jump_label": "Space"},
-	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "jump_label": "Enter"},
+	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "bump": [KEY_S], "jump_label": "Space"},
+	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "bump": [KEY_DOWN], "jump_label": "Enter"},
 }
 
 var slots: Array[String] = ["", ""]
@@ -80,8 +80,8 @@ func player_input(slot: int) -> Dictionary:
 	var s: Dictionary = _devices.get(id, {})
 	# У кадрі приєднання не передаємо стрибок, щоб персонаж не підскакував
 	if s.is_empty() or s.get("joined_now", false):
-		return {"move_x": 0.0, "jump": false}
-	return {"move_x": s.move_x, "jump": s.jump}
+		return {"move_x": 0.0, "jump": false, "bump": false}
+	return {"move_x": s.move_x, "jump": s.jump, "bump": s.bump}
 
 
 func is_active(slot: int) -> bool:
@@ -159,7 +159,7 @@ func _read_all() -> Dictionary:
 	for id: String in KEYBOARDS:
 		var map: Dictionary = KEYBOARDS[id]
 		var move := (1.0 if _held(map.right) else 0.0) - (1.0 if _held(map.left) else 0.0)
-		out[id] = {"move_x": move, "jump": _held(map.jump), "leave": false}
+		out[id] = {"move_x": move, "jump": _held(map.jump), "bump": _held(map.bump), "leave": false}
 
 	for d in Input.get_connected_joypads():
 		var ax := Input.get_joy_axis(d, JOY_AXIS_LEFT_X)
@@ -173,6 +173,7 @@ func _read_all() -> Dictionary:
 		out["pad%d" % d] = {
 			"move_x": move,
 			"jump": Input.is_joy_button_pressed(d, JOY_BUTTON_A),
+			"bump": Input.is_joy_button_pressed(d, JOY_BUTTON_B),
 			"leave": Input.is_joy_button_pressed(d, JOY_BUTTON_BACK),
 		}
 	return out

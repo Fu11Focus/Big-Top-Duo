@@ -17,6 +17,7 @@ func _init() -> void:
 	_test_ride_partner()
 	_test_pyramid_jump()
 	_test_side_push()
+	_test_carry_jump()
 	_test_tunnel()
 	_test_heavy_crosses_small_pit()
 	_test_respawn_near_partner()
@@ -119,7 +120,54 @@ func _test_side_push() -> void:
 	for i in 60:
 		w.step([IDLE, {"move_x": -1.0, "jump": false}])
 	var pushed := heavy_x0 - heavy.x
-	_check(pushed > 0.0 and pushed < 40.0, "легкий ледь зсуває важкого (%.1f)" % pushed)
+	_check(pushed > 0.0 and pushed < 10.0, "легкий дуже повільно пхає важкого (%.1f за 1 с)" % pushed)
+
+	# Важкий штовхає легкого майже без гальмування: проходить ≥ 85% шляху, що й без поштовху
+	var free := _flat()
+	_settle(free)
+	free.players[1].x = 30 * T # легкий далеко, не заважає
+	var fx0 := free.players[0].x
+	w = _flat()
+	_settle(w)
+	w.players[1].x = w.players[0].x + w.players[0].w
+	var px0 := w.players[0].x
+	for i in 90:
+		free.step([RIGHT, IDLE])
+		w.step([RIGHT, IDLE])
+	var ratio := (w.players[0].x - px0) / (free.players[0].x - fx0)
+	_check(ratio > 0.85, "важкий штовхає легкого майже не гальмуючи (%.0f%% швидкості)" % (ratio * 100))
+
+
+func _test_carry_jump() -> void:
+	# Важкий з легким на голові стрибає нижче й не бере сходинку 2 тайли
+	var w := _stacked()
+	var heavy := w.players[0]
+	var ground := heavy.bottom()
+	var min_bottom := ground
+	for i in 90:
+		w.step([JUMP, IDLE])
+		min_bottom = minf(min_bottom, heavy.bottom())
+	var rise := ground - min_bottom
+	_check(rise < 2 * T - 2, "важкий з легким на голові не застрибує на 2 тайли (%.1f)" % rise)
+	_check(rise > 1 * T + 2, "але на 1 тайл з легким на голові стрибає (%.1f)" % rise)
+
+	# Легкий з важким на голові ледве підскакує
+	w = _flat()
+	_settle(w)
+	heavy = w.players[0]
+	var light := w.players[1]
+	heavy.x = light.x - 1
+	heavy.y = light.y - 30
+	for i in 40:
+		w.step([IDLE, IDLE])
+	_check(heavy.standing_on == light.id, "важкий стоїть на голові легкого")
+	ground = light.bottom()
+	min_bottom = ground
+	for i in 90:
+		w.step([IDLE, JUMP])
+		min_bottom = minf(min_bottom, light.bottom())
+	rise = ground - min_bottom
+	_check(rise < 1.5 * T, "легкий з важким на голові підскакує невисоко (%.1f)" % rise)
 
 
 func _test_tunnel() -> void:

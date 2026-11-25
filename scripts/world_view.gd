@@ -12,6 +12,10 @@ const PX_PER_UNIT := 4.0
 const COLOR_TILE := Color("2a1a3d")
 const COLOR_TILE_DARK := Color("1c1433")
 const COLOR_EDGE := Color("ffb347")
+const COLOR_POSTER := Color("e8d6a8")     # папір афіші
+const COLOR_POSTER_INK := Color("d0384a") # смуги фарби на афіші
+const DEBRIS_LIFE := 0.8                  # скільки секунд летять клапті афіші
+const DEBRIS_GRAVITY := 260.0
 
 var sim: Sim
 var colors: Array[Color] = []
@@ -20,6 +24,8 @@ var active: Array[bool] = [false, false]
 ## Візуальний стан героїв: масштаб squash & stretch, що пружно повертається до 1.
 var _squash: Array[Vector2] = []
 var _squash_vel: Array[Vector2] = []
+## Клапті розірваних афіш: { pos, vel, rot, spin, life }. Суто візуальні, на Sim не впливають.
+var _debris: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -47,6 +53,24 @@ func on_events(events: Array[Dictionary]) -> void:
 				_squash[id] = Vector2(1.0 + 0.45 * k, 1.0 - 0.4 * k)
 			"fell":
 				_squash[id] = Vector2(0.5, 1.6)
+			"bump":
+				_squash[id] = Vector2(1.35, 0.8) # важкий випинає пузо
+				if e.target != -1:
+					_squash[e.target] = Vector2(1.4, 0.65)
+			"poster_broken":
+				_spawn_debris(e.tx, e.ty)
+
+
+func _spawn_debris(tx: int, ty: int) -> void:
+	# Розкид клаптів — рендер, тож тут можна звичайну випадковість
+	for i in 6:
+		_debris.append({
+			"pos": Vector2((tx + randf()) * TILE, (ty + randf()) * TILE),
+			"vel": Vector2(randf_range(-40, 90), randf_range(-110, -20)),
+			"rot": randf() * TAU, "spin": randf_range(-12, 12),
+			"life": DEBRIS_LIFE,
+			"color": COLOR_POSTER if i % 2 == 0 else COLOR_POSTER_INK,
+		})
 
 
 func _process(delta: float) -> void:
@@ -55,6 +79,12 @@ func _process(delta: float) -> void:
 		var force := (Vector2.ONE - _squash[i]) * 320.0 - _squash_vel[i] * 18.0
 		_squash_vel[i] += force * delta
 		_squash[i] += _squash_vel[i] * delta
+	for d in _debris:
+		d.vel.y += DEBRIS_GRAVITY * delta
+		d.pos += d.vel * delta
+		d.rot += d.spin * delta
+		d.life -= delta
+	_debris = _debris.filter(func(d): return d.life > 0.0)
 	queue_redraw()
 
 
@@ -62,6 +92,10 @@ func _draw() -> void:
 	_draw_tiles()
 	for p in sim.players:
 		_draw_player(p)
+	for d in _debris:
+		draw_set_transform(d.pos, d.rot)
+		draw_rect(Rect2(-2, -1.5, 4, 3), Color(d.color, clampf(d.life / 0.3, 0.0, 1.0)))
+	draw_set_transform(Vector2.ZERO)
 
 
 func _draw_tiles() -> void:
@@ -80,11 +114,22 @@ func _draw_tiles() -> void:
 			if not level.solid_at(tx, ty):
 				continue
 			var pos := Vector2(tx * TILE, ty * TILE)
-			var exposed_top := not level.solid_at(tx, ty - 1)
+			if level.poster_at(tx, ty):
+				_draw_poster(pos, ty)
+				continue
+			var exposed_top := not level.solid_at(tx, ty - 1) or level.poster_at(tx, ty - 1)
 			draw_rect(Rect2(pos, Vector2(TILE, TILE)), COLOR_TILE if exposed_top else COLOR_TILE_DARK)
 			if exposed_top:
 				draw_rect(Rect2(pos, Vector2(TILE, 1.0)), COLOR_EDGE)
 				draw_rect(Rect2(pos + Vector2(0, 1.0), Vector2(TILE, 1.5)), Color(COLOR_EDGE, 0.25))
+
+
+## Тимчасова афіша: папір із косими смугами фарби, поки немає арту.
+func _draw_poster(pos: Vector2, ty: int) -> void:
+	draw_rect(Rect2(pos + Vector2(2, 0), Vector2(TILE - 4, TILE)), COLOR_POSTER)
+	var stripe := 3.0 + (ty % 2) * 5.0
+	draw_rect(Rect2(pos + Vector2(2, stripe), Vector2(TILE - 4, 3)), COLOR_POSTER_INK)
+	draw_rect(Rect2(pos + Vector2(2, 0), Vector2(1, TILE)), Color(0, 0, 0, 0.25))
 
 
 func _draw_player(p: Sim.Player) -> void:
