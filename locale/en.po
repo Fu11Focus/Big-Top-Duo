@@ -1,0 +1,51 @@
+# English.
+# msgid is a translation key (not text), msgstr is the translation. Keep {placeholders} as is.
+msgid ""
+msgstr ""
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "lang.name"
+msgstr "English"
+
+msgid "hud.role.heavy"
+msgstr "Heavy"
+
+msgid "hud.role.light"
+msgstr "Light"
+
+#. {role} — hero role, {device} — device name
+msgid "hud.slot.joined"
+msgstr "{role} — {device}"
+
+#. {buttons} — list of buttons, e.g. "A / Space / Enter"
+msgid "hud.slot.waiting"
+msgstr "{role} — press {buttons}"
+
+msgid "hud.help"
+msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Leave: Back · Reset: Esc · Language: F2"
+
+#. Short toast after switching language, {language} — language name
+msgid "hud.language_changed"
+msgstr "Language: {language}"
+
+msgid "device.keyboard.wasd"
+msgstr "Keyboard (WASD)"
+
+msgid "device.keyboard.arrows"
+msgstr "Keyboard (arrows)"
+
+msgid "device.pad.xbox"
+msgstr "Xbox controller"
+
+msgid "device.pad.playstation"
+msgstr "PlayStation controller"
+
+msgid "device.pad.nintendo"
+msgstr "Nintendo controller"
+
+msgid "device.pad.generic"
+msgstr "Controller"

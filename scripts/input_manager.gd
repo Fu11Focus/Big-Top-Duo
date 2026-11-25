@@ -2,15 +2,38 @@ class_name InputManager
 extends Node
 ## Ввід. Кожен "пристрій" (геймпад або половина клавіатури) займає вільний слот
 ## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід { move_x, jump }.
-## Пізніше мережевий гравець стане ще одним джерелом такого самого вводу.
+## Пізніше мережевий гравець стане ще одним джерелом такого самого вводу (ADR-0003).
 ## Клавіші фізичні: працює незалежно від розкладки (укр/англ).
 
 signal slots_changed
 
+## Сімейство геймпада: визначає підписи кнопок у підказках (ADR-0005).
+enum PadFamily { XBOX, PLAYSTATION, NINTENDO, GENERIC }
+
+const VENDOR_MICROSOFT := 0x045E
+const VENDOR_SONY := 0x054C
+const VENDOR_NINTENDO := 0x057E
+
+## Підписи кнопок за позицією: [нижня, права, ліва, верхня, «назад»].
+## Godot (SDL) нумерує кнопки за позицією, тож на Nintendo нижня кнопка — «B».
+const BUTTON_LABELS := {
+	PadFamily.XBOX: ["A", "B", "X", "Y", "View"],
+	PadFamily.PLAYSTATION: ["✕", "○", "□", "△", "Share"],
+	PadFamily.NINTENDO: ["B", "A", "Y", "X", "−"],
+	PadFamily.GENERIC: ["A", "B", "X", "Y", "Back"],
+}
+## Ключі перекладу назв геймпадів (locale/*.po).
+const FAMILY_NAMES := {
+	PadFamily.XBOX: "device.pad.xbox",
+	PadFamily.PLAYSTATION: "device.pad.playstation",
+	PadFamily.NINTENDO: "device.pad.nintendo",
+	PadFamily.GENERIC: "device.pad.generic",
+}
+
 const DEADZONE := 0.3
 const KEYBOARDS := {
-	"kb1": {"name": "Клавіатура (WASD)", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE]},
-	"kb2": {"name": "Клавіатура (стрілки)", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER]},
+	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "jump_label": "Space"},
+	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "jump_label": "Enter"},
 }
 
 var slots: Array[String] = ["", ""]
@@ -65,13 +88,70 @@ func is_active(slot: int) -> bool:
 	return slots[slot] != ""
 
 
+## Перекладена назва пристрою слота або "" для вільного слота.
 func slot_name(slot: int) -> String:
 	var id := slots[slot]
 	if id == "":
 		return ""
 	if KEYBOARDS.has(id):
-		return KEYBOARDS[id].name
-	return _pad_name(int(id.substr(3)))
+		return tr(KEYBOARDS[id].name)
+	return tr(FAMILY_NAMES[pad_family(int(id.substr(3)))])
+
+
+## Підказка, як приєднатися: кнопки підключених, але ще не зайнятих геймпадів + клавіатура.
+func join_hint() -> String:
+	var parts: Array[String] = []
+	for d in Input.get_connected_joypads():
+		if slots.has("pad%d" % d):
+			continue
+		var label := pad_button_label(d, JOY_BUTTON_A)
+		if not parts.has(label):
+			parts.append(label)
+	for id: String in KEYBOARDS:
+		if not slots.has(id):
+			parts.append(KEYBOARDS[id].jump_label)
+	return " / ".join(parts)
+
+
+func pad_button_label(device: int, button: JoyButton) -> String:
+	var labels: Array = BUTTON_LABELS[pad_family(device)]
+	match button:
+		JOY_BUTTON_A: return labels[0]
+		JOY_BUTTON_B: return labels[1]
+		JOY_BUTTON_X: return labels[2]
+		JOY_BUTTON_Y: return labels[3]
+		JOY_BUTTON_BACK: return labels[4]
+	return "?"
+
+
+## Визначає тип геймпада за USB vendor id, а якщо його немає — за назвою.
+func pad_family(device: int) -> PadFamily:
+	var info := Input.get_joy_info(device)
+	var vendor := int(str(info.get("vendor_id", "0")))
+	match vendor:
+		VENDOR_MICROSOFT: return PadFamily.XBOX
+		VENDOR_SONY: return PadFamily.PLAYSTATION
+		VENDOR_NINTENDO: return PadFamily.NINTENDO
+	return family_from_name(Input.get_joy_name(device))
+
+
+static func family_from_name(raw_name: String) -> PadFamily:
+	var n := raw_name.to_lower()
+	for key in ["xbox", "xinput", "microsoft"]:
+		if key in n:
+			return PadFamily.XBOX
+	for key in ["playstation", "dualsense", "dualshock", "ps3", "ps4", "ps5", "sony"]:
+		if key in n:
+			return PadFamily.PLAYSTATION
+	for key in ["nintendo", "switch", "pro controller", "joy-con"]:
+		if key in n:
+			return PadFamily.NINTENDO
+	return PadFamily.GENERIC
+
+
+## Вібрація геймпада гравця (клавіатура ігнорується).
+func rumble_slot(slot: int, strength: float, seconds: float) -> void:
+	_rumble(slots[slot], strength, seconds)
 
 
 func _read_all() -> Dictionary:
@@ -108,14 +188,3 @@ func _held(keys: Array) -> bool:
 func _rumble(id: String, strength: float, seconds: float) -> void:
 	if id.begins_with("pad"):
 		Input.start_joy_vibration(int(id.substr(3)), strength * 0.5, strength, seconds)
-
-
-func _pad_name(device: int) -> String:
-	var raw := Input.get_joy_name(device).to_lower()
-	if "xbox" in raw or "xinput" in raw:
-		return "Геймпад Xbox"
-	if "ps4" in raw or "ps5" in raw or "dualsense" in raw or "dualshock" in raw or "playstation" in raw:
-		return "Геймпад PlayStation"
-	if "switch" in raw or "pro controller" in raw:
-		return "Геймпад Switch Pro"
-	return "Геймпад"
