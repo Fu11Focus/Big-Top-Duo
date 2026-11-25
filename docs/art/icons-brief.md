@@ -25,7 +25,7 @@
 | 4 | `icon_action_slam.png` | Удар: акробат з гирею пірнає вниз, тріщини й промені удару |
 | 5 | `icon_action_glide.png` | Планування: акробат під парасолькою повільно спускається |
 | **Ряд 2 — удвох** | | |
-| 6 | `icon_action_mega_jump.png` | Мега-стрибок: великий підкидає маленького вгору |
+| 6 | `icon_action_mega_jump.png` | Мега-стрибок: великий підкидає маленького вгору (застаріла, замінена в раунді 3 на `icon_action_seesaw`) |
 | 7 | `icon_action_throw_partner.png` | Кидок напарника: великий кидає маленького по дузі |
 | 8 | `icon_action_pass.png` | Передати реквізит: рука передає булаву іншій руці |
 | 9 | `icon_action_rewind.png` | Перемотка: двоє акробатів у круговій стрілці проти годинникової |
@@ -159,6 +159,139 @@ at most two loops. Readable at 48 pixels. White on solid black, no text.
 ## Раунд 2 — результат (2026-11-24)
 
 Аркуш 2×2 `art/source/icons/actions2.png` замінив чотири слабкі іконки. Тепер усі 15 читаються на 48 px. «Гак» лишився на кільці замість батога, але розгойдування читається ясно. **Набір іконок дій і реквізиту завершено.**
+
+## Раунд 3 (план «аркуш 3×1», замінено)
+
+> Замінено «Раундом 3 (фінальний)» нижче: замість трьох іконок згенеровано повний аркуш 5×3.
+
+Механіки змінились (батут замінено підкидною дошкою, кидок став прицільним, з'явився удар пузом), тож потрібні три іконки. Аркуш 3×1, `art/source/icons/actions3.png`:
+
+| # | Файл | Зміна |
+|---|---|---|
+| 1 | `icon_action_seesaw.png` | нова, замінює `icon_action_mega_jump` (та більше не використовується) |
+| 2 | `icon_action_throw_partner.png` | перемальована: важкий тримає легкого над головою, пунктирна дуга прицілу |
+| 3 | `icon_action_belly_bump.png` | нова: удар пузом |
+
+Промпт для того самого чату ChatGPT:
+
+```
+Keep the exact same style as the previous icon sheets. Create a new sheet
+with 3 icons in a single row: 3 equal columns, 1 row, evenly spaced, each
+icon centered in its own cell with generous padding. Landscape, 1536x1024.
+
+STYLE (same as before):
+- Pure white flat silhouettes on a solid pure black background (#000000).
+- No gradients, shading, colors, textures, glow or text.
+- Bold, chunky shapes readable at 48 pixels. Same line weight and the same
+  acrobat proportions as the previous sheets. Side view.
+- The BIG acrobat is broad and heavy, the SMALL acrobat is slim and light.
+- Motion only with simple marks: dotted arcs, speed lines, arrows, impact rays.
+
+1. Teeterboard: a circus seesaw plank on a small triangular pivot block.
+   The BIG acrobat is landing feet-first on the left (lower) end with a
+   short down arrow above him; the SMALL acrobat is launched high straight
+   up from the right (raised) end, with a bold upward arrow. The plank,
+   the pivot and both figures must be clearly separated and readable.
+
+2. Aimed partner throw: the BIG acrobat stands firmly, holding the SMALL
+   acrobat lifted above his head with both arms, about to throw. A thick
+   dotted trajectory arc starts at the small acrobat and curves up and to
+   the right, ending with an arrowhead, like an aiming line.
+
+3. Belly bump: the BIG acrobat leaning back and thrusting his round belly
+   forward; the SMALL acrobat is knocked away horizontally to the right,
+   flying off the ground, with three speed lines behind him and a short
+   burst of impact rays at the point where the belly hits.
+```
+
+Точкові виправлення, якщо результат слабкий:
+- **Дошка не читається:** `Keep everything the same, redraw icon 1 with a thicker plank and a clear, bold triangular pivot, with a wider gap between the plank and both figures.`
+- **Кидок схожий на піраміду:** `Redraw icon 2: the small acrobat is held in the big acrobat's hands above his head, not standing on his shoulders; show clear space under the small one.`
+- **Удар пузом схожий на поштовх:** `Redraw icon 3: make the belly much bigger and rounder, and add a bold impact burst where it hits the small acrobat.`
+
+## Раунд 3 (фінальний, 2026-11-25) — завершено
+
+Користувач згенерував повний аркуш 5×3 на новому акаунті ChatGPT: `art/source/icons/actions3.png`. Нарізано в `assets/icons/` (команда в `assets/icons/README.md`). Перевірка на 48 px: на межі дошка (дрібні фігурки), удар пузом (легкий стає крапкою) і посилений ривок (рвана афіша шумить); у грі (~72 px) читаються. Застарілі файли ще лежать, не використовуються: `icon_action_mega_jump`, `icon_action_grapple`, `icon_action_slam`, `icon_action_dash` (старий), `icon_prop_whip`, `icon_prop_weight`. Видалення чекає рішення користувача.
+
+| # | Файл | Що |
+|---|---|---|
+| 1 | `icon_action_seesaw` | підкидна дошка |
+| 2 | `icon_action_throw_partner` | прицільний кидок напарника |
+| 3 | `icon_action_belly_bump` | удар пузом |
+| 4 | `icon_action_pyramid` | піраміда |
+| 5 | `icon_action_pass` | передати реквізит |
+| 6 | `icon_ability_kettlebell` | гиря (важкий) |
+| 7 | `icon_ability_whip` | батіг (легкий) |
+| 8 | `icon_ability_dash` | ривок у повітрі (легкий) |
+| 9 | `icon_action_rewind` | перемотка |
+| 10 | `icon_action_throw` | кидок предмета |
+| 11 | `icon_action_power_dash` | посилений ривок (шолом) |
+| 12 | `icon_action_glide` | планування |
+| 13 | `icon_prop_clubs` | булави |
+| 14 | `icon_prop_helmet` | шолом |
+| 15 | `icon_prop_umbrella` | парасолька |
+
+Промпт:
+
+```
+Create a single game UI icon sheet: 15 icons arranged in a clean grid of
+5 columns and 3 rows, evenly spaced, each icon centered in its own cell
+with generous padding. Landscape image, 1536x1024.
+
+STYLE (identical for every icon):
+- Pure white flat silhouettes on a solid pure black background (#000000).
+- No gradients, no shading, no colors, no textures, no glow, no text,
+  no letters, no numbers anywhere in the image.
+- Bold, chunky, simple shapes that stay readable at 48 pixels.
+- Same line weight and same character scale in every icon. Side view.
+- Characters are minimal circus acrobats: round head with no face,
+  simple torso and limbs, dynamic poses like a circus poster.
+- Two acrobat types, identical proportions everywhere: the BIG acrobat is
+  broad, heavy, with a round belly; the SMALL acrobat is slim and light.
+- Motion is shown only with simple marks: dotted arcs, speed lines,
+  arrows, impact rays, cracks.
+
+ROW 1 - teamwork:
+1. Teeterboard: a seesaw plank on a solid triangular pivot. The BIG
+   acrobat lands on the lower left end (short down arrow above him), the
+   SMALL acrobat is launched straight up from the raised right end (bold
+   up arrow).
+2. Aimed partner throw: the BIG acrobat holds the SMALL acrobat lifted
+   above his head with both arms; a thick dotted aiming arc starts at the
+   small acrobat and curves up and to the right, ending in an arrowhead.
+3. Belly bump: the BIG acrobat leans back and thrusts his round belly
+   forward; the SMALL acrobat flies away horizontally to the right, off
+   the ground, three speed lines behind him, a short burst of impact rays
+   where the belly hits.
+4. Pyramid: the SMALL acrobat standing on the shoulders of the BIG
+   acrobat, both with arms spread.
+5. Pass item: two hands, one handing a juggling club to the other, a
+   short curved arrow between them.
+
+ROW 2 - personal skills:
+6. Kettlebell step: the BIG acrobat sets a kettlebell on the ground; the
+   SMALL acrobat stands on top of the kettlebell reaching up.
+7. Whip pull: the SMALL acrobat stands on a ledge and pulls the BIG
+   acrobat up from below with a whip; the whip is a thick line, a curved
+   arrow shows the upward pull.
+8. Air dash: the SMALL acrobat in mid-air, body horizontal, dashing to
+   the right, three speed lines behind, a small dotted jump arc below
+   showing he is airborne.
+9. Rewind: one thick bold counterclockwise circular arrow, and inside it
+   two simple standing silhouettes (one big, one small) with clear space
+   around them.
+10. Toss object: an acrobat swinging their arm, a small box flying away
+    along a dotted arc toward the upper right.
+
+ROW 3 - circus props:
+11. Power dash: an acrobat in a round stunt helmet bursting through a
+    torn paper wall, paper shreds flying, speed lines behind.
+12. Glide: an acrobat hanging from an open umbrella, drifting down
+    slowly, gentle wavy lines on both sides.
+13. Two crossed juggling clubs (object only, no people).
+14. A round stunt helmet with a star on it (object only).
+15. An open tightrope walker's umbrella (object only).
+```
 
 ## Що буде далі з іконками
 

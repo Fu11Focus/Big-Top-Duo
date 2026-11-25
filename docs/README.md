@@ -10,6 +10,7 @@
 | [design/story.md](design/story.md) | Сюжет: Цирк уночі |
 | [design/abilities.md](design/abilities.md) | Вміння, реквізит, зони, головоломки послідовності |
 | [design/controls.md](design/controls.md) | Керування та відчуття руху |
+| [design/reach.md](design/reach.md) | Таблиця досяжності: висоти, уступи, прірви кожної дії й комбо, обхідні шляхи |
 | [design/level-generation.md](design/level-generation.md) | Генерація рівнів |
 | [design/concepts.md](design/concepts.md) | Архів концепцій, з яких обирали |
 | [art/art-direction.md](art/art-direction.md) | Художній напрямок: теплий нічний цирк, палітра, читабельність |
