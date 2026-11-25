@@ -3,7 +3,11 @@ extends RefCounted
 ## Сітка тайлів рівня. TEST_LEVEL — ручна арена для тюнінгу руху (етап 2):
 ## сходинка 2 тайли (обидва), уступ 3 (легкий), стіна 4 (піраміда), тунель 1 тайл (легкий), прірви 2 і 3,
 ## паперова стіна-афіша праворуч (розбиває легкий, запущений ударом пузом).
-## Символи: # — тверде, P — афіша, 1/2 — спавни. На етапі 4 рівні будуватиме генератор.
+## Символи: # — тверде, P — афіша, 1/2 — спавни, K — зона кидка напарника,
+## S — підкидна дошка (ряд непарної довжини, базово SSSSS: посередині тверда опора, по боках краї;
+## під дошкою має бути підлога), * — зірка (ціль номера), E — вихід, W — гиря важкого лежить тут на старті
+## (без W гиря в руках важкого).
+## На етапі 4 рівні будуватиме генератор.
 
 const TILE := 16
 
@@ -11,6 +15,11 @@ const EMPTY := 0
 const SOLID := 1
 ## Паперова стіна-афіша: тверда, але розривається, коли в неї влітає запущений герой.
 const POSTER := 2
+
+## Зони вмінь (design/abilities.md). Клітинки зон — повітря, герой «у зоні», коли стоїть у ній ногами.
+const ZONE_NONE := 0
+const ZONE_THROW := 2      # кидок напарника: важкий кидає легкого з голови по високій дузі (X)
+const ZONE_CHARS := {"K": ZONE_THROW}
 
 const TEST_LEVEL: PackedStringArray = [
 	"############################################################",
@@ -36,6 +45,17 @@ var width := 0
 var height := 0
 var tiles := PackedByteArray()
 var spawns: Array[Vector2] = []
+var zones := PackedByteArray()   # тип зони для кожної клітинки
+## Зони як цілі ділянки (для малювання й підказок): [{ "kind", "rect": Rect2i у тайлах }].
+## Сусідні клітинки одного типу в рядку й під ним зливаються в одну ділянку.
+var zone_areas: Array[Dictionary] = []
+var stars: Array[Vector2i] = []  # клітинки зірок у порядку читання рядків
+var exit_cells: Array[Vector2i] = []
+## Підкидні дошки: [{ "row", "x0" (перша клітинка), "len", "pivot" (клітинка опори) }] у тайлах.
+## Нахил дошки — стан симуляції (Sim.seesaw_down), тут лише розташування.
+var seesaws: Array[Dictionary] = []
+## Клітинка, де на старті лежить гиря важкого (W), або (-1, -1): тоді гиря в руках важкого.
+var kettlebell_cell := Vector2i(-1, -1)
 
 
 static func parse(rows: PackedStringArray) -> LevelData:
@@ -43,6 +63,7 @@ static func parse(rows: PackedStringArray) -> LevelData:
 	lvl.height = rows.size()
 	lvl.width = rows[0].length()
 	lvl.tiles.resize(lvl.width * lvl.height)
+	lvl.zones.resize(lvl.width * lvl.height)
 	lvl.spawns.resize(2)
 	for ty in lvl.height:
 		for tx in lvl.width:
@@ -53,7 +74,72 @@ static func parse(rows: PackedStringArray) -> LevelData:
 				lvl.tiles[ty * lvl.width + tx] = POSTER
 			elif ch == "1" or ch == "2":
 				lvl.spawns[int(ch) - 1] = Vector2(tx * TILE, ty * TILE) # лівий верхній кут тайла спавну
+			elif ZONE_CHARS.has(ch):
+				lvl.zones[ty * lvl.width + tx] = ZONE_CHARS[ch]
+			elif ch == "*":
+				lvl.stars.append(Vector2i(tx, ty))
+			elif ch == "E":
+				lvl.exit_cells.append(Vector2i(tx, ty))
+			elif ch == "W":
+				lvl.kettlebell_cell = Vector2i(tx, ty)
+	lvl._build_zone_areas()
+	lvl._parse_seesaws(rows)
 	return lvl
+
+
+## Дошки: суцільні ряди «S». Опора (середня клітинка) — тверда, краї — повітря:
+## на них стоять за правилами Sim (піднятий край — одностороння платформа).
+func _parse_seesaws(rows: PackedStringArray) -> void:
+	for ty in height:
+		var tx := 0
+		while tx < width:
+			if rows[ty][tx] != "S":
+				tx += 1
+				continue
+			var start := tx
+			while tx < width and rows[ty][tx] == "S":
+				tx += 1
+			var n := tx - start
+			if n < 3 or n % 2 == 0:
+				push_error("LevelData: seesaw in row %d must have odd length >= 3, got %d" % [ty, n])
+				continue
+			var pivot := start + int(n / 2.0)
+			tiles[ty * width + pivot] = SOLID
+			seesaws.append({"row": ty, "x0": start, "len": n, "pivot": pivot})
+
+
+## Прямокутники зон: жадібно, у порядку читання (детерміновано).
+func _build_zone_areas() -> void:
+	var used := PackedByteArray()
+	used.resize(zones.size())
+	for ty in height:
+		for tx in width:
+			var kind := zones[ty * width + tx]
+			if kind == ZONE_NONE or used[ty * width + tx]:
+				continue
+			var w := 1
+			while tx + w < width and zones[ty * width + tx + w] == kind and not used[ty * width + tx + w]:
+				w += 1
+			var h := 1
+			while ty + h < height and _row_is(tx, ty + h, w, kind, used):
+				h += 1
+			for y in range(ty, ty + h):
+				for x in range(tx, tx + w):
+					used[y * width + x] = 1
+			zone_areas.append({"kind": kind, "rect": Rect2i(tx, ty, w, h)})
+
+
+func _row_is(tx: int, ty: int, w: int, kind: int, used: PackedByteArray) -> bool:
+	for x in range(tx, tx + w):
+		if zones[ty * width + x] != kind or used[ty * width + x]:
+			return false
+	return true
+
+
+func zone_at(tx: int, ty: int) -> int:
+	if tx < 0 or tx >= width or ty < 0 or ty >= height:
+		return ZONE_NONE
+	return zones[ty * width + tx]
 
 
 static func test_level() -> LevelData:

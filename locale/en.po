@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — press {buttons}"
 
 msgid "hud.help"
-msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Belly bump (heavy): right button · S · ↓      Leave: Back · Reset: Esc · Language: F2"
+msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓\nAbility: top button · Q · .      Leave: Back · Reset: Esc · Language: F2 · Room: F3"
 
 #. Short toast after switching language, {language} — language name
 msgid "hud.language_changed"
@@ -49,3 +49,30 @@ msgstr "Nintendo controller"
 
 msgid "device.pad.generic"
 msgstr "Controller"
+
+msgid "hud.room_title"
+msgstr "Act {number}: {title}"
+
+msgid "hud.exit_open"
+msgstr "Exit open!"
+
+msgid "hud.room_complete"
+msgstr "Act complete!"
+
+msgid "room.seesaw.title"
+msgstr "Teeterboard"
+
+msgid "room.throw.title"
+msgstr "Partner Toss"
+
+msgid "room.poster.title"
+msgstr "The Poster"
+
+msgid "room.kettlebell.title"
+msgstr "The Kettlebell"
+
+msgid "room.whip.title"
+msgstr "The Whip"
+
+msgid "room.sandbox.title"
+msgstr "Sandbox"

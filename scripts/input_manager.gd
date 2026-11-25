@@ -1,7 +1,7 @@
 class_name InputManager
 extends Node
 ## Ввід. Кожен "пристрій" (геймпад або половина клавіатури) займає вільний слот
-## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід { move_x, jump, bump }.
+## натисканням кнопки стрибка. Гра бачить лише нейтральний ввід { move_x, move_y, jump, bump, action, ability }.
 ## Пізніше мережевий гравець стане ще одним джерелом такого самого вводу (ADR-0003).
 ## Клавіші фізичні: працює незалежно від розкладки (укр/англ).
 
@@ -32,8 +32,8 @@ const FAMILY_NAMES := {
 
 const DEADZONE := 0.3
 const KEYBOARDS := {
-	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "bump": [KEY_S], "jump_label": "Space"},
-	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "bump": [KEY_DOWN], "jump_label": "Enter"},
+	"kb1": {"name": "device.keyboard.wasd", "left": [KEY_A], "right": [KEY_D], "jump": [KEY_W, KEY_SPACE], "bump": [KEY_S], "action": [KEY_E], "ability": [KEY_Q], "jump_label": "Space", "action_label": "E"},
+	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "bump": [KEY_DOWN], "action": [KEY_SLASH], "ability": [KEY_PERIOD], "jump_label": "Enter", "action_label": "/"},
 }
 
 var slots: Array[String] = ["", ""]
@@ -80,8 +80,9 @@ func player_input(slot: int) -> Dictionary:
 	var s: Dictionary = _devices.get(id, {})
 	# У кадрі приєднання не передаємо стрибок, щоб персонаж не підскакував
 	if s.is_empty() or s.get("joined_now", false):
-		return {"move_x": 0.0, "jump": false, "bump": false}
-	return {"move_x": s.move_x, "jump": s.jump, "bump": s.bump}
+		return Sim.EMPTY_INPUT.duplicate()
+	return {"move_x": s.move_x, "move_y": s.move_y, "jump": s.jump, "bump": s.bump, "action": s.action,
+			"ability": s.ability}
 
 
 func is_active(slot: int) -> bool:
@@ -96,6 +97,16 @@ func slot_name(slot: int) -> String:
 	if KEYBOARDS.has(id):
 		return tr(KEYBOARDS[id].name)
 	return tr(FAMILY_NAMES[pad_family(int(id.substr(3)))])
+
+
+## Підпис кнопки дії (X) для пристрою слота: для підказки над героєм.
+func action_label(slot: int) -> String:
+	var id := slots[slot]
+	if KEYBOARDS.has(id):
+		return KEYBOARDS[id].action_label
+	if id.begins_with("pad"):
+		return pad_button_label(int(id.substr(3)), JOY_BUTTON_X)
+	return ""
 
 
 ## Підказка, як приєднатися: кнопки підключених, але ще не зайнятих геймпадів + клавіатура.
@@ -159,24 +170,40 @@ func _read_all() -> Dictionary:
 	for id: String in KEYBOARDS:
 		var map: Dictionary = KEYBOARDS[id]
 		var move := (1.0 if _held(map.right) else 0.0) - (1.0 if _held(map.left) else 0.0)
-		out[id] = {"move_x": move, "jump": _held(map.jump), "bump": _held(map.bump), "leave": false}
+		# Вертикаль клавіатури (для прицілу кидка): клавіша стрибка — вгору, клавіша удару — вниз
+		var move_y := (1.0 if _held(map.bump) else 0.0) - (1.0 if _held(map.jump) else 0.0)
+		out[id] = {"move_x": move, "move_y": move_y, "jump": _held(map.jump), "bump": _held(map.bump),
+				"action": _held(map.action), "ability": _held(map.ability), "leave": false}
 
 	for d in Input.get_connected_joypads():
-		var ax := Input.get_joy_axis(d, JOY_AXIS_LEFT_X)
-		var move := 0.0
-		if absf(ax) > DEADZONE:
-			move = (ax - signf(ax) * DEADZONE) / (1.0 - DEADZONE)
+		var move := _axis(d, JOY_AXIS_LEFT_X)
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT):
 			move = -1.0
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_RIGHT):
 			move = 1.0
+		var move_y := _axis(d, JOY_AXIS_LEFT_Y)
+		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_UP):
+			move_y = -1.0
+		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN):
+			move_y = 1.0
 		out["pad%d" % d] = {
 			"move_x": move,
+			"move_y": move_y,
 			"jump": Input.is_joy_button_pressed(d, JOY_BUTTON_A),
 			"bump": Input.is_joy_button_pressed(d, JOY_BUTTON_B),
+			"action": Input.is_joy_button_pressed(d, JOY_BUTTON_X),
+			"ability": Input.is_joy_button_pressed(d, JOY_BUTTON_Y),
 			"leave": Input.is_joy_button_pressed(d, JOY_BUTTON_BACK),
 		}
 	return out
+
+
+## Вісь стіка з мертвою зоною, розтягнута до -1..1.
+func _axis(device: int, axis: JoyAxis) -> float:
+	var a := Input.get_joy_axis(device, axis)
+	if absf(a) <= DEADZONE:
+		return 0.0
+	return (a - signf(a) * DEADZONE) / (1.0 - DEADZONE)
 
 
 func _held(keys: Array) -> bool:

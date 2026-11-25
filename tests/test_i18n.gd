@@ -2,7 +2,7 @@ extends SceneTree
 ## Мультимовність (ADR-0006): переклади повні й узгоджені, у коді немає тексту для гравця.
 
 const LOCALES := ["uk", "en"]
-const KEY_PATTERN := "^(lang|hud|device|menu|ui|game)\\.[a-z0-9_.]+$"
+const KEY_PATTERN := "^(lang|hud|device|menu|ui|game|room)\\.[a-z0-9_.]+$"
 
 var failures := 0
 
@@ -43,6 +43,18 @@ func _init() -> void:
 			if _has_cyrillic(lit):
 				_check(false, "%s: текст для гравця напряму в коді: «%s» (винеси в locale/*.po)" % [path, lit])
 	_check(used > 0, "у коді знайдено %d використань ключів, усі є в перекладах" % used)
+
+	# 3а. Назви кімнат беруться через Rooms.title_key: кожна кімната й пісочниця мають назву в усіх мовах
+	var room_keys: Array[String] = ["room.sandbox.title"]
+	for i in Rooms.count():
+		room_keys.append(Rooms.title_key(i))
+	var rooms_ok := true
+	for key in room_keys:
+		for loc in LOCALES:
+			var has: bool = catalogs[loc].has(key)
+			rooms_ok = rooms_ok and has
+			_check_silent(has, "%s: назва кімнати «%s» є в перекладах" % [loc, key])
+	_check(rooms_ok, "назви %d кімнат і пісочниці є в усіх мовах" % Rooms.count())
 
 	# 5. Рушій справді підхоплює переклади
 	TranslationServer.set_locale("uk")

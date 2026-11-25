@@ -2,7 +2,8 @@ class_name Sim
 extends RefCounted
 ## Ігрова симуляція: чиста логіка без вузлів сцени, без годинника і без випадковості.
 ## Однаковий стан + однаковий ввід = однаковий результат. Це основа для онлайн-гри (ADR-0002).
-## Ввід кожного гравця: { "move_x": -1..1, "jump": bool, "bump": bool }.
+## Ввід кожного гравця: { "move_x": -1..1, "move_y": -1..1 (вгору — від'ємне), "jump": bool,
+## "bump": bool, "action": bool }.
 ## Рівень (`level`) теж частина стану: афіші розриваються під час гри.
 ## Одиниці: тайл = 16 одиниць. Рендер масштабує їх у пікселі (ADR-0005).
 
@@ -29,6 +30,7 @@ const BODIES: Array[Dictionary] = [
 		"apex_mult": 1.0,       # без «зависання» у верхній точці
 		"max_fall": 430.0,
 		"heavy_land_drop": 56.0, # з якої висоти падіння (3.5 тайла) приземлення «важке»: вібрація, трясіння
+		"weight": 2.0,          # вага на підкидній дошці: важкий підкидає легкого вдвічі вище, ніж навпаки
 	},
 	{ # Легкий акробат: «верхній» у дуеті
 		"name": "light",
@@ -43,6 +45,7 @@ const BODIES: Array[Dictionary] = [
 		"apex_mult": 0.55,      # «зависає» у верхній точці, якщо тримати стрибок
 		"max_fall": 380.0,
 		"heavy_land_drop": 64.0, # 4 тайли
+		"weight": 1.0,
 	},
 ]
 
@@ -66,12 +69,69 @@ const BUMP_COOLDOWN := 0.4   # пауза між ударами, с
 const BUMP_STEER := 300.0    # наскільки легкий може підрулити в польоті (прискорення)
 const POSTER_SLOWDOWN := 0.85 # скільки швидкості лишається після прориву крізь афішу
 
-const EMPTY_INPUT := {"move_x": 0.0, "jump": false, "bump": false}
+## Підкидна дошка (цирковий teeterboard, design/abilities.md). Двоє розгойдуються по черзі:
+## один стоїть на нижньому краю, другий падає згори на піднятий — дошка перекидається, і того,
+## хто на іншому краю, підкидає. Сила залежить від ваги того, хто впав, і висоти падіння.
+## Стрибок у ритм (трохи до або одразу після поштовху) додає висоти — так амплітуда росте.
+const SEESAW_RAISE := 16.0        # наскільки піднятий край вищий за нижній: 1 тайл
+const SEESAW_MIN_DROP := 8.0      # з меншої висоти (пів тайла) край не перекидається: просто стаєш на нього
+const SEESAW_GAIN := 0.9          # яка частка висоти падіння переходить у підкидання при рівних вагах;
+                                  # менше 1 — без ритму розгойдування поволі згасає
+const SEESAW_TIMING_BONUS := 9.0 # на скільки (≈0.6 тайла) вище злітає той, хто впіймав ритм стрибком.
+                                  # Дошка підсилює його й у наступних поштовхах: легкий за перші вдалі
+                                  # підкидання вище на ≈1.2–1.4 тайла, важкий ≈0.5–0.8
+## «Храповик» ритму: вдале (з ритмом) підкидання щонайменше на крок вище за попереднє
+## підкидання того самого героя з дошки — але лише коли й напарник у своєму останньому підкиданні
+## впіймав ритм (ланцюжок вчасних поштовхів поспіль, справжній дует). Проспав хоч один — це
+## підкидання згасає за формулою, як без ритму, а пам'ять стає фактичною (меншою) висотою.
+## Зійшов з дошки — пам'ять і ланцюжок скидаються.
+const SEESAW_TIMED_STEP := 19.0       # легкий з ритмом щоразу злітає вище щонайменше на ≈1.2 тайла
+const SEESAW_TIMED_STEP_HEAVY := 9.6  # важкий — щонайменше на ≈0.6 тайла
+const SEESAW_TIMING_EARLY := 6    # стрибок за стільки кроків (0.1 с) ДО поштовху ще вчасний
+const SEESAW_TIMING_LATE := 6     # і стільки кроків (0.1 с) ПІСЛЯ, поки летиш угору.
+                                  # Відома асиметрія: герої рухаються по черзі (id 0, потім 1), тож коли
+                                  # дошку перекидає легкий, важкий уже зробив свій рух і злітає з
+                                  # наступного кроку, а легкого (від важкого) підкидає в тому ж кроці.
+                                  # У кроках вікно однакове, але важкий за той самий крок пролітає на
+                                  # крок менше. Різниця — 1/60 с; виправлення змінило б висоти дошки
+                                  # (tests/test_reach.gd), тому поки лишаємо
+const SEESAW_MAX_RISE := 240.0    # стеля підкидання легкого: 15 тайлів над піднятим краєм (на ділі
+                                  # обмежує стеля кімнати; швидкість ≈13 од./крок — без тунелювання)
+const SEESAW_MAX_RISE_HEAVY := 128.0 # стеля для важкого: 8 тайлів
+## Прицільний кидок: важкий хапає легкого (X), цілиться стіком, відпускає — легкий летить.
+const THROW_SPEED := 520.0    # швидкість кидка. Ноги легкого над підлогою: вертикально ≈8.2 тайла, під 45° летить
+                              # ≈14.9 тайла, найдалі під ≈66° — ≈15.7 (tests/test_reach.gd). Більше, ніж дає сама
+                              # швидкість, бо старт з голови важкого (+1.1 тайла, і падає нижче точки кидка),
+                              # а в польоті легкий кермує: на крутому куті розганяється вбік до BUMP_VX
+const THROW_MIN_UP := 0.2     # мінімальна частка «вгору» в прицілі: кидати в підлогу не можна
+const THROW_AIM_DEADZONE := 0.3 # стік ближче до центру — приціл за замовчуванням (45° вперед)
+const THROW_PREVIEW_STEPS := 90 # на скільки кроків (1.5 с) малюємо пунктир траєкторії
+
+## Персональні здібності на Y (ADR-0007). Важкий: гиря-підставка, легкий: батіг-підтягування.
+const KETTLEBELL_SIZE := 14.0      # гиря — блок 14×14 (трохи менше тайла, щоб влазила в щілину на тайл)
+const KETTLEBELL_GRAVITY := 2100.0 # гиря падає швидше за героїв: скинута в повітрі, летить попереду важкого
+const KETTLEBELL_MAX_FALL := 480.0
+const KETTLEBELL_FRICTION := 1200.0 # як швидко гиря зупиняється, ковзнувши по землі після батога
+const KETTLEBELL_WEIGHT := 2.0     # вага на підкидній дошці: як важкий
+const KETTLEBELL_REACH := 6.0      # на скільки (пів тайла) поруч важкий дотягується, щоб підняти гирю
+const KETTLEBELL_PLACE_GAP := 1.0  # зазор між важким і покладеною гирею
+const KETTLEBELL_DROP_SPEED := 60.0 # скинута в повітрі гиря одразу летить униз з цією швидкістю
+const KETTLEBELL_CARRY_JUMP := 1.0 # множник стрибка, поки важкий несе гирю (1 — без штрафу)
+const WHIP_RANGE := 64.0           # дальність батога: 4 тайли від центру легкого
+const WHIP_HIT_PAD := 4.0          # наскільки батіг «пробачає» промах повз ціль (по краях її рамки)
+const WHIP_COOLDOWN := 0.5         # пауза між ударами батога, с
+const WHIP_AIM_DEADZONE := 0.38    # стік далі за це по осі — діагональ/вертикаль (8 напрямків)
+const WHIP_PULL_TIME := 0.4        # за скільки секунд підтягнута ціль долітає до легкого
+const WHIP_LAND_GAP := 2.0         # зазор між легким і тим, кого він підтягнув
+const WHIP_MAX_STEP_X := 8.0       # найбільший горизонтальний зсув підтягнутого за крок (наздоганяє після стіни)
+const WHIP_PULL_GRACE := 30        # скільки кроків після розрахункового часу ще чекаємо приземлення
+
+const EMPTY_INPUT := {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false,
+		"ability": false}
 
 
-class Player:
-	var id := 0
-	var body := 0
+## Спільне для всього, що рухається тайлами: героїв і гирі.
+class Body:
 	var x := 0.0
 	var y := 0.0
 	var w := 10.0
@@ -80,33 +140,86 @@ class Player:
 	var vy := 0.0
 	var prev_x := 0.0  # позиція на початку кроку (для інтерполяції рендеру)
 	var prev_y := 0.0
-	var moved_x := 0.0 # фактичний зсув за останній крок (щоб везти того, хто стоїть зверху)
 	var on_ground := false
-	var standing_on := -1 # id напарника, на якому стоїть, або -1
+	var standing_on := -1 # id героя, на якому стоїть, або -1
 	var air_top_y := 0.0  # найвища точка поточного польоту (для висоти падіння)
-	var coyote := 0.0
-	var buffer := 0.0
-	var prev_jump := false
-	var facing := 1
-	var launched := false  # летить після удару пузом: не гальмує в повітрі, рве афіші
-	var bump_cd := 0.0     # скільки ще чекати до наступного удару
-	var prev_bump := false
-	var wants_bump := false # натиснув удар у цьому кроці (обробляється після вводу всіх)
+	var launched := false  # летить після удару пузом або кидка: не гальмує в повітрі, рве афіші
+	## Політ від батога: за pull_n кроків долітає до легкого (горизонталь наздоганяє розрахункову).
+	var pull_n := 0       # 0 — не летить
+	var pull_k := 0       # скільки кроків уже летить
+	var pull_x0 := 0.0
+	var pull_dx := 0.0
 
 	func bottom() -> float:
 		return y + h
 
+	func pulled() -> bool:
+		return pull_n > 0
+
+
+## Гиря важкого. Одна на рівні; holder — хто несе (лише важкий) або -1.
+class Kettlebell extends Body:
+	var holder := -1
+
+	func to_array() -> Array:
+		return [x, y, vx, vy, on_ground, standing_on, air_top_y, holder, pull_n, pull_k, pull_x0, pull_dx]
+
+
+class Player extends Body:
+	var id := 0
+	var body := 0
+	var moved_x := 0.0 # фактичний зсув за останній крок (щоб везти того, хто стоїть зверху)
+	var coyote := 0.0
+	var buffer := 0.0
+	var prev_jump := false
+	var facing := 1
+	var bump_cd := 0.0     # скільки ще чекати до наступного удару
+	var prev_bump := false
+	var wants_bump := false # натиснув удар у цьому кроці (обробляється після вводу всіх)
+	var prev_action := false
+	var wants_action := false
+	var released_action := false
+	var aiming := false     # важкий тримає напарника й цілиться
+	var aim := Vector2.ZERO # напрям кидка (одиничний)
+	var held_by := -1       # легкого тримає важкий з цим id
+	var seesaw_flight := false   # летить угору після дошки: відпущений стрибок не зрізає висоту
+	var seesaw_jump_from := -1   # з якого нижнього краю стрибнув: дошка * 2 + бік, або -1
+	var seesaw_jump_tick := -1000 # на якому кроці стрибнув з нижнього краю (вчасний стрибок «до»)
+	var seesaw_launch_tick := -1000 # на якому кроці дошка підкинула (вчасний стрибок «після»)
+	var seesaw_launch_y := 0.0   # звідки підкинуло (y героя на піднятому краю)
+	var seesaw_timed_rise := 0.0 # на яку висоту злетить, якщо впіймає ритм стрибком «після»
+	var seesaw_memory := 0.0     # висота останнього підкидання з дошки (храповик); 0 — немає
+	var seesaw_chain := false    # останнє підкидання з дошки було вчасним (ланка ланцюжка ритму)
+	var seesaw_bonus_ready := false # ще можна впіймати ритм стрибком «після»
+	var prev_ability := false
+	var wants_ability := false   # натиснув Y у цьому кроці
+	var ability_aim := Vector2.ZERO # стік на момент натискання Y (приціл батога)
+	var whip_cd := 0.0           # скільки ще чекати до наступного удару батогом
+	var braced := false          # на початку кроку стояв на твердому (не на напарнику): опора для батога
+
 	func to_array() -> Array:
 		return [x, y, vx, vy, on_ground, standing_on, coyote, buffer, prev_jump, facing,
-				launched, bump_cd, prev_bump]
+				launched, bump_cd, prev_bump, prev_action, aiming, aim, held_by,
+				seesaw_flight, seesaw_jump_from, seesaw_jump_tick, seesaw_launch_tick,
+				seesaw_launch_y, seesaw_timed_rise, seesaw_memory, seesaw_chain, seesaw_bonus_ready,
+				prev_ability, whip_cd, moved_x,
+				pull_n, pull_k, pull_x0, pull_dx]
 
 
 var level: LevelData
 var tick := 0
 var players: Array[Player] = []
-## Події останнього кроку: [{ "type": "jump"|"land"|"land_on_partner"|"fell"|"bump"|"poster_broken", "id": int, ... }].
+## Події останнього кроку: [{ "type": "jump"|"land"|"land_on_partner"|"fell"|"bump"|"throw"
+## |"seesaw"|"seesaw_timed"|"poster_broken"|"star"|"exit_open"|"room_complete"
+## |"kettlebell_place"|"kettlebell_drop"|"kettlebell_blocked"|"kettlebell_pickup"|..., "id": int, ... }].
 ## Рендер і вібрація читають їх, але не змінюють стан.
 var events: Array[Dictionary] = []
+var star_taken: Array[bool] = [] # за індексом level.stars
+var completed := false           # обидва дійшли до відчиненого виходу
+## Який край кожної підкидної дошки внизу (за індексом level.seesaws): 0 — лівий, 1 — правий.
+var seesaw_down: Array[int] = []
+## Гиря важкого (ADR-0007). На старті в руках важкого, якщо карта не кладе її символом W.
+var bell := Kettlebell.new()
 
 
 func _init(lvl: LevelData) -> void:
@@ -120,6 +233,22 @@ func _init(lvl: LevelData) -> void:
 		p.h = b.h
 		_place_at_spawn(p)
 		players.append(p)
+	for i in lvl.stars.size():
+		star_taken.append(false)
+	for i in lvl.seesaws.size():
+		seesaw_down.append(0)
+	bell.w = KETTLEBELL_SIZE
+	bell.h = KETTLEBELL_SIZE
+	if lvl.kettlebell_cell.x >= 0:
+		var c := lvl.kettlebell_cell
+		bell.x = c.x * TILE + (TILE - bell.w) / 2
+		bell.y = (c.y + 1) * TILE - bell.h
+	else:
+		bell.holder = HEAVY
+		_carry_bell(players[HEAVY])
+	bell.prev_x = bell.x
+	bell.prev_y = bell.y
+	bell.air_top_y = bell.y
 
 
 func body_of(p: Player) -> Dictionary:
@@ -131,15 +260,28 @@ func step(inputs: Array) -> void:
 	for p in players:
 		p.prev_x = p.x
 		p.prev_y = p.y
+		# Опору для батога беремо до стрибка: натиснув стрибок і Y разом — батіг ще тягне
+		p.braced = p.on_ground and p.standing_on == -1
+	bell.prev_x = bell.x
+	bell.prev_y = bell.y
 	for p in players:
 		var inp: Dictionary = inputs[p.id] if p.id < inputs.size() else EMPTY_INPUT
 		_apply_input(p, inp)
 	_apply_bumps()
+	_apply_actions()
+	_apply_abilities()
+	# Гиря рухається раніше за героїв: скинута в повітрі, вона встигає відлетіти з-під ніг важкого
+	_move_bell()
 	for p in players:
 		_move(p)
 	_separate_players()
 	for p in players:
 		_check_fall(p)
+		# Фактичний зсув за крок з усіма поштовхами (його читають гиря на голові й наступний крок)
+		p.moved_x = p.x - p.prev_x
+	_bell_follow()
+	_check_bell_fall()
+	_check_goals()
 	tick += 1
 
 
@@ -151,10 +293,40 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	p.wants_bump = bump and not p.prev_bump
 	p.prev_bump = bump
 	p.bump_cd = maxf(0.0, p.bump_cd - STEP)
+	var action: bool = inp.get("action", false)
+	p.wants_action = action and not p.prev_action
+	p.released_action = not action and p.prev_action
+	p.prev_action = action
+	var ability: bool = inp.get("ability", false)
+	p.wants_ability = ability and not p.prev_ability
+	p.prev_ability = ability
+	p.ability_aim = Vector2(move, clampf(inp.get("move_y", 0.0), -1.0, 1.0))
+	p.whip_cd = maxf(0.0, p.whip_cd - STEP)
+
+	# Важкий цілиться: стік задає напрям кидка, сам стоїть, стрибок і удар вимкнені
+	if p.aiming:
+		if action: # у кадрі відпускання X лишаємо останній приціл, навіть якщо стік уже відпущено
+			p.aim = _aim_from(p, move, clampf(inp.get("move_y", 0.0), -1.0, 1.0))
+		p.facing = 1 if p.aim.x >= 0.0 else -1
+		move = 0.0
+		p.wants_bump = false
+	# Легкий у руках: рухатися не може, стрибок — вирватися
+	if p.held_by != -1:
+		if jump and not p.prev_jump:
+			_release_held(p)
+		else:
+			p.prev_jump = jump
+			return
+	# Летить від батога: без керування, рівна гравітація (так політ точно приходить до легкого)
+	if p.pulled():
+		p.prev_jump = jump
+		p.vy += float(b.gravity) * STEP
+		return
 
 	# Горизонталь. Запущений ударом пузом летить за інерцією й лише трохи підрулює.
 	if p.launched:
-		p.vx = clampf(p.vx + move * BUMP_STEER * STEP, -BUMP_VX, BUMP_VX)
+		var limit := maxf(BUMP_VX, absf(p.vx))
+		p.vx = clampf(p.vx + move * BUMP_STEER * STEP, -limit, limit)
 	elif move != 0.0:
 		var accel: float = b.accel_ground if p.on_ground else b.accel_air
 		p.vx = move_toward(p.vx, move * b.run_speed, accel * STEP)
@@ -164,7 +336,8 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 		p.vx = move_toward(p.vx, 0.0, decel * STEP)
 
 	# Стрибок: coyote time + буфер натискання + змінна висота
-	var pressed := jump and not p.prev_jump
+	# Під час прицілу клавіша стрибка (W/↑) — це «вгору», стрибка немає
+	var pressed := jump and not p.prev_jump and not p.aiming
 	var released := not jump and p.prev_jump
 	p.prev_jump = jump
 	p.coyote = COYOTE if p.on_ground else maxf(0.0, p.coyote - STEP)
@@ -173,10 +346,28 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 		p.vy = -b.jump_vel * _carry_jump_mult(p)
 		p.buffer = 0.0
 		p.coyote = 0.0
+		var edge := _low_edge_of(p)
+		if edge != -1:
+			p.seesaw_jump_from = edge
+			p.seesaw_jump_tick = tick
 		p.on_ground = false
 		p.standing_on = -1
 		events.append({"type": "jump", "id": p.id})
-	if released and p.vy < 0.0 and not p.launched:
+	# Вчасний стрибок «після»: дошка щойно підкинула, а гравець натиснув стрибок, ще летячи вгору
+	if pressed and p.seesaw_bonus_ready and p.vy < 0.0 \
+			and tick - p.seesaw_launch_tick <= SEESAW_TIMING_LATE:
+		var rise := p.seesaw_timed_rise
+		# Ланцюжок перервано (ритм не додає висоти) — політ не чіпаємо, лише зараховуємо ланку:
+		# перерахунок швидкості з поточної точки дав би трохи вищий політ, ніж звичайне підкидання
+		if rise > p.seesaw_memory:
+			# Гравітацію цього кроку ще буде застосовано нижче — компенсуємо, щоб висота була точна
+			p.vy = _seesaw_vy(p, rise) - float(b.gravity) * STEP
+		p.seesaw_memory = rise
+		p.seesaw_chain = true
+		p.seesaw_bonus_ready = false
+		p.buffer = 0.0
+		events.append({"type": "seesaw_timed", "id": p.id, "rise": rise})
+	if released and p.vy < 0.0 and not p.launched and not p.seesaw_flight:
 		p.vy *= JUMP_CUT
 
 	# Гравітація: швидше вниз, повільніше біля верхньої точки (якщо тримаєш стрибок)
@@ -188,12 +379,549 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	p.vy = minf(p.vy + g * STEP, b.max_fall)
 
 
+## Напрям кидка зі стіка. Без стіка — 45° туди, куди дивиться важкий. Завжди трохи вгору.
+func _aim_from(p: Player, mx: float, my: float) -> Vector2:
+	var v := Vector2(mx, my)
+	if v.length() < THROW_AIM_DEADZONE:
+		v = Vector2(p.facing, -1.0)
+	v = v.normalized()
+	if v.y > -THROW_MIN_UP:
+		v.y = -THROW_MIN_UP
+		v.x = signf(v.x if v.x != 0.0 else float(p.facing)) * sqrt(1.0 - THROW_MIN_UP * THROW_MIN_UP)
+	return v
+
+
+## Тип зони, у якій герой стоїть ногами (клітинка над ногами).
+func zone_of(p: Player) -> int:
+	return level.zone_at(floori((p.x + p.w / 2) / TILE), floori((p.bottom() - 1.0) / TILE))
+
+
+## Хто стоїть у героя на голові, або -1.
+func rider_of(p: Player) -> int:
+	for q in players:
+		if q.standing_on == p.id:
+			return q.id
+	return -1
+
+
+## Кого важкий може схопити для кидка: легкий поруч перед ним або на голові, обидва в зоні кидка.
+func grab_target(p: Player) -> int:
+	if p.body != HEAVY or not p.on_ground or p.aiming or zone_of(p) != LevelData.ZONE_THROW:
+		return -1
+	for q in players:
+		if q != p and q.body == LIGHT and q.held_by == -1 and (q.on_ground or q.standing_on == p.id) \
+				and _in_bump_reach(p, q):
+			return q.id
+	return -1
+
+
+## Чи показувати над важким підказку X.
+func can_throw(p: Player) -> bool:
+	return grab_target(p) != -1
+
+
+## Дія X: натиснув — схопив напарника, тримаєш — цілишся, відпустив — кинув.
+## На кроці 3.2 X також застосовуватиме реквізит.
+func _apply_actions() -> void:
+	for p in players:
+		if p.aiming:
+			if p.released_action:
+				_throw(p)
+			continue
+		if not p.wants_action:
+			continue
+		var t := grab_target(p)
+		if t == -1:
+			continue
+		var q := players[t]
+		q.held_by = p.id
+		q.standing_on = -1
+		q.on_ground = false
+		q.launched = false
+		q.vx = 0.0
+		q.vy = 0.0
+		p.aiming = true
+		p.aim = _aim_from(p, 0.0, 0.0)
+		p.vx = 0.0
+		_hold_above(p, q)
+		events.append({"type": "grab", "id": p.id, "target": q.id})
+
+
+func _throw(p: Player) -> void:
+	p.aiming = false
+	var q := _held_by_player(p)
+	if q == null:
+		return
+	q.held_by = -1
+	q.vx = p.aim.x * THROW_SPEED
+	q.vy = p.aim.y * THROW_SPEED
+	q.launched = true
+	q.coyote = 0.0
+	q.buffer = 0.0
+	q.facing = 1 if p.aim.x >= 0.0 else -1
+	q.air_top_y = q.y
+	events.append({"type": "throw", "id": p.id, "target": q.id})
+
+
+func _release_held(q: Player) -> void:
+	var p := players[q.held_by]
+	p.aiming = false
+	q.held_by = -1
+	q.prev_jump = true
+	q.vy = -body_of(q).jump_vel * 0.6 # зістрибує з рук
+	events.append({"type": "jump", "id": q.id})
+
+
+func _held_by_player(p: Player) -> Player:
+	for q in players:
+		if q.held_by == p.id:
+			return q
+	return null
+
+
+## Легкий у руках — над головою важкого.
+func _hold_above(p: Player, q: Player) -> void:
+	q.x = p.x + (p.w - q.w) / 2
+	q.y = p.y - q.h
+	q.air_top_y = q.y
+
+
+## Траєкторія кидка для пунктиру: та сама фізика польоту, без зміни стану (афіші не рве).
+func throw_preview(p: Player) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var q := _held_by_player(p)
+	if q == null:
+		return pts
+	var b := body_of(q)
+	var x := q.x + q.w / 2
+	var y := q.y + q.h / 2
+	var vx := p.aim.x * THROW_SPEED
+	var vy := p.aim.y * THROW_SPEED
+	for i in THROW_PREVIEW_STEPS:
+		var g: float = b.gravity * (b.fall_mult if vy > 0.0 else 1.0)
+		vy = minf(vy + g * STEP, b.max_fall)
+		x += vx * STEP
+		y += vy * STEP
+		var tx := floori(x / TILE)
+		var ty := floori(y / TILE)
+		if level.solid_at(tx, ty) and not level.poster_at(tx, ty):
+			break
+		if i % 3 == 0:
+			pts.append(Vector2(x, y))
+	return pts
+
+
+# --- Персональні здібності (Y, ADR-0007) ------------------------------------
+
+## Y: важкий кладе, піднімає або скидає гирю; легкий цвьохає батогом. Діє скрізь, без зон.
+func _apply_abilities() -> void:
+	for p in players:
+		if not p.wants_ability or p.aiming or p.held_by != -1:
+			continue
+		if p.body == HEAVY:
+			_kettlebell_action(p)
+		else:
+			_whip(p)
+
+
+func _kettlebell_action(p: Player) -> void:
+	if bell.holder == p.id:
+		var pos := _bell_place_pos(p)
+		if not p.on_ground:
+			# У повітрі гиря падає з-під ніг; якщо там тісно — кладемо перед собою
+			var under := Vector2(p.x + (p.w - bell.w) / 2, p.bottom() + 1.0)
+			if _bell_fits(under.x, under.y):
+				pos = under
+		if not _bell_fits(pos.x, pos.y):
+			# Стіна чи напарник заважають: гиря лишається в руках, рендер і вібрація дають «туп»
+			events.append({"type": "kettlebell_blocked", "id": p.id, "x": pos.x, "y": pos.y})
+			return
+		bell.holder = -1
+		bell.x = pos.x
+		bell.y = pos.y
+		bell.prev_x = bell.x
+		bell.prev_y = bell.y
+		bell.vx = 0.0
+		bell.vy = 0.0 if p.on_ground else maxf(p.vy, 0.0) + KETTLEBELL_DROP_SPEED
+		bell.on_ground = false
+		bell.standing_on = -1
+		bell.air_top_y = bell.y
+		events.append({"type": "kettlebell_place" if p.on_ground else "kettlebell_drop", "id": p.id})
+	elif bell.holder == -1 and _bell_in_reach(p):
+		bell.holder = p.id
+		bell.pull_n = 0
+		bell.standing_on = -1
+		bell.on_ground = false
+		_carry_bell(p)
+		events.append({"type": "kettlebell_pickup", "id": p.id})
+
+
+## Куди лягає гиря на землі: перед важким, на рівні його ніг.
+func _bell_place_pos(p: Player) -> Vector2:
+	var x := p.x + p.w + KETTLEBELL_PLACE_GAP if p.facing > 0 else p.x - KETTLEBELL_PLACE_GAP - bell.w
+	return Vector2(x, p.bottom() - bell.h)
+
+
+## Гиря в руках — перед важким на рівні пояса (позиція для рендеру й точки, де її кладуть).
+func _carry_bell(p: Player) -> void:
+	bell.x = p.x + (p.w - bell.w) / 2 + p.facing * p.w * 0.5
+	bell.y = p.bottom() - bell.h - 3.0
+	bell.vx = 0.0
+	bell.vy = 0.0
+	bell.air_top_y = bell.y
+
+
+## Чи влізе гиря сюди: без тайлів, без героїв і не під піднятим краєм дошки.
+func _bell_fits(x: float, y: float) -> bool:
+	if _box_hits_tile(x, y, bell.w, bell.h):
+		return false
+	for q in players:
+		if x < q.x + q.w and x + bell.w > q.x and y < q.bottom() and y + bell.h > q.y:
+			return false
+	for i in level.seesaws.size():
+		var side := 1 - seesaw_down[i]
+		var e := seesaw_edge_span(i, side)
+		if x + bell.w > e.x and x < e.y and y + bell.h > seesaw_edge_top(i, side) + 0.5 \
+				and y < seesaw_low_top(i):
+			return false
+	return true
+
+
+func _bell_in_reach(p: Player) -> bool:
+	return bell.x < p.x + p.w + KETTLEBELL_REACH and bell.x + bell.w > p.x - KETTLEBELL_REACH \
+			and bell.y < p.bottom() + KETTLEBELL_REACH and bell.bottom() > p.y - KETTLEBELL_REACH
+
+
+## Гиря тверда для героїв, коли лежить чи падає сама (не в руках і не в польоті від батога).
+func _bell_solid() -> bool:
+	return bell.holder == -1 and not bell.pulled()
+
+
+## Чи лежить гиря на краю side дошки i на висоті top.
+func _bell_on_edge(i: int, side: int, top: float) -> bool:
+	return _bell_solid() and _over_edge(bell, i, side) and not _over_pivot(bell, i) \
+			and absf(bell.bottom() - top) < 0.5
+
+
+func _move_bell() -> void:
+	if bell.holder != -1:
+		return
+	var was_on_ground := bell.on_ground
+	var fall_speed := bell.vy
+	var prev_bottom := bell.bottom()
+	if bell.pulled():
+		_pull_step_x(bell)
+	else:
+		if bell.on_ground:
+			bell.vx = move_toward(bell.vx, 0.0, KETTLEBELL_FRICTION * STEP)
+		_move_x(bell, bell.vx * STEP)
+	bell.on_ground = false
+	bell.standing_on = -1
+	_move_y(bell, bell.vy * STEP)
+	if bell.vy >= 0.0:
+		_bell_land_on_seesaw(prev_bottom)
+	if bell.vy >= 0.0 and not bell.on_ground and (not bell.pulled() or bell.pull_k >= bell.pull_n):
+		_bell_land_on_players(prev_bottom)
+	if bell.pulled():
+		_pull_check_end(bell)
+	if bell.on_ground:
+		if not was_on_ground:
+			events.append({"type": "kettlebell_land", "id": HEAVY, "speed": fall_speed,
+					"drop": bell.y - bell.air_top_y})
+		bell.air_top_y = bell.y
+	else:
+		bell.air_top_y = minf(bell.air_top_y, bell.y)
+	# Гравітація після руху: так само, як у героїв (між гравітацією й рухом — здібності)
+	if bell.pulled():
+		bell.vy += KETTLEBELL_GRAVITY * STEP
+	else:
+		bell.vy = minf(bell.vy + KETTLEBELL_GRAVITY * STEP, KETTLEBELL_MAX_FALL)
+
+
+## Гиря стає на піднятий край дошки згори; з висоти SEESAW_MIN_DROP+ перекидає її.
+func _bell_land_on_seesaw(prev_bottom: float) -> void:
+	for i in level.seesaws.size():
+		var side := 1 - seesaw_down[i]
+		if not _over_edge(bell, i, side):
+			continue
+		var top := seesaw_edge_top(i, side)
+		if prev_bottom <= top + 0.5 and bell.bottom() >= top - 0.01:
+			bell.y = top - bell.h
+			bell.vy = 0.0
+			bell.on_ground = true
+			var drop := bell.y - bell.air_top_y
+			if drop >= SEESAW_MIN_DROP:
+				_flip_seesaw(i, bell, drop)
+			return
+
+
+## Гиря падає на героя — стає йому на голову (без шкоди) і їде з ним.
+## По горизонталі зважаємо й на місце героя на початку кроку: якщо його щойно перенесло дією
+## (хват для кидка), гиря лишається на голові, а зсув їй додасть _bell_follow.
+func _bell_land_on_players(prev_bottom: float) -> void:
+	for q in players:
+		var over_now := bell.x + bell.w > q.x and bell.x < q.x + q.w
+		var over_before := bell.x + bell.w > q.prev_x and bell.x < q.prev_x + q.w
+		if not over_now and not over_before:
+			continue
+		if prev_bottom <= maxf(q.y, q.prev_y) + 0.5 and bell.bottom() >= q.y:
+			bell.y = q.y - bell.h
+			bell.vy = 0.0
+			bell.on_ground = true
+			bell.standing_on = q.id
+			return
+
+
+## Після руху героїв: гиря в руках іде за важким, гиря на голові — за тим, на кому стоїть.
+func _bell_follow() -> void:
+	if bell.holder != -1:
+		_carry_bell(players[bell.holder])
+		return
+	if bell.standing_on == -1:
+		return
+	var q := players[bell.standing_on]
+	var nx := bell.x + q.moved_x
+	var ny := q.y - bell.h
+	if not _box_hits_tile(nx, ny, bell.w, bell.h):
+		bell.x = nx
+		bell.y = ny
+	# Гиря вперлася (стіна, стеля), а герой пішов з-під неї — падає сама
+	if bell.x + bell.w <= q.x or bell.x >= q.x + q.w:
+		bell.standing_on = -1
+		bell.on_ground = false
+
+
+## Гиря впала в прірву — повертається в руки важкому.
+func _check_bell_fall() -> void:
+	if bell.holder != -1 or bell.y <= level.height * TILE + FALL_MARGIN:
+		return
+	bell.holder = HEAVY
+	bell.pull_n = 0
+	bell.standing_on = -1
+	bell.on_ground = false
+	_carry_bell(players[HEAVY])
+	bell.prev_x = bell.x
+	bell.prev_y = bell.y
+	events.append({"type": "kettlebell_return", "id": HEAVY})
+
+
+func _overlaps_bell(p: Body, margin_y: float) -> bool:
+	return p.x + p.w > bell.x + 0.01 and p.x < bell.x + bell.w - 0.01 \
+			and p.bottom() > bell.y + margin_y and p.y < bell.bottom() - margin_y
+
+
+## Гиря збоку — як стіна. Якщо гиря опинилася в героєві (впала поруч, прилетіла) — виштовхуємо.
+func _push_out_of_bell(p: Player, start_x: float) -> void:
+	if not _bell_solid() or not _overlaps_bell(p, 0.5):
+		return
+	var to_left := bell.x - p.w - p.x
+	var to_right := bell.x + bell.w - p.x
+	var dx := 0.0
+	if start_x + p.w <= bell.x + 0.5:
+		dx = to_left
+	elif start_x >= bell.x + bell.w - 0.5:
+		dx = to_right
+	else:
+		dx = to_left if -to_left < to_right else to_right
+	_move_x(p, dx)
+	p.vx = 0.0
+	p.launched = false
+
+
+## Згори гиря — підлога.
+func _land_on_bell(p: Player, prev_bottom: float) -> void:
+	if not _bell_solid() or p.x + p.w <= bell.x or p.x >= bell.x + bell.w:
+		return
+	if prev_bottom <= bell.y + 0.5 and p.bottom() >= bell.y:
+		p.y = bell.y - p.h
+		p.vy = 0.0
+		p.on_ground = true
+
+
+## Знизу гиря — стеля (крім гирі, що стоїть у героя на голові: її він несе вгору).
+func _bell_ceiling(p: Player, prev_top: float) -> void:
+	if not _bell_solid() or bell.standing_on == p.id or p.x + p.w <= bell.x or p.x >= bell.x + bell.w:
+		return
+	if prev_top >= bell.bottom() - 0.5 and p.y < bell.bottom():
+		p.y = bell.bottom()
+		p.vy = 0.0
+
+
+## Гиря на голові їде вгору разом із героєм. Уперлася в стелю — тепер вона стеля й для нього:
+## герой зупиняється під нею, а не влазить у гирю (інакше наступного кроку його виштовхнуло б убік).
+func _lift_bell(p: Player) -> void:
+	if not _bell_solid() or bell.standing_on != p.id:
+		return
+	_move_y(bell, p.y - bell.h - bell.y)
+	if p.y < bell.bottom():
+		p.y = bell.bottom()
+		p.vy = 0.0
+
+
+## Батіг: удар у напрямку стіка (8 напрямків) на WHIP_RANGE. Стіни й афіші зупиняють лінію.
+## Влучив у напарника чи гирю — ціль летить по дузі й приземляється поруч із легким.
+func _whip(p: Player) -> void:
+	if p.whip_cd > 0.0:
+		return
+	p.whip_cd = WHIP_COOLDOWN
+	var dir := _whip_dir(p, p.ability_aim)
+	if dir.x != 0.0:
+		p.facing = 1 if dir.x > 0.0 else -1
+	var from := Vector2(p.x + p.w / 2, p.y + p.h / 2)
+	var to := from
+	var target: Body = null
+	var target_id := -1
+	for s in range(1, int(WHIP_RANGE) + 1):
+		var pt := from + dir * float(s)
+		if level.solid_at(floori(pt.x / TILE), floori(pt.y / TILE)):
+			break
+		to = pt
+		for q in players:
+			if q != p and _whip_can_pull(p, q) and _point_near(pt, q):
+				target = q
+				target_id = q.id
+				break
+		if target == null and bell.holder == -1 and _point_near(pt, bell):
+			target = bell
+		if target != null:
+			break
+	events.append({"type": "whip", "id": p.id, "hit": target != null, "target": target_id,
+			"kettlebell": target == bell, "from": from, "to": to, "dir": dir})
+	if target != null:
+		_start_pull(p, target)
+
+
+## Напрям батога: 8 напрямків зі стіка, без стіка — вперед.
+func _whip_dir(p: Player, aim: Vector2) -> Vector2:
+	var dx := 0.0 if absf(aim.x) < WHIP_AIM_DEADZONE else signf(aim.x)
+	var dy := 0.0 if absf(aim.y) < WHIP_AIM_DEADZONE else signf(aim.y)
+	if dx == 0.0 and dy == 0.0:
+		dx = float(p.facing)
+	return Vector2(dx, dy).normalized()
+
+
+## Напарника тягнемо, лише коли легкий має опору під ногами на початку кроку (важкого без неї
+## не втримати; стрибок у тому ж кроці не заважає),
+## напарник не цілиться кидком і вони не стоять один на одному.
+func _whip_can_pull(p: Player, q: Player) -> bool:
+	return p.braced and q.held_by == -1 and not q.aiming and q.standing_on != p.id
+
+
+func _point_near(pt: Vector2, b: Body) -> bool:
+	return pt.x >= b.x - WHIP_HIT_PAD and pt.x <= b.x + b.w + WHIP_HIT_PAD \
+			and pt.y >= b.y - WHIP_HIT_PAD and pt.y <= b.bottom() + WHIP_HIT_PAD
+
+
+## Запускає ціль по дузі: за WHIP_PULL_TIME вона долітає до точки біля ніг легкого.
+func _start_pull(p: Player, t: Body) -> void:
+	var land := _pull_landing(p, t)
+	var n := roundi(WHIP_PULL_TIME / STEP)
+	var g: float = KETTLEBELL_GRAVITY if t == bell else float(body_of(t as Player).gravity)
+	t.pull_n = n
+	t.pull_k = 0
+	t.pull_x0 = t.x
+	t.pull_dx = land.x - t.x
+	# Перший рух — у цьому ж кроці без гравітації, далі гравітація перед кожним рухом:
+	# y_n = y0 + n·dt·vy0 + g·dt²·n(n−1)/2
+	var dy := land.y - t.bottom()
+	t.vy = (dy - g * STEP * STEP * n * (n - 1) / 2.0) / (n * STEP)
+	t.vx = t.pull_dx / (n * STEP)
+	t.on_ground = false
+	t.standing_on = -1
+	t.launched = false
+	t.air_top_y = t.y
+	if t is Player:
+		var q := t as Player
+		q.seesaw_flight = false
+		q.seesaw_bonus_ready = false
+		q.coyote = 0.0
+		q.buffer = 0.0
+
+
+## Точка приземлення (лівий край і низ цілі): поруч із легким. Спершу з боку, звідки летить ціль,
+## якщо там є опора (на рівному); інакше з другого боку (з уступу ціль не падає назад у прірву).
+func _pull_landing(p: Player, t: Body) -> Vector2:
+	var bottom := p.bottom()
+	var from_side := signf(t.x + t.w / 2 - (p.x + p.w / 2))
+	if from_side == 0.0:
+		from_side = float(p.facing)
+	for need_support in [true, false]:
+		for s in [from_side, -from_side]:
+			var x: float = p.x + p.w + WHIP_LAND_GAP if s > 0.0 else p.x - WHIP_LAND_GAP - t.w
+			if _landing_ok(t, x, bottom, need_support):
+				return Vector2(x, bottom)
+	return Vector2(p.x + (p.w - t.w) / 2, p.y) # тісно з обох боків — легкому на голову
+
+
+func _landing_ok(t: Body, x: float, bottom: float, need_support: bool) -> bool:
+	var y := bottom - t.h
+	if _box_hits_tile(x, y, t.w, t.h):
+		return false
+	if t != bell and _bell_solid() and x < bell.x + bell.w and x + t.w > bell.x \
+			and y < bell.bottom() and bottom > bell.y:
+		return false
+	if not need_support:
+		return true
+	if _box_hits_tile(x, bottom + 0.01, t.w, 1.0):
+		return true
+	return t != bell and _bell_solid() and x < bell.x + bell.w and x + t.w > bell.x \
+			and absf(bell.y - bottom) < 0.5
+
+
+## Горизонталь польоту від батога: тягнемося до розрахункової точки цього кроку.
+## Застряг об стіну — ковзає вздовж неї й наздоганяє, щойно звільниться.
+func _pull_step_x(t: Body) -> void:
+	t.pull_k += 1
+	var want := t.pull_x0 + t.pull_dx * minf(float(t.pull_k) / t.pull_n, 1.0)
+	_move_x(t, clampf(want - t.x, -WHIP_MAX_STEP_X, WHIP_MAX_STEP_X))
+
+
+func _pull_check_end(t: Body) -> void:
+	if (t.pull_k >= 2 and t.on_ground) or t.pull_k >= t.pull_n + WHIP_PULL_GRACE:
+		t.pull_n = 0
+		t.vx = 0.0
+
+
+## Зірки збирає будь-хто дотиком. Вихід відчиняється, коли зібрано всі,
+## а номер виконано, коли обидва герої стоять у виході.
+func _check_goals() -> void:
+	for i in level.stars.size():
+		if star_taken[i]:
+			continue
+		var c := level.stars[i]
+		for p in players:
+			if _touches_cell(p, c):
+				star_taken[i] = true
+				events.append({"type": "star", "id": p.id, "index": i})
+				if exit_open():
+					events.append({"type": "exit_open", "id": p.id})
+				break
+	if completed or level.exit_cells.is_empty() or not exit_open():
+		return
+	for p in players:
+		if not p.on_ground or not level.exit_cells.any(func(c): return _touches_cell(p, c)):
+			return
+	completed = true
+	events.append({"type": "room_complete", "id": 0})
+
+
+func exit_open() -> bool:
+	return not star_taken.has(false)
+
+
+func _touches_cell(p: Player, c: Vector2i) -> bool:
+	return p.x < (c.x + 1) * TILE and p.x + p.w > c.x * TILE \
+			and p.y < (c.y + 1) * TILE and p.bottom() > c.y * TILE
+
+
 ## Наскільки слабшає стрибок через того, хто стоїть на голові.
 func _carry_jump_mult(p: Player) -> float:
 	var mult := 1.0
 	for q in players:
 		if q.standing_on == p.id:
 			mult *= CARRY_JUMP_HEAVY if q.body == HEAVY else CARRY_JUMP_LIGHT
+	if bell.holder == p.id:
+		mult *= KETTLEBELL_CARRY_JUMP
 	return mult
 
 
@@ -201,7 +929,7 @@ func _carry_jump_mult(p: Player) -> float:
 ## (на землі чи в повітрі) або в того, хто стоїть у нього на голові. Діє будь-де, без зон.
 func _apply_bumps() -> void:
 	for p in players:
-		if not p.wants_bump or p.body != HEAVY or p.bump_cd > 0.0:
+		if not p.wants_bump or p.body != HEAVY or p.bump_cd > 0.0 or p.aiming:
 			continue
 		p.bump_cd = BUMP_COOLDOWN
 		var target := -1
@@ -235,28 +963,55 @@ func _in_bump_reach(p: Player, q: Player) -> bool:
 
 
 func _move(p: Player) -> void:
+	if p.held_by != -1:
+		var held_x := p.x
+		_hold_above(players[p.held_by], p)
+		p.moved_x = p.x - held_x
+		return
 	# Той, хто стоїть на напарнику, їде разом з ним
 	var carry := 0.0
 	if p.standing_on != -1:
 		carry = players[p.standing_on].moved_x
 	var start_x := p.x
-	_move_x(p, p.vx * STEP + carry)
+	if p.pulled():
+		_pull_step_x(p)
+	else:
+		_move_x(p, p.vx * STEP + carry)
+	_push_out_of_bell(p, start_x)
 	p.moved_x = p.x - start_x
 
 	var fall_speed := p.vy
 	var was_on_ground := p.on_ground
 	var prev_bottom := p.bottom()
+	var prev_top := p.y
 	p.on_ground = false
 	p.standing_on = -1
 	_move_y(p, p.vy * STEP)
+	if p.vy < 0.0 or p.y < prev_top:
+		_bell_ceiling(p, prev_top)
+	if p.y < prev_top:
+		_lift_bell(p)
+	if p.vy >= 0.0:
+		_land_on_seesaw(p, prev_bottom)
 	if p.vy >= 0.0 and not p.on_ground:
+		_land_on_bell(p, prev_bottom)
+	# Летячи від батога, не стає напарнику на голову посеред дуги (дуга проходить над легким)
+	if p.vy >= 0.0 and not p.on_ground and (not p.pulled() or p.pull_k >= p.pull_n):
 		_land_on_partner(p, prev_bottom)
+	if p.seesaw_flight and (p.vy >= 0.0 or p.on_ground):
+		p.seesaw_flight = false
+	if p.pulled():
+		_pull_check_end(p)
 
-	if p.launched and (p.on_ground or p.vx == 0.0):
-		p.launched = false # приземлився або вперся в стіну
+	if p.launched and p.on_ground:
+		p.launched = false # приземлився (об стіну політ закінчує _move_x)
 
 	if p.on_ground:
 		if not was_on_ground:
+			# Приземлився не на дошку — пам'ять храповика скидається: висоту не «принесеш» з іншого місця
+			if not _on_seesaw(p):
+				p.seesaw_memory = 0.0
+				p.seesaw_chain = false
 			var kind := "land_on_partner" if p.standing_on != -1 else "land"
 			var drop := p.y - p.air_top_y
 			events.append({"type": kind, "id": p.id, "speed": fall_speed, "drop": drop,
@@ -283,6 +1038,168 @@ func _land_on_partner(p: Player, prev_bottom: float) -> void:
 			return
 
 
+# --- Підкидна дошка -------------------------------------------------------
+
+## Межі краю дошки по x (в одиницях): side 0 — лівий, 1 — правий.
+func seesaw_edge_span(i: int, side: int) -> Vector2:
+	var s: Dictionary = level.seesaws[i]
+	var pivot: int = s.pivot
+	if side == 0:
+		return Vector2(int(s.x0) * TILE, pivot * TILE)
+	return Vector2((pivot + 1) * TILE, (int(s.x0) + int(s.len)) * TILE)
+
+
+## Висота поверхні нижнього краю: на рівні підлоги під дошкою.
+func seesaw_low_top(i: int) -> float:
+	return (int(level.seesaws[i].row) + 1) * TILE
+
+
+## Висота поверхні краю з урахуванням поточного нахилу.
+func seesaw_edge_top(i: int, side: int) -> float:
+	return seesaw_low_top(i) - (0.0 if seesaw_down[i] == side else SEESAW_RAISE)
+
+
+func _over_edge(p: Body, i: int, side: int) -> bool:
+	var e := seesaw_edge_span(i, side)
+	return p.x + p.w > e.x and p.x < e.y
+
+
+func _over_pivot(p: Body, i: int) -> bool:
+	var px: float = int(level.seesaws[i].pivot) * TILE
+	return p.x + p.w > px and p.x < px + TILE
+
+
+## На якому нижньому краю стоїть герой: дошка * 2 + бік, або -1.
+func _low_edge_of(p: Player) -> int:
+	if p.standing_on != -1:
+		return -1
+	for i in level.seesaws.size():
+		var side := seesaw_down[i]
+		if _over_edge(p, i, side) and absf(p.bottom() - seesaw_low_top(i)) < 0.5:
+			return i * 2 + side
+	return -1
+
+
+func _seesaw_cap(p: Player) -> float:
+	return SEESAW_MAX_RISE_HEAVY if p.body == HEAVY else SEESAW_MAX_RISE
+
+
+## Крок храповика: на скільки щонайменше вище злітає герой з ритмом.
+func _seesaw_step(p: Player) -> float:
+	return SEESAW_TIMED_STEP_HEAVY if p.body == HEAVY else SEESAW_TIMED_STEP
+
+
+## Чи стоїть герой на краю дошки (будь-якому, нижньому чи піднятому).
+func _on_seesaw(p: Player) -> bool:
+	if p.standing_on != -1:
+		return false
+	for i in level.seesaws.size():
+		for side in 2:
+			if _over_edge(p, i, side) and absf(p.bottom() - seesaw_edge_top(i, side)) < 0.5:
+				return true
+	return false
+
+
+## Початкова швидкість, з якою герой від точки підкидання злетить на rise (з поточної висоти).
+func _seesaw_vy(p: Player, rise: float) -> float:
+	var apex := p.seesaw_launch_y - rise
+	return -sqrt(2.0 * float(body_of(p).gravity) * maxf(0.0, p.y - apex))
+
+
+## Піднятий край — одностороння платформа: стаєш згори, знизу й збоку проходиш.
+## Падіння на нього з висоти SEESAW_MIN_DROP+ перекидає дошку.
+func _land_on_seesaw(p: Player, prev_bottom: float) -> void:
+	if p.standing_on != -1:
+		return
+	for i in level.seesaws.size():
+		var side := 1 - seesaw_down[i]
+		if not _over_edge(p, i, side):
+			continue
+		var top := seesaw_edge_top(i, side)
+		# Був над краєм на початку кроку і перетнув його (або стоїть на опорі тієї ж висоти)
+		if prev_bottom <= top + 0.5 and p.bottom() >= top - 0.01:
+			p.y = top - p.h
+			p.vy = 0.0
+			p.on_ground = true
+			var drop := p.y - p.air_top_y
+			# Гиря на нижньому краю тримає його: дошка не перекидається, просто стаєш на піднятий
+			if drop >= SEESAW_MIN_DROP and not _bell_on_edge(i, seesaw_down[i], seesaw_low_top(i)):
+				_flip_seesaw(i, p, drop)
+			return
+
+
+## Перекидання: той, хто впав, опиняється на тепер нижньому краю, а тих, хто на іншому, підкидає.
+## Падати може й гиря (faller == bell): тоді вона підкидає з вагою KETTLEBELL_WEIGHT.
+func _flip_seesaw(i: int, faller: Body, drop: float) -> void:
+	var side := 1 - seesaw_down[i] # край, на який упав (був піднятий)
+	var other := 1 - side
+	seesaw_down[i] = side
+	var low := seesaw_low_top(i)
+	var high := low - SEESAW_RAISE
+	var pivot_x: float = int(level.seesaws[i].pivot) * TILE
+	# Той, хто впав, разом із краєм опускається; з опори зсуваємо на край
+	if _over_pivot(faller, i):
+		faller.x = pivot_x - faller.w if side == 0 else pivot_x + TILE
+	faller.y = low - faller.h
+	var faller_weight: float = KETTLEBELL_WEIGHT if faller == bell else float(body_of(faller as Player).weight)
+	var faller_id: int = -1 if faller == bell else (faller as Player).id
+	# Ланцюжок ритму: чи впіймав ритм той, хто впав, у своєму останньому підкиданні. Гиря й герой
+	# без пам'яті (застрибнув з підлоги) — початок розгойдування, ланцюжок не рвуть.
+	var faller_in_rhythm: bool = faller == bell or (faller as Player).seesaw_memory <= 0.0 \
+			or (faller as Player).seesaw_chain
+	# Гиря, що лежала на тому самому піднятому краю, опускається разом із ним
+	if faller != bell and _bell_on_edge(i, side, high):
+		bell.y = low - bell.h
+	var launched := false
+	for q in players:
+		if q == faller or q.held_by != -1:
+			continue
+		# Хто ще стояв на тому самому піднятому краю — опускається разом із ним
+		if q.on_ground and q.standing_on == -1 and _over_edge(q, i, side) and not _over_pivot(q, i) \
+				and absf(q.bottom() - high) < 0.5:
+			q.y = low - q.h
+			continue
+		if not _over_edge(q, i, other):
+			continue
+		var standing := q.on_ground and q.standing_on == -1 and absf(q.bottom() - low) < 0.5
+		var early := not q.on_ground and q.seesaw_jump_from == i * 2 + other \
+				and tick - q.seesaw_jump_tick <= SEESAW_TIMING_EARLY
+		if not standing and not early:
+			continue
+		var base := minf(drop * SEESAW_GAIN * faller_weight / float(body_of(q).weight), _seesaw_cap(q))
+		# З ритмом — бонус і храповик: не нижче за минуле підкидання цього героя плюс крок.
+		# Якщо напарник проспав (ланцюжок перервано) — згасання за формулою, як без ритму; сам
+		# вчасний стрибок усе одно стає ланкою, щоб наступне підкидання напарника могло рости.
+		# Перше підкидання героя (пам'яті ще немає) — звичайний ріст, щоб розгойдування стартувало.
+		var timed_rise := base
+		if faller_in_rhythm or q.seesaw_memory <= 0.0:
+			timed_rise = minf(maxf(base + SEESAW_TIMING_BONUS, q.seesaw_memory + _seesaw_step(q)),
+					_seesaw_cap(q))
+		var rise := timed_rise if early else base
+		q.seesaw_launch_y = high - q.h
+		q.y = minf(q.y, q.seesaw_launch_y)
+		q.seesaw_timed_rise = timed_rise
+		q.seesaw_memory = rise
+		q.seesaw_chain = early
+		q.seesaw_launch_tick = tick
+		q.seesaw_bonus_ready = not early
+		q.seesaw_jump_from = -1
+		q.vy = _seesaw_vy(q, rise)
+		q.seesaw_flight = true
+		q.on_ground = false
+		q.standing_on = -1
+		q.launched = false
+		q.coyote = 0.0
+		q.buffer = 0.0
+		q.air_top_y = q.y
+		launched = true
+		events.append({"type": "seesaw", "id": faller_id, "target": q.id, "rise": rise, "timed": early,
+				"board": i, "kettlebell": faller == bell})
+	if not launched:
+		events.append({"type": "seesaw", "id": faller_id, "target": -1, "rise": 0.0, "timed": false,
+				"board": i, "kettlebell": faller == bell})
+
+
 ## Після руху: того, хто стоїть зверху, тримаємо на голові напарника,
 ## а тих, хто стикнувся боками, розштовхуємо (легкого — сильніше).
 func _separate_players() -> void:
@@ -302,7 +1219,9 @@ func _separate_players() -> void:
 		return
 	var a := players[0]
 	var b := players[1]
-	if a.standing_on == b.id or b.standing_on == a.id:
+	if a.standing_on == b.id or b.standing_on == a.id or a.held_by != -1 or b.held_by != -1:
+		return
+	if a.pulled() or b.pulled(): # підтягнутий батогом пролітає повз, не штовхаючи
 		return
 	var overlap_x := minf(a.x + a.w, b.x + b.w) - maxf(a.x, b.x)
 	var overlap_y := minf(a.bottom(), b.bottom()) - maxf(a.y, b.y)
@@ -344,6 +1263,19 @@ func _check_fall(p: Player) -> void:
 	p.air_top_y = p.y
 	p.on_ground = false
 	p.standing_on = -1
+	p.pull_n = 0
+	p.launched = false
+	p.seesaw_flight = false
+	p.seesaw_bonus_ready = false
+	# Падіння розриває хват: хто тримав — більше не цілиться, кого тримав — летить сам
+	if p.held_by != -1:
+		players[p.held_by].aiming = false
+		p.held_by = -1
+	if p.aiming:
+		p.aiming = false
+		var q := _held_by_player(p)
+		if q != null:
+			q.held_by = -1
 
 
 func _place_at_spawn(p: Player) -> void:
@@ -364,7 +1296,7 @@ func _box_hits_tile(x: float, y: float, w: float, h: float) -> bool:
 	return false
 
 
-func _move_x(p: Player, dx: float) -> void:
+func _move_x(p: Body, dx: float) -> void:
 	p.x += dx
 	var top := floori(p.y / TILE)
 	var bottom := floori((p.y + p.h - 0.001) / TILE)
@@ -373,14 +1305,16 @@ func _move_x(p: Player, dx: float) -> void:
 		if _blocked(p, col, col, top, bottom):
 			p.x = col * TILE - p.w
 			p.vx = 0.0
+			p.launched = false
 	elif dx < 0.0:
 		var col := floori(p.x / TILE)
 		if _blocked(p, col, col, top, bottom):
 			p.x = (col + 1) * TILE
 			p.vx = 0.0
+			p.launched = false
 
 
-func _move_y(p: Player, dy: float) -> void:
+func _move_y(p: Body, dy: float) -> void:
 	p.y += dy
 	var left := floori(p.x / TILE)
 	var right := floori((p.x + p.w - 0.001) / TILE)
@@ -397,17 +1331,32 @@ func _move_y(p: Player, dy: float) -> void:
 			p.vy = 0.0
 
 
+## Афіша — один аркуш: розривається вся зв'язна ділянка паперу (обхід у ширину, детермінований).
+func _tear_poster(p: Player, start: Vector2i) -> void:
+	var queue: Array[Vector2i] = [start]
+	level.clear_tile(start.x, start.y)
+	var i := 0
+	while i < queue.size():
+		var c := queue[i]
+		i += 1
+		events.append({"type": "poster_broken", "id": p.id, "tx": c.x, "ty": c.y})
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n := c + d
+			if level.poster_at(n.x, n.y):
+				level.clear_tile(n.x, n.y)
+				queue.append(n)
+
+
 ## Чи впирається герой у тверді тайли прямокутника [x0..x1]×[y0..y1].
 ## Запущений ударом пузом спершу розриває афіші на шляху й летить далі, трохи сповільнившись.
-func _blocked(p: Player, x0: int, x1: int, y0: int, y1: int) -> bool:
+func _blocked(p: Body, x0: int, x1: int, y0: int, y1: int) -> bool:
 	if p.launched:
 		var smashed := false
 		for ty in range(y0, y1 + 1):
 			for tx in range(x0, x1 + 1):
 				if level.poster_at(tx, ty):
-					level.clear_tile(tx, ty)
+					_tear_poster(p as Player, Vector2i(tx, ty))
 					smashed = true
-					events.append({"type": "poster_broken", "id": p.id, "tx": tx, "ty": ty})
 		if smashed:
 			p.vx *= POSTER_SLOWDOWN
 	for ty in range(y0, y1 + 1):
