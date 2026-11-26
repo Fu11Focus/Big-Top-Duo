@@ -171,7 +171,7 @@ func _test_plate_by_hero() -> void:
 	w = _flat()
 	_settle(w)
 	light = w.players[1]
-	light.x = 8 * T
+	light.x = 9 * T # з місця легкий перелітає 3 тайли (docs/design/reach.md), плита — в колонці 11
 	_settle(w, 5)
 	var pressed_in_air := false
 	var flew_over := false

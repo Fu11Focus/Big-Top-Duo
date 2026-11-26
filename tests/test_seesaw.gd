@@ -20,6 +20,15 @@ func _init() -> void:
 	_test_weight()
 	_test_timing_window()
 	_test_timing_heavy()
+	_test_window_width()
+	_test_cue_window()
+	_test_cue_held_jump()
+	_test_cue_faller_holds_jump()
+	_test_cue_not_while_aiming()
+	_test_cue_props()
+	_test_cue_loaded_low_edge()
+	_test_no_bonus_after_apex()
+	_test_miss_event()
 	_test_pumping()
 	_test_ratchet_miss()
 	_test_ratchet_reset()
@@ -166,8 +175,9 @@ func _test_timing_window() -> void:
 	_check(land_tick > 0, "поштовх стається на кроці %d" % land_tick)
 	var base: float = _timed_rise(-1000).peak # не тиснув зовсім
 	var results := {}
-	for offset in [-12, -Sim.SEESAW_TIMING_EARLY - 1, -Sim.SEESAW_TIMING_EARLY, -3, 0, 1, 3,
-			Sim.SEESAW_TIMING_LATE, Sim.SEESAW_TIMING_LATE + 1, 12]:
+	# ±10 кроків — усередині ширшого вікна (плейтест 1), ±13 — уже ні
+	for offset in [-13, -12, -Sim.SEESAW_TIMING_EARLY - 1, -Sim.SEESAW_TIMING_EARLY, -10, -3, 0, 1, 3, 10,
+			Sim.SEESAW_TIMING_LATE, Sim.SEESAW_TIMING_LATE + 1, 12, 13]:
 		results[offset] = _timed_rise(land_tick + offset)
 	for offset in results:
 		var r: Dictionary = results[offset]
@@ -192,6 +202,231 @@ func _test_timing_heavy() -> void:
 				"важкий стрибнув за %+d кроків — вчасно (%.1f → %.1f тайла)" % [offset, base / T, r.peak / T])
 	var late := _timed_rise(land_tick + Sim.SEESAW_TIMING_LATE + 1, Sim.HEAVY)
 	_check(not late.timed, "важкий запізнився — без бонусу")
+
+
+## Ширина вікна (плейтест 1): ≈0.18 с в обидва боки — 11 кроків, а не 6.
+func _test_window_width() -> void:
+	_check(Sim.SEESAW_TIMING_EARLY >= 10 and Sim.SEESAW_TIMING_EARLY < 13,
+			"вікно «до» — %d кроків (≈%.2f с)" % [Sim.SEESAW_TIMING_EARLY, Sim.SEESAW_TIMING_EARLY * Sim.STEP])
+	_check(Sim.SEESAW_TIMING_LATE >= 10 and Sim.SEESAW_TIMING_LATE < 13,
+			"вікно «після» — %d кроків (≈%.2f с)" % [Sim.SEESAW_TIMING_LATE, Sim.SEESAW_TIMING_LATE * Sim.STEP])
+
+
+## Підказка «зараз!»: прапорець вікна збігається з кроками, у які стрибок справді зараховується
+## (вікно «до», поштовх, вікно «після» — суцільно), а світіння наростає заздалегідь.
+func _test_cue_window() -> void:
+	var w := _timing_setup()
+	var light := w.players[Sim.LIGHT]
+	var flip := -1
+	var window: Array[bool] = []
+	var cue: Array[float] = []
+	var edge_ok := true
+	for i in 80:
+		w.step([IDLE, IDLE])
+		if flip == -1 and w.events.any(func(e): return e.type == "seesaw"):
+			flip = i
+		window.append(w.seesaw_window[light.id])
+		cue.append(w.seesaw_cue[light.id])
+		if flip == -1 and w.seesaw_cue_edge[light.id] != LEFT: # дошка 0, лівий край
+			edge_ok = false
+	_check(flip > Sim.SEESAW_TIMING_EARLY + 2, "поштовх на кроці %d" % flip)
+	_check(edge_ok, "до поштовху підказка знає край під легким (лівий)")
+	# Стан після кроку i — натиск у кроці i + 1: зарахується, якщо flip - (i + 1) ≤ EARLY і
+	# (i + 1) - flip ≤ LATE (легкий ще летить угору — підкидання на ≈7 тайлів)
+	var first := flip - Sim.SEESAW_TIMING_EARLY - 1
+	var last := flip + Sim.SEESAW_TIMING_LATE - 1
+	var match_ok := true
+	for i in window.size():
+		if window[i] != (i >= first and i <= last):
+			match_ok = false
+			print("    крок %d: вікно %s, очікували %s" % [i, window[i], not window[i]])
+	_check(match_ok, "прапорець вікна відкритий рівно з кроку %d по %d (поштовх %d)" % [first, last, flip])
+	# Світіння наростає до відкриття вікна
+	var rising := true
+	for i in range(1, first + 1):
+		if cue[i] + 0.0001 < cue[i - 1]:
+			rising = false
+	_check(rising and cue[first - 1] > 0.5 and cue[first - 1] < 1.0 and cue[first] == 1.0,
+			"підказка наростає заздалегідь (за крок до вікна %.2f, у вікні 1)" % cue[first - 1])
+	_check(cue[last + 1] == 0.0 and not window[last + 1], "після вікна підказка гасне")
+
+
+## Стоїть на нижньому краю й тримає стрибок увесь час — це не ритм: треба натиснути в вікні.
+func _test_cue_held_jump() -> void:
+	var w := _timing_setup()
+	var light := w.players[Sim.LIGHT]
+	var timed := false
+	var launched := false
+	for i in 120:
+		w.step([IDLE, JUMP])
+		for e in w.events:
+			if e.type == "seesaw" and e.target == light.id:
+				launched = true
+				timed = timed or e.timed
+			if e.type == "seesaw_timed":
+				timed = true
+	_check(launched and not timed, "утримання стрибка без натиску в вікні ритм не ловить")
+
+
+## Легкий падає на піднятий край, тримаючи стрибок (зависає у верхній точці): прогноз підказки
+## враховує зависання, і прапорець вікна важкого збігається з кроками, у які стрибок справді зараховується.
+func _test_cue_faller_holds_jump() -> void:
+	# Невисокий підскок над піднятим краєм: легкий ще летить угору, коли до падіння лишається менше
+	# за вікно «до», тож зависання у верхній точці (утриманий стрибок) зсуває поштовх на 2 кроки.
+	# Зависання є лише на підйомі (на спуску діє fall_mult), тому високі падіння цього не помічають
+	var make := func() -> Sim:
+		var w := _board_level()
+		_stand_on(w, w.players[Sim.HEAVY], LEFT)
+		var light := w.players[Sim.LIGHT]
+		_drop_onto(w, light, RIGHT, 6.0)
+		light.vy = -150.0
+		light.coyote = 0.0
+		light.prev_jump = true # стрибок утримано ще до початку сценарію
+		return w
+	var r := _cue_vs_real(make, Sim.HEAVY, [IDLE, JUMP])
+	_check(r.flip > 0 and r.mismatch.is_empty() and r.lit > 0,
+			"легкий падає з утриманим стрибком: вікно важкого (%d кроків) = справжні вчасні натиски%s" % [
+			r.lit, "" if r.mismatch.is_empty() else ", розбіжність на кроках %s" % str(r.mismatch)])
+
+
+## Поки герой цілиться (батогом чи кидком), натиск стрибка не спрацює — підказка не горить.
+func _test_cue_not_while_aiming() -> void:
+	# Легкий на нижньому краю тримає Y (приціл батога), важкий падає на піднятий
+	var w := _timing_setup()
+	var light := w.players[Sim.LIGHT]
+	var aim := IDLE.duplicate()
+	aim.ability = true
+	var lit := false
+	var aimed := true
+	var flip := -1
+	for i in 60:
+		w.step([IDLE, aim])
+		aimed = aimed and light.whip_aiming
+		if flip == -1 and w.events.any(func(e): return e.type == "seesaw"):
+			flip = i
+		lit = lit or w.seesaw_window[light.id] or w.seesaw_cue[light.id] > 0.0
+	_check(flip > 0 and aimed and not lit, "легкий цілиться батогом — підказки немає (поштовх на кроці %d)" % flip)
+	# Важкий цілиться кидком (стан прицілу ставимо напряму: на дошці немає зони кидка)
+	w = _timing_setup(Sim.HEAVY)
+	var heavy := w.players[Sim.HEAVY]
+	heavy.aiming = true
+	lit = false
+	for i in 60:
+		w.step([IDLE, IDLE])
+		lit = lit or w.seesaw_window[heavy.id] or w.seesaw_cue[heavy.id] > 0.0
+	_check(heavy.aiming and not lit, "важкий цілиться кидком — підказки немає")
+
+
+## Гиря й ящик, що падають на піднятий край, теж запалюють підказку — і вікно точне.
+func _test_cue_props() -> void:
+	for kind in ["гиря", "ящик"]:
+		var make := func() -> Sim:
+			var w := _props_level()
+			_stand_on(w, w.players[Sim.LIGHT], LEFT)
+			var prop: Sim.Body = w.bell if kind == "гиря" else w.crates[0]
+			var span := w.seesaw_edge_span(0, RIGHT)
+			prop.x = (span.x + span.y) / 2 - prop.w / 2
+			prop.y = w.seesaw_edge_top(0, RIGHT) - prop.h - 4.0 * T
+			prop.prev_x = prop.x
+			prop.prev_y = prop.y
+			prop.vx = 0.0
+			prop.vy = 0.0
+			prop.on_ground = false
+			prop.air_top_y = prop.y
+			return w
+		var r := _cue_vs_real(make, Sim.LIGHT, [IDLE, IDLE])
+		_check(r.flip > 0 and r.lit > 0 and r.mismatch.is_empty(),
+				"%s падає на піднятий край: вікно легкого (%d кроків) = справжні вчасні натиски%s" % [
+				kind, r.lit, "" if r.mismatch.is_empty() else ", розбіжність %s" % str(r.mismatch)])
+
+
+## Вантаж на нижньому краю тримає дошку: край під героєм не підсвічується (seesaw_cue_edge = -1).
+func _test_cue_loaded_low_edge() -> void:
+	var w := _props_level()
+	var light := w.players[Sim.LIGHT]
+	var span := w.seesaw_edge_span(0, LEFT)
+	w.bell.x = span.x
+	w.bell.y = w.seesaw_edge_top(0, LEFT) - w.bell.h
+	w.bell.prev_x = w.bell.x
+	w.bell.prev_y = w.bell.y
+	light.x = span.y - light.w
+	light.y = w.seesaw_edge_top(0, LEFT) - light.h
+	light.vy = 0.0
+	light.air_top_y = light.y
+	_settle(w)
+	_drop_onto(w, w.players[Sim.HEAVY], RIGHT, 4.0 * T)
+	var edge_ok := true
+	var lit := false
+	var flipped := false
+	for i in 60:
+		w.step([IDLE, IDLE])
+		flipped = flipped or w.events.any(func(e): return e.type == "seesaw")
+		edge_ok = edge_ok and w.seesaw_cue_edge[light.id] == -1
+		lit = lit or w.seesaw_cue[light.id] > 0.0
+	_check(light.on_ground and not flipped and edge_ok and not lit,
+			"гиря на нижньому краю: дошка не перекидається, seesaw_cue_edge = -1, підказки немає")
+
+
+## Низьке підкидання: важкий досягає верхньої точки й приземляється ще до кінця вікна «після».
+## Новий підйом (звичайний стрибок) у межах SEESAW_TIMING_LATE бонусу вже не дає: вікно закрилося
+## на верхній точці.
+func _test_no_bonus_after_apex() -> void:
+	var w := _board_level()
+	var heavy := w.players[Sim.HEAVY]
+	_stand_on(w, heavy, LEFT)
+	_drop_onto(w, w.players[Sim.LIGHT], RIGHT, Sim.SEESAW_MIN_DROP + 1.0)
+	var launch := -1
+	var press := -1
+	var timed := false
+	var missed := false
+	for i in 80:
+		var jump := launch != -1 and press == -1 and heavy.on_ground \
+				and w.tick - launch < Sim.SEESAW_TIMING_LATE
+		if jump:
+			press = w.tick
+		w.step([JUMP if jump else IDLE, IDLE])
+		for e in w.events:
+			if e.type == "seesaw" and e.target == heavy.id and launch == -1:
+				launch = w.tick - 1
+			if e.type == "seesaw_timed" or (e.type == "seesaw" and e.timed):
+				timed = true
+			if e.type == "seesaw_miss" and e.id == heavy.id:
+				missed = true
+	_check(launch != -1 and press != -1 and press - launch < Sim.SEESAW_TIMING_LATE,
+			"важкого підкинуло низько й він приземлився до кінця вікна (поштовх %d, стрибок %d)" % [launch, press])
+	_check(missed and not timed, "стрибок після верхньої точки в межах вікна — без бонусу, промах зараховано")
+
+
+## Промах: вікно «після» закрилося без стрибка — подія seesaw_miss з краєм дошки; влучання — без неї.
+func _test_miss_event() -> void:
+	var w := _timing_setup()
+	var flip := -1
+	var miss := {}
+	var miss_tick := -1
+	for i in 80:
+		w.step([IDLE, IDLE])
+		for e in w.events:
+			if e.type == "seesaw" and flip == -1:
+				flip = i
+			if e.type == "seesaw_miss" and miss_tick == -1:
+				miss = e
+				miss_tick = i
+	_check(miss_tick == flip + Sim.SEESAW_TIMING_LATE and miss.get("id", -1) == Sim.LIGHT \
+			and miss.get("board", -1) == 0 and miss.get("side", -1) == LEFT,
+			"не стрибнув — промах на кроці %d (поштовх %d), край %s" % [miss_tick, flip, str(miss)])
+	# Влучив стрибком «після» — промаху немає, а спалах знає край
+	w = _timing_setup()
+	var hit := {}
+	var missed := false
+	for i in 80:
+		w.step([IDLE, JUMP if i == flip + 3 else IDLE])
+		for e in w.events:
+			if e.type == "seesaw_timed":
+				hit = e
+			if e.type == "seesaw_miss":
+				missed = true
+	_check(not missed and hit.get("board", -1) == 0 and hit.get("side", -1) == LEFT,
+			"влучив у ритм — без промаху, спалах на лівому краю (%s)" % str(hit))
 
 
 ## Розгойдування: обидва ловлять ритм — кожне вдале підкидання вище за попереднє щонайменше на крок
@@ -382,13 +617,16 @@ func _test_room_solvable() -> void:
 
 ## Неідеальні гравці: зірку все одно взяти за розумну кількість циклів (храповик ритму легкого).
 const ROOM_MAX_CYCLES := 6
+## Затримка «в останній момент вікна»: SEESAW_TIMING_LATE кроків або останній крок польоту вгору,
+## якщо низьке підкидання (важкий на ≈1 тайл) досягає верхньої точки раніше, ніж закінчиться вікно.
+const LATE_EDGE := -2
 
 
 func _test_room_imperfect() -> void:
 	var cases := [
 		# [опис, ритм, затримка натиску після поштовху]
-		["обидва в пізньому краї вікна", [true, true], [Sim.SEESAW_TIMING_LATE, Sim.SEESAW_TIMING_LATE]],
-		["легкий одразу, важкий у пізньому краї", [true, true], [Sim.SEESAW_TIMING_LATE, 1]],
+		["обидва в пізньому краї вікна", [true, true], [LATE_EDGE, LATE_EDGE]],
+		["легкий одразу, важкий у пізньому краї", [true, true], [LATE_EDGE, 1]],
 	]
 	for c in cases:
 		var w := Sim.new(Rooms.load_room(0))
@@ -515,6 +753,20 @@ func _test_determinism() -> void:
 		_drop_onto(w, w.players[1], RIGHT, 40.0)
 		_pump(w, [true, true], 600, 99)
 	_check(_snapshot(a) == _snapshot(b), "детермінізм у розгойдуванні")
+	# Підказка ритму теж детермінована: дошка гойдається сама (падіння напарника), гравці тиснуть стрибок
+	a = _timing_setup()
+	b = _timing_setup()
+	var same := true
+	var lit := 0
+	for t in 600:
+		var inp := [JUMP if t % 37 < 3 else IDLE, JUMP if t % 29 < 2 else IDLE]
+		a.step(inp)
+		b.step(inp)
+		if a.seesaw_cue != b.seesaw_cue or a.seesaw_window != b.seesaw_window \
+				or a.seesaw_cue_edge != b.seesaw_cue_edge:
+			same = false
+		lit += a.seesaw_window.count(true)
+	_check(same, "детермінізм підказки ритму (кроків із відкритим вікном: %d)" % lit)
 
 
 # --- Допоміжне -----------------------------------------------------------
@@ -522,6 +774,65 @@ func _test_determinism() -> void:
 func _settle(w: Sim) -> void:
 	for i in 30:
 		w.step([IDLE, IDLE])
+
+
+## Дошка, як у _board_level, плюс гиря й ящик на підлозі праворуч (для телепорту на дошку).
+func _props_level() -> Sim:
+	return Sim.new(LevelData.parse([
+		"########################",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#......................#",
+		"#.1...SSSSS.....2..W.O.#",
+		"########################",
+	]))
+
+
+## Порівнює підказку з реальністю. Базовий прогін (base — ввід обох) записує seesaw_window[target]
+## після кожного кроку; далі для кожного кроку t біля поштовху окремий прогін, де target тисне стрибок
+## саме в кроці t. Стан після кроку t - 1 мусить казати «вікно» тоді й лише тоді, коли натиск у t
+## зарахувався в ритм. Повертає {flip, lit, mismatch}.
+func _cue_vs_real(make: Callable, target: int, base: Array) -> Dictionary:
+	var w: Sim = make.call()
+	var window: Array[bool] = []
+	var flip := -1
+	for i in 90:
+		w.step(base)
+		if flip == -1 and w.events.any(func(e): return e.type == "seesaw" and e.target == target):
+			flip = i
+		window.append(w.seesaw_window[target])
+	var mismatch := []
+	var lit := 0
+	if flip == -1:
+		return {"flip": -1, "lit": 0, "mismatch": mismatch}
+	for t in range(maxi(1, flip - Sim.SEESAW_TIMING_EARLY - 6), flip + Sim.SEESAW_TIMING_LATE + 6):
+		var v: Sim = make.call()
+		var timed := false
+		for i in t + 1:
+			var inp := base.duplicate()
+			if i == t:
+				inp[target] = JUMP
+			v.step(inp)
+		for i in 40:
+			for e in v.events:
+				if (e.type == "seesaw" and e.target == target and e.timed) \
+						or (e.type == "seesaw_timed" and e.id == target):
+					timed = true
+			v.step(base)
+		if window[t - 1]:
+			lit += 1
+		if window[t - 1] != timed:
+			mismatch.append(t)
+	return {"flip": flip, "lit": lit, "mismatch": mismatch}
 
 
 ## Ставить героя на край дошки (по центру краю).
@@ -638,7 +949,7 @@ func _rhythm_at(r: Variant, k: int) -> bool:
 ## розгойдуються (rhythm — хто ловить ритм). Коли політ легкого вищий за уступ — рулить праворуч.
 ## stop_after — скільки підкидань легкого дозволено (після останнього сценарій закінчується).
 ## delay — через скільки кроків після поштовху підкинутий тисне стрибок (1 — одразу, до
-## SEESAW_TIMING_LATE — пізній край вікна).
+## SEESAW_TIMING_LATE — пізній край вікна; LATE_EDGE — останній крок, що ще зараховується).
 func _solve_room(w: Sim, rhythm: Array, stop_after := 99, delay := [1, 1]) -> Dictionary:
 	_settle(w)
 	var heavy := w.players[0]
@@ -664,6 +975,11 @@ func _solve_room(w: Sim, rhythm: Array, stop_after := 99, delay := [1, 1]) -> Di
 		var h_in := IDLE.duplicate()
 		var l_in := IDLE.duplicate()
 		for id in 2:
+			var pl := w.players[id]
+			if press[id] == LATE_EDGE and pl.seesaw_bonus_ready:
+				var g_id: float = Sim.BODIES[pl.body].gravity
+				if w.tick - pl.seesaw_launch_tick >= Sim.SEESAW_TIMING_LATE or pl.vy + g_id * Sim.STEP >= 0.0:
+					press[id] = 0
 			if press[id] == 0:
 				if id == 0:
 					h_in.jump = true
@@ -700,7 +1016,10 @@ func _solve_room(w: Sim, rhythm: Array, stop_after := 99, delay := [1, 1]) -> Di
 				if e.target == light.id:
 					light_tosses += 1
 				var on: bool = _rhythm_at(rhythm[e.target], count[e.target]) and not e.timed
-				press[e.target] = delay[e.target] - 1 if on else -1
+				if delay[e.target] == LATE_EDGE:
+					press[e.target] = LATE_EDGE if on else -1
+				else:
+					press[e.target] = delay[e.target] - 1 if on else -1
 				count[e.target] += 1
 		if w.star_taken[0]:
 			break

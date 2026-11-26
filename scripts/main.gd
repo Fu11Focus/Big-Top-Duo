@@ -25,12 +25,15 @@ var toast_label: Label
 var restart_indicator: HoldIndicator
 var _toast_time := 0.0
 var _shake := 0.0
+var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
 ## Поточна кімната: 0..Rooms.count()-1 — уроки, Rooms.count() — пісочниця (тестова арена).
 var room_index := 0
 var _next_room_in := -1.0 # відлік до наступної кімнати після виконання номера, с
 
 const NEXT_ROOM_DELAY := 2.0 # скільки секунд святкуємо виконаний номер
 const BELL_SHAKE_DROP := 16.0 # гиря, що впала з висоти тайла й більше, гупає: вібрація й трясіння
+const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
+const KICK_DECAY := 14.0       # як швидко поштовх камери повертається на місце (1/с; більше — коротший)
 
 
 func _ready() -> void:
@@ -79,6 +82,7 @@ func _start_room(index: int) -> void:
 	view.reset()
 	camera.snap(_tracked_boxes(), _room_size(), get_viewport_rect().size)
 	_next_room_in = -1.0
+	_kick = Vector2.ZERO
 	_toast(tr("hud.room_title").format({"number": index + 1, "title": _room_title(index)}), 2.5)
 
 
@@ -183,8 +187,9 @@ func _feedback(events: Array[Dictionary]) -> void:
 					_shake = maxf(_shake, 3.0)
 			"kettlebell_return":
 				input.rumble_slot(Sim.HEAVY, 0.5, 0.15)
-			"dash":
-				input.rumble_slot(id, 0.25, 0.06) # легкий короткий «вжух»
+			"dash_go": # легкий рушає з завмирання (на спуску — одразу)
+				input.rumble_slot(id, 0.4, 0.09) # короткий різкий «вжух»
+				_kick = Vector2(DASH_KICK * float(e.dir), 0.0)
 			"plate_down":
 				if id >= 0:
 					input.rumble_slot(id, 0.2, 0.06) # легкий «клац» плити під ногами
@@ -217,10 +222,11 @@ func _process(delta: float) -> void:
 		velocity += Vector2(p.vx, p.vy) * PX / tracked.size()
 	camera.follow(_tracked_boxes(), velocity, _room_size(), get_viewport_rect().size, delta)
 	_shake = move_toward(_shake, 0.0, 40.0 * delta)
+	_kick *= exp(-KICK_DECAY * delta)
 	_update_restart_indicator()
 	_toast_time = maxf(0.0, _toast_time - delta)
 	toast_label.modulate.a = clampf(_toast_time / 0.4, 0.0, 1.0)
-	camera.shake(Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake)
+	camera.shake(Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake + _kick)
 	var points: Array[Vector2] = []
 	var marker_colors: Array[Color] = []
 	for p in tracked:

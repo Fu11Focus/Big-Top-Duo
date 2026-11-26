@@ -46,6 +46,18 @@ const COLOR_PLANK_DARK := Color("a8552c")
 const PLANK_THICK := 3.0       # товщина планки, в одиницях
 const SEESAW_TILT_SPEED := 22.0 # як швидко планка доходить до нового нахилу (більше — різкіше)
 const FLASH_LIFE := 0.45       # скільки секунд горить спалах «впіймав ритм»
+## Підказка ритму (Sim.seesaw_cue / seesaw_window): край дошки під героєм світиться білим (видно
+## на бурштиновій планці), наростаючи, поки напарник падає; у відкритому вікні горить повністю й
+## пульсує, а над головою — стрілка «вгору» кольору героя.
+const CUE_GLOW := 2.4          # яскравість краю у відкритому вікні (HDR, > 1 — світиться)
+const CUE_MIN_ALPHA := 0.15    # з якої прозорості світіння починає наростати
+const CUE_PULSE_SPEED := 22.0  # пульс у відкритому вікні (рад/с): швидкий, «зараз!»
+const CUE_ARROW_SIZE := 3.5    # стрілка над головою, в одиницях
+const CUE_ARROW_GAP := 7.0     # на скільки одиниць стрілка вище за верх хітбокса (риг важкого вищий)
+const COLOR_CUE := Color.WHITE
+const EDGE_FLASH_LIFE := 0.35  # спалах краю дошки після влучання в ритм, секунди
+const EDGE_MISS_LIFE := 0.5    # тьмяне згасання краю після промаху, секунди
+const COLOR_MISS := Color(UiTokens.INK_300, 0.8)
 ## Гиря важкого й батіг легкого (ADR-0007). Тимчасові фігури, поки немає арту.
 const COLOR_BELL := Color("7a7396")
 const COLOR_BELL_SHINE := Color("d9d3f2")
@@ -55,8 +67,13 @@ const WHIP_AIM_DASH := 3.0     # приціл батога: довжина ри�
 const WHIP_AIM_ALPHA := 0.7    # приціл батога: прозорість пунктиру
 const WHIP_TARGET_PAD := 2.5   # рамка підсвітки цілі, у яку влучить батіг: відступ від тіла, в одиницях
 ## Ривок легкого (RB): шлейф силуетів і швидкісні риски позаду.
-const DASH_GHOST_LIFE := 0.2   # скільки секунд тане кожен силует шлейфу
-const DASH_LINES_LIFE := 0.28  # скільки секунд видно швидкісні риски після початку ривка
+const DASH_GHOST_LIFE := 0.26  # скільки секунд тане кожен силует шлейфу
+const DASH_GHOST_ALPHA := 0.45 # прозорість свіжого силуету шлейфу (далі тане до нуля)
+const DASH_LINES_LIFE := 0.34  # скільки секунд видно швидкісні риски після початку ривка
+## Деформація легкого: у завмиранні стискається вбік і витягується вгору («набирає» ривок),
+## у польоті ривка — навпаки, витягнутий уздовж і приплюснутий.
+const DASH_FREEZE_SCALE := Vector2(0.78, 1.18)
+const DASH_FLY_SCALE := Vector2(1.35, 0.8)
 const COLOR_DASH_LINE := Color(Color.WHITE * DASH_GLOW, 1.0)
 ## Об'єкти світу (P3). Колір літери зв'язує плиту з її дверима (a → A): неон дизайн-системи,
 ## рожевий — останнім, бо ним уже світиться зона кидка.
@@ -87,6 +104,8 @@ var _debris: Array[Dictionary] = []
 var _seesaw_tilt: Array[float] = []
 ## Спалахи вчасного поштовху: { pos, life }. Суто візуальні.
 var _flashes: Array[Dictionary] = []
+## Спалахи й згасання краю дошки: { board, side, hit, life }. Суто візуальні.
+var _edge_fx: Array[Dictionary] = []
 ## Squash & stretch гирі (приземлилась — сплющилась).
 var _bell_squash := Vector2.ONE
 var _bell_squash_vel := Vector2.ZERO
@@ -131,6 +150,7 @@ func reset() -> void:
 	_squash_vel.clear()
 	_debris.clear()
 	_flashes.clear()
+	_edge_fx.clear()
 	_whips.clear()
 	_dash_ghosts.clear()
 	_dash_lines.clear()
@@ -200,9 +220,13 @@ func on_events(events: Array[Dictionary]) -> void:
 					_squash[e.target] = Vector2(0.5, 1.7) if e.timed else Vector2(0.62, 1.45)
 					if e.timed:
 						_spawn_flash(sim.players[e.target])
+						_spawn_edge_fx(e.board, e.side, true)
 			"seesaw_timed":
 				_squash[id] = Vector2(0.5, 1.7)
 				_spawn_flash(sim.players[id])
+				_spawn_edge_fx(e.board, e.side, true)
+			"seesaw_miss":
+				_spawn_edge_fx(e.board, e.side, false)
 			"grab":
 				_squash[id] = Vector2(1.25, 0.8) # присів, підхоплюючи
 				_squash[e.target] = Vector2(0.85, 1.2)
@@ -247,19 +271,27 @@ func on_events(events: Array[Dictionary]) -> void:
 				_crate_squash[e.index] = Vector2(1.0 + 0.25 * kc, 1.0 - 0.22 * kc)
 			"crate_return":
 				_crate_squash[e.index] = Vector2(0.7, 1.3)
-			"dash":
-				_squash[id] = Vector2(1.5, 0.68) # витягується вздовж ривка
+			# Підготовку до ривка (dash) малює _body_scale за станом завмирання: окремий стиск від
+			# події разом із DASH_FREEZE_SCALE спотворював легкого надто сильно (≈0.66 × 1.32)
+			"dash_go":
 				_dash_lines.append({"id": id, "dir": int(e.dir), "life": DASH_LINES_LIFE})
 	# Шлейф: щокроку ривка лишаємо силует там, де герой був на початку кроку (рендер уже позаду
 	# поточної позиції Sim, тож силует з неї вилазив би попереду героя)
 	for p in sim.players:
-		if p.dashing():
+		if p.dashing() and not p.dash_frozen(): # у завмиранні стоїть на місці — шлейфу немає
 			_dash_ghosts.append({"pos": Vector2(p.prev_x, p.prev_y), "size": Vector2(p.w, p.h), "id": p.id,
 					"life": DASH_GHOST_LIFE})
 
 
 func _spawn_flash(p: Sim.Player) -> void:
 	_flashes.append({"pos": Vector2(p.x + p.w / 2, p.bottom()), "life": FLASH_LIFE})
+
+
+func _spawn_edge_fx(board: int, side: int, hit: bool) -> void:
+	if board < 0 or board >= _seesaw_tilt.size():
+		return
+	_edge_fx.append({"board": board, "side": side, "hit": hit,
+			"life": EDGE_FLASH_LIFE if hit else EDGE_MISS_LIFE})
 
 
 func _spawn_debris(tx: int, ty: int) -> void:
@@ -290,6 +322,9 @@ func _process(delta: float) -> void:
 	for f in _flashes:
 		f.life -= delta
 	_flashes = _flashes.filter(func(f): return f.life > 0.0)
+	for fx in _edge_fx:
+		fx.life -= delta
+	_edge_fx = _edge_fx.filter(func(fx): return fx.life > 0.0)
 	var bell_force := (Vector2.ONE - _bell_squash) * 320.0 - _bell_squash_vel * 18.0
 	_bell_squash_vel += bell_force * delta
 	_bell_squash += _bell_squash_vel * delta
@@ -369,6 +404,7 @@ func draw_front(ci: CanvasItem) -> void:
 		elif active[p.id] and sim.can_throw(p):
 			_draw_prompt(ci, p, action_labels[p.id])
 	_draw_flashes(ci)
+	_draw_cue_arrows(ci)
 	for d in _debris:
 		ci.draw_set_transform(d.pos, d.rot)
 		ci.draw_rect(Rect2(-2, -1.5, 4, 3), Color(d.color, clampf(d.life / 0.3, 0.0, 1.0)))
@@ -449,6 +485,35 @@ func _draw_seesaws() -> void:
 		var pa := Vector2(span.x, center_y + slope * (span.x - pivot_x))
 		var pb := Vector2(span.y, center_y + slope * (span.y - pivot_x))
 		draw_line(pa - n * 0.8, pb - n * 0.8, Color(COLOR_STAR, 0.25 + 0.45 * pulse), 1.6, true)
+		var edge_line := func(side: int) -> PackedVector2Array:
+			var sp := sim.seesaw_edge_span(i, side)
+			return PackedVector2Array([Vector2(sp.x, center_y + slope * (sp.x - pivot_x)) - n * 0.8,
+					Vector2(sp.y, center_y + slope * (sp.y - pivot_x)) - n * 0.8])
+		# Підказка «зараз!»: край під героєм світиться, у вікні — на повну й пульсує
+		for p in sim.players:
+			var cue: float = sim.seesaw_cue[p.id]
+			if cue <= 0.0 or sim.seesaw_cue_edge[p.id] / 2 != i:
+				continue
+			var ln: PackedVector2Array = edge_line.call(sim.seesaw_cue_edge[p.id] % 2)
+			if sim.seesaw_window[p.id]:
+				var fast := 0.5 + 0.5 * sin(_time * CUE_PULSE_SPEED)
+				draw_line(ln[0], ln[1], Color(COLOR_CUE * CUE_GLOW, 0.75 + 0.25 * fast), 2.6 + 0.8 * fast, true)
+			else:
+				var k := cue * cue # повільно на початку, швидше перед вікном
+				draw_line(ln[0], ln[1], Color(COLOR_CUE * lerpf(1.0, CUE_GLOW * 0.7, k),
+						lerpf(CUE_MIN_ALPHA, 0.6, k)), lerpf(1.2, 2.0, k), true)
+		# Влучання — яскравий спалах краю; промах — тьмяне сіре згасання
+		for fx in _edge_fx:
+			if fx.board != i:
+				continue
+			var lf: PackedVector2Array = edge_line.call(fx.side)
+			if fx.hit:
+				var kh: float = fx.life / EDGE_FLASH_LIFE # 1 → 0
+				draw_line(lf[0], lf[1], Color(COLOR_STAR * 1.2, kh), 1.6 + 3.0 * kh, true)
+			else:
+				var km: float = fx.life / EDGE_MISS_LIFE
+				draw_line(lf[0] + Vector2(0, 1.0 - km), lf[1] + Vector2(0, 1.0 - km),
+						Color(COLOR_MISS, 0.8 * km), 2.2 * km + 0.4, true)
 
 
 ## Плита-кнопка: низький постамент на підлозі клітинки, подушка, що опускається, і лампочка кольору
@@ -549,6 +614,23 @@ func _draw_crates() -> void:
 		draw_rect(Rect2(r.position + Vector2(0, 1.0), Vector2(c.w, 1.0)), Color(COLOR_EDGE, 0.25))
 		draw_rect(r, Color(COLOR_CRATE_DARK, 0.9), false, 0.5)
 		draw_set_transform(Vector2.ZERO)
+
+
+## Стрілка «вгору» над героєм, поки стрибок зарахувався б у ритм; перед вікном ледь проступає.
+func _draw_cue_arrows(ci: CanvasItem) -> void:
+	for p in sim.players:
+		var cue: float = sim.seesaw_cue[p.id]
+		if cue <= 0.0:
+			continue
+		var open: bool = sim.seesaw_window[p.id]
+		var alpha := 1.0 if open else 0.35 * cue * cue
+		var hero := colors[p.id] if p.id < colors.size() else COLOR_STAR
+		var pos := interpolated_pos(p)
+		var bob := (0.5 + 0.5 * sin(_time * CUE_PULSE_SPEED)) * 1.2 if open else 0.0
+		var tip := Vector2(pos.x + p.w / 2, pos.y - CUE_ARROW_GAP - bob)
+		var a := CUE_ARROW_SIZE
+		var tri := PackedVector2Array([tip, tip + Vector2(a, a), tip + Vector2(-a, a)])
+		ci.draw_colored_polygon(tri, Color(hero * (CUE_GLOW if open else 1.0), alpha))
 
 
 ## Спалах «впіймав ритм»: кільце, що розходиться, і промені.
@@ -709,8 +791,10 @@ func _body_scale(p: Sim.Player) -> Vector2:
 	var s := _squash[p.id]
 	# Під час ривка — витягнутий уздовж ривка й приплюснутий; інакше в повітрі легко витягуємо
 	# за вертикальною швидкістю
-	if p.dashing():
-		s *= Vector2(1.2, 0.85)
+	if p.dash_frozen():
+		s *= DASH_FREEZE_SCALE
+	elif p.dashing():
+		s *= DASH_FLY_SCALE
 	elif not p.on_ground:
 		var stretch := clampf(absf(p.vy) / 900.0, 0.0, 0.18)
 		s *= Vector2(1.0 - stretch * 0.6, 1.0 + stretch)
@@ -770,7 +854,7 @@ func _draw_dash_fx() -> void:
 		var k: float = float(g.life) / DASH_GHOST_LIFE # 1 → 0
 		var size: Vector2 = g.size * (0.7 + 0.3 * k) # тане й зменшується
 		var feet: Vector2 = g.pos + Vector2(g.size.x / 2, g.size.y)
-		var c := Color(colors[g.id], 0.3 * k)
+		var c := Color(colors[g.id], DASH_GHOST_ALPHA * k)
 		# Силует фігурки: тулуб і голова (як у _draw_player, без деталей)
 		var head_r := size.x * 0.42
 		var body_h := size.y - head_r * 1.8

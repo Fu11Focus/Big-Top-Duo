@@ -1,0 +1,508 @@
+diff --git a/scripts/heavy_rig.gd b/scripts/heavy_rig.gd
+index af98fbd..a795408 100644
+--- a/scripts/heavy_rig.gd
++++ b/scripts/heavy_rig.gd
+@@ -43,7 +43,61 @@ const FAR_TINT := Color(0.82, 0.8, 0.86)
+ ## Швидкість (од./с), з якої вважаємо, що біжить, а не стоїть.
+ const RUN_MIN_SPEED := 6.0
+ ## Скільки одиниць пробігає за повний цикл кроків (два кроки). Більше — повільніше перебирає ногами.
+-const RUN_CYCLE_UNITS := 30.0
++## Підібрано під RUN_LEG_KEYS: за опору (RUN_STANCE циклу) стопа відходить назад на RUN_STANCE × 24 од.,
++## тобто рівно з тією швидкістю, з якою біжить тіло, — стопа на підлозі не ковзає за будь-якої швидкості.
++const RUN_CYCLE_UNITS := 24.0
++## Частка циклу, коли нога на підлозі (від контакту п'ятою до відриву носка). Решта кроку (0.5 − 0.34)
++## — фаза польоту, обидві стопи над підлогою. У бігуна Мейбриджа опора ≈ 0.3, політ ≈ 0.2; важкий
++## «гупає»: довше на опорі, політ коротший.
++const RUN_STANCE := 0.34
++## Цикл бігу однієї ноги за фотографіями Е. Мейбриджа «Animal Locomotion» (1887), табл. 60
++## «Man running at a half-mile gait», бічна камера, 10 кадрів на цикл (суспільне надбання):
++## https://commons.wikimedia.org/wiki/File:Man_in_pelvis_cloth_running_at_a_half-mile_gait_(rbm-QP301M8-1887-060).jpg
++## Зняті кути (стегно від вертикалі вперед / згин коліна): контакт ≈ 31°/35–40°, опора посередині
++## ≈ 10–30°/45–55°, відрив ≈ −25°/20°, махова позаду при контакті іншої ≈ −10°/110°, винос коліна
++## ≈ 60–70°/105°, перед контактом ≈ 60°/45°; корпус нахилений уперед на 10–13°.
++## Опорна частина (0 … RUN_STANCE) розв'язана оберненою кінематикою під кістки рига: п'ята, потім
++## уся стопа, потім носок нерухомі на підлозі, таз іде вперед рівно, присідає посередині опори
++## (найнижча точка — «низ») і йде вгору до відриву. Махова частина — кути Мейбриджа, зменшені
++## під статуру важкого (коліно не закидає п'ятою до сідниць, стегно не виносить так високо).
++## Стовпці: частка циклу (0 — контакт цієї ноги п'ятою), стегно вперед °, згин коліна °,
++## нахил стопи до підлоги ° (+ — носок униз, − — носок угору).
++const RUN_LEG_KEYS: Array[Vector4] = [
++	Vector4(0.0, 25.6, 17.6, -6.0),     # контакт п'ятою: нога попереду тазу, майже пряма
++	Vector4(0.057, 28.7, 43.6, -0.4),   # амортизація: коліно швидко згинається, стопа лягає
++	Vector4(0.113, 22.6, 54.6, 0.0),    # «низ»: найглибший присід, таз найнижче
++	Vector4(0.17, 10.5, 52.1, 0.0),     # стопа під тазом
++	Vector4(0.227, -2.0, 44.4, 4.7),    # «прохід»: п'ята відривається
++	Vector4(0.283, -7.6, 45.2, 19.3),   # перекат на носок
++	Vector4(0.34, -24.9, 18.1, 28.0),   # відрив носком: нога позаду, майже пряма
++	Vector4(0.42, -26.0, 50.0, 24.0),   # політ: задня нога згинається
++	Vector4(0.5, -16.0, 80.0, 12.0),    # контакт іншої ноги: гомілка підтягнута позаду
++	Vector4(0.625, 10.0, 95.0, 0.0),    # махова проходить під тазом
++	Vector4(0.75, 34.0, 80.0, -4.0),    # винос коліна вперед
++	Vector4(0.875, 38.0, 45.0, -8.0),   # гомілка розгинається назустріч підлозі
++]
++## Наскільки підлітає таз у фазі польоту понад плавну дугу між відривом і контактом, од. Помірно:
++## важкий не стрибає, а гупає (разом із присідом в опорі підскок ≈ 1 од. на зріст 20).
++const RUN_FLIGHT_LIFT := 0.35
++## Нахил корпусу вперед у бігу (Мейбридж: 10–13°) і як він «киває» з кожним кроком (найбільше — у «низу»).
++const RUN_LEAN := 10.0
++const RUN_LEAN_BOB := 2.0
++## Руки в протифазі до ніг: плече вперед до ARM_SWING_FWD°, назад до ARM_SWING_BACK°.
++## Лікоть зігнутий на ARM_BEND_FWD°, коли рука попереду (кулак на рівні грудей), і майже прямий
++## (ARM_BEND_BACK°), коли рука позаду, — кулак біля стегна за тулубом, а не перед животом.
++const ARM_SWING_FWD := 32.0
++const ARM_SWING_BACK := -40.0
++const ARM_BEND_FWD := 95.0
++const ARM_BEND_BACK := 8.0
++## Дальнє плече на аркуші сидить ближче до грудей, ніж ближнє: опущена дальня рука падала б кулаком
++## на живіт, тож її мах зсунутий назад на стільки градусів.
++const ARM_FAR_BACK := 22.0
++## Частка циклу, коли ближня рука найдалі попереду (ближня нога тоді позаду, щойно відштовхнулася).
++const ARM_FWD_PHASE := 0.38
++## На скільки циклу згин ліктя випереджає мах плеча.
++const ARM_BEND_LEAD := 0.15
++## За скільки секунд біг повністю бере на себе позу й висоту тазу (плавний вхід і вихід з бігу).
++const RUN_BLEND_IN := 0.2
+ ## Дихання в стійці: скільки вдихів за секунду і наскільки «роздувається» тулуб.
+ const BREATH_RATE := 0.45
+ const BREATH_AMOUNT := 0.025
+@@ -122,6 +176,11 @@ var _land_k := 0.0         # глибина присіду, 0..1
+ var _bump_t := 1.0         # час від удару пузом, с
+ var _hips_y := 0.0         # висота тазу (y донизу) у просторі рига, px текстур
+ var _open_hands := false
++var _run_w := 0.0          # наскільки біг узяв на себе позу й таз, 0..1 (плавний вхід/вихід)
++## Фази польоту бігу, обчислені з цільових поз при збиранні рига: для кожної ноги, що відштовхується
++## ("near" — політ після відриву ближньої, "far" — дальньої) — {t0, h0, t1, h1, m1}: частки циклу
++## відриву й контакту, висота тазу над підлогою в них (px текстур) і швидкість тазу при контакті.
++var _flights := {}
+ 
+ 
+ func _init() -> void:
+@@ -239,19 +298,30 @@ func animate(sim: Sim, p: Sim.Player, delta: float) -> void:
+ 	_bump_t += delta
+ 	var body := body_anim(p)
+ 	var arms := arms_anim(sim, p)
+-	if body == ANIM_RUN:
++	var running := body == ANIM_RUN
++	if running:
+ 		_run_phase = fmod(_run_phase + absf(p.vx) * delta / RUN_CYCLE_UNITS * TAU, TAU)
++	_run_w = move_toward(_run_w, 1.0 if running else 0.0, delta / RUN_BLEND_IN)
+ 	var target := target_pose(body, arms)
+ 	var k := 1.0 - exp(-POSE_BLEND * delta)
++	# У сталому бігу поза — точно цільова: інакше згладжування запізнюється на чверть кроку,
++	# і стопа, що має стояти, ковзає
++	if running:
++		k = lerpf(k, 1.0, _run_w)
+ 	for n in target:
+ 		_pose[n] = lerpf(_pose.get(n, 0.0), target[n], k)
+ 	_set_open_hands(arms == ARMS_AIM or arms == ARMS_CARRY or (arms == ARMS_FREE and body == ANIM_FALL))
+ 	var breath := sin(_time * BREATH_RATE * TAU) * BREATH_AMOUNT if body == ANIM_IDLE else 0.0
+ 	_apply_pose(breath)
+-	# На опорі стоїть підошвою на підлозі (присід опускає таз); у повітрі таз плавно
+-	# повертається на висоту стійки
++	# На опорі стоїть підошвою на підлозі (присід опускає таз); у бігу таз іде за циклом —
++	# опорна стопа на підлозі, у фазі польоту обидві над нею (лише рендер: хітбокс Sim лишається
++	# на землі); у повітрі таз плавно повертається на висоту стійки
+ 	if p.on_ground and p.held_by == -1:
+-		_hips_y = -_lowest_sole()
++		var h := _lowest_sole()
++		var w := _run_w * (1.0 - _land_amount(body))
++		if w > 0.0:
++			h = lerpf(h, run_hip_height(_run_phase / TAU), w)
++		_hips_y = -h
+ 	else:
+ 		_hips_y = lerpf(_hips_y, -_hip_height, k)
+ 	bone("hips").position.y = _hips_y
+@@ -264,6 +334,7 @@ func target_pose(body: StringName, arms: StringName) -> Dictionary:
+ 	var q := {}
+ 	for n in _bones:
+ 		q[n] = 0.0
++	var foot_tilt := {}    # сторона → нахил стопи до підлоги, рад (інакше — майже паралельно)
+ 	match body:
+ 		ANIM_IDLE:
+ 			var b := sin(_time * BREATH_RATE * TAU)
+@@ -276,18 +347,25 @@ func target_pose(body: StringName, arms: StringName) -> Dictionary:
+ 			q.forearm_far = fwd(18.0)
+ 			q.head = deg_to_rad(-1.5 * b)
+ 		ANIM_RUN:
+-			var s := sin(_run_phase)
+-			var c := cos(_run_phase)
+-			q.torso = deg_to_rad(9.0)
+-			q.head = deg_to_rad(-6.0)
+-			q.thigh_near = fwd(34.0 * s)
+-			q.thigh_far = fwd(-34.0 * s)
+-			q.shin_near = fwd(-(12.0 + 60.0 * maxf(0.0, c)))
+-			q.shin_far = fwd(-(12.0 + 60.0 * maxf(0.0, -c)))
+-			q.upper_arm_near = fwd(-40.0 * s)
+-			q.upper_arm_far = fwd(40.0 * s)
+-			q.forearm_near = fwd(80.0)
+-			q.forearm_far = fwd(80.0)
++			var u := _run_phase / TAU
++			for side: String in ["near", "far"]:
++				var leg := run_leg(u if side == "near" else u + 0.5)
++				q["thigh_" + side] = fwd(leg.y)
++				q["shin_" + side] = fwd(-leg.z)
++				foot_tilt[side] = deg_to_rad(leg.w)
++				# Рука в протифазі до ноги свого боку: 1 — найдалі попереду, 0 — найдалі позаду
++				var arm_u := u if side == "near" else u + 0.5
++				var front := 0.5 + 0.5 * cos(TAU * (arm_u - ARM_FWD_PHASE))
++				var shift := ARM_FAR_BACK if side == "far" else 0.0
++				q["upper_arm_" + side] = fwd(lerpf(ARM_SWING_BACK, ARM_SWING_FWD, front) - shift)
++				# Лікоть випереджає плече: згинається, поки рука йде вперед (кулак піднімається до грудей,
++				# а не тицяє вперед на рівні пояса), і розгинається, поки йде назад (кисть за стегно)
++				var bend := 0.5 + 0.5 * cos(TAU * (arm_u - ARM_FWD_PHASE + ARM_BEND_LEAD))
++				q["forearm_" + side] = fwd(lerpf(ARM_BEND_BACK, ARM_BEND_FWD, bend * bend))
++			# Корпус «киває» вперед у «низу» кожного кроку, голова тримає погляд уперед
++			var bob := cos(TAU * 2.0 * (u - RUN_LEG_KEYS[2].x))
++			q.torso = deg_to_rad(RUN_LEAN + RUN_LEAN_BOB * bob)
++			q.head = deg_to_rad(-6.0 - RUN_LEAN_BOB * 0.5 * bob)
+ 		ANIM_JUMP:
+ 			q.thigh_near = fwd(60.0)
+ 			q.shin_near = fwd(-85.0)
+@@ -309,9 +387,7 @@ func target_pose(body: StringName, arms: StringName) -> Dictionary:
+ 			q.forearm_far = fwd(30.0)
+ 			q.head = deg_to_rad(6.0)
+ 	# Приземлення: присід, сила від швидкості падіння
+-	var land := 0.0
+-	if body != ANIM_JUMP and body != ANIM_FALL and _land_t < LAND_TIME:
+-		land = _land_k * pow(1.0 - _land_t / LAND_TIME, 2.0)
++	var land := _land_amount(body)
+ 	if land > 0.0:
+ 		q.thigh_near = lerpf(q.thigh_near, fwd(55.0), land)
+ 		q.thigh_far = lerpf(q.thigh_far, fwd(40.0), land)
+@@ -350,12 +426,138 @@ func target_pose(body: StringName, arms: StringName) -> Dictionary:
+ 			q.forearm_near = fwd(55.0)
+ 			q.upper_arm_far = fwd(42.0)
+ 			q.forearm_far = fwd(50.0)
+-	# Стопа тримається майже паралельно підлозі: гасить кути стегна й гомілки
++	# Стопа тримається майже паралельно підлозі: гасить кути стегна й гомілки (у бігу — заданий
++	# нахил до підлоги: п'ята на контакті, носок на відриві)
+ 	for side: String in ["near", "far"]:
+-		q["foot_" + side] = -(q["thigh_" + side] + q["shin_" + side]) * 0.85
++		var leg_angle: float = q["thigh_" + side] + q["shin_" + side]
++		var tilt := leg_angle * 0.15
++		if foot_tilt.has(side):
++			tilt = lerpf(foot_tilt[side], tilt, land)
++		q["foot_" + side] = tilt - leg_angle
+ 	return q
+ 
+ 
++## Наскільки глибоко зараз присідає після приземлення, 0..1.
++func _land_amount(body: StringName) -> float:
++	if body == ANIM_JUMP or body == ANIM_FALL or _land_t >= LAND_TIME:
++		return 0.0
++	return _land_k * pow(1.0 - _land_t / LAND_TIME, 2.0)
++
++
++## Кути ноги в бігу на частці циклу u (0 — контакт цієї ноги): Vector4(u, стегно вперед °,
++## згин коліна °, нахил стопи °). Плавна крива через RUN_LEG_KEYS по колу: кубічний Ерміт
++## (дотичні Катмулла — Рома, нерівномірні інтервали), у локальних екстремумах дотична нульова —
++## без перельотів і зламів швидкості, цикл замикається без стику.
++static func run_leg(u: float) -> Vector4:
++	var keys := RUN_LEG_KEYS
++	var n := keys.size()
++	u = fposmod(u, 1.0)
++	var i := n - 1
++	for j in n:
++		if keys[j].x > u:
++			i = j - 1
++			break
++	var k0 := _run_key(i - 1)
++	var k1 := _run_key(i)
++	var k2 := _run_key(i + 1)
++	var k3 := _run_key(i + 2)
++	var h0 := k1.x - k0.x
++	var h1 := k2.x - k1.x
++	var h2 := k3.x - k2.x
++	var w := (u - k1.x) / h1
++	var out := Vector4(u, 0.0, 0.0, 0.0)
++	for c in [1, 2, 3]:
++		var p0: float = k0[c]
++		var p1: float = k1[c]
++		var p2: float = k2[c]
++		var p3: float = k3[c]
++		var m1 := 0.0 if (p1 - p0) * (p2 - p1) <= 0.0 else (p2 - p0) / (h0 + h1) * h1
++		var m2 := 0.0 if (p2 - p1) * (p3 - p2) <= 0.0 else (p3 - p1) / (h1 + h2) * h1
++		out[c] = (2.0 * w * w * w - 3.0 * w * w + 1.0) * p1 + (w * w * w - 2.0 * w * w + w) * m1 \
++				+ (-2.0 * w * w * w + 3.0 * w * w) * p2 + (w * w * w - w * w) * m2
++	return out
++
++
++## Ключ циклу ноги за індексом по колу: за межами таблиці — з наступного чи попереднього циклу.
++static func _run_key(i: int) -> Vector4:
++	var n := RUN_LEG_KEYS.size()
++	var k := RUN_LEG_KEYS[posmod(i, n)]
++	k.x += floorf(float(i) / n)
++	return k
++
++
++## Висота тазу над підлогою в бігу на частці циклу u, px текстур (для поточної пози). На опорі —
++## опорна стопа рівно на підлозі; у фазі польоту — плавна дуга від відриву до контакту іншої
++## ноги (швидкість тазу збігається на обох кінцях) плюс підскок RUN_FLIGHT_LIFT.
++func run_hip_height(u: float) -> float:
++	u = fposmod(u, 1.0)
++	for side: String in ["near", "far"]:
++		var f: Dictionary = _flights[side]
++		var start := 0.0 if side == "near" else 0.5
++		var lu := fposmod(u - start, 1.0)
++		if lu < float(f.t0) - start:
++			return _sole_depth(side)
++	var f: Dictionary = _flights["near" if u < 0.5 else "far"]
++	var t0: float = f.t0
++	var t1: float = f.t1
++	var span := t1 - t0
++	var s := clampf((u - t0) / span if u >= t0 else (u + 1.0 - t0) / span, 0.0, 1.0)
++	var h0: float = f.h0
++	var h1: float = f.h1
++	var m1: float = float(f.m1) * span
++	var arc := (2.0 * s * s * s - 3.0 * s * s + 1.0) * h0 + (-2.0 * s * s * s + 3.0 * s * s) * h1 \
++			+ (s * s * s - s * s) * m1
++	return arc + RUN_FLIGHT_LIFT / units_per_px() * pow(sin(PI * s), 2.0)
++
++
++## Чи нога на частці циклу u стоїть на підлозі в бігу (решта — махова або політ).
++func run_stance(u: float, side: String) -> bool:
++	var start := 0.0 if side == "near" else 0.5
++	return fposmod(u - start, 1.0) < float(_flights[side].t0) - start
++
++
++## Статична поза бігу на частці циклу u (цільова, без згладжування) з тазом за циклом —
++## для тестів і референсів поз.
++func pose_run(u: float) -> void:
++	_run_phase = fposmod(u, 1.0) * TAU
++	_pose = target_pose(ANIM_RUN, ARMS_FREE)
++	_apply_pose(0.0)
++	bone("hips").position.y = -run_hip_height(u)
++	_sync_sprites()
++
++
++## Фази польоту з цільових поз бігу: відрив — де опорна нога найдовша (таз найвище) наприкінці
++## опори, контакт — початок опори іншої ноги. Викликається один раз при збиранні рига.
++func _build_flights() -> void:
++	var saved := _run_phase
++	var depth := func(u: float, side: String) -> float:
++		_run_phase = fposmod(u, 1.0) * TAU
++		_pose = target_pose(ANIM_RUN, ARMS_FREE)
++		_apply_pose(0.0)
++		return _sole_depth(side)
++	const STEP := 0.0025
++	const EPS := 0.001
++	for side: String in ["near", "far"]:
++		var start := 0.0 if side == "near" else 0.5
++		var other := "far" if side == "near" else "near"
++		var best_u := start + RUN_STANCE
++		var best_h := -INF
++		var u := start + RUN_STANCE - 0.1
++		while u <= start + RUN_STANCE + 0.0001:
++			var h: float = depth.call(u, side)
++			if h > best_h:
++				best_h = h
++				best_u = u
++			u += STEP
++		var t1 := start + 0.5
++		var h1: float = depth.call(t1, other)
++		var m1: float = (float(depth.call(t1 + EPS, other)) - h1) / EPS
++		_flights[side] = {"t0": best_u, "h0": best_h, "t1": t1, "h1": h1, "m1": m1}
++	_run_phase = saved
++	for n in _bones:
++		_pose[n] = 0.0
++
++
+ ## Кут «уперед на deg градусів» для опущеної кінцівки (вперед — проти годинникової стрілки).
+ static func fwd(deg: float) -> float:
+ 	return -deg_to_rad(deg)
+@@ -408,6 +610,7 @@ func _build() -> void:
+ 		_fist_offsets[hn] = _offsets[hn]
+ 	_open_offset = _part_offset(open_tex, OPEN_HAND.pivot, OPEN_HAND.end, 1.0)
+ 
++	_build_flights()
+ 	# Висота тазу: у стійці підошви на підлозі (y = 0)
+ 	_apply_pose(0.0)
+ 	_hip_height = _lowest_sole()
+@@ -468,17 +671,35 @@ func _rig_xform(n: String) -> Transform2D:
+ 
+ ## Найнижча точка підошов (y донизу) відносно тазу: на скільки підошва нижча за таз у поточній позі.
+ func _lowest_sole() -> float:
++	return maxf(_sole_depth("near"), _sole_depth("far"))
++
++
++## На скільки найнижча точка підошви однієї стопи нижча за таз у поточній позі, px текстур.
++func _sole_depth(side: String) -> float:
+ 	var hips_y := bone("hips").position.y
++	var fn: String = "foot_" + side
++	var xf := _rig_xform(fn) * (_offsets[fn] as Transform2D)
++	var size := (_sprites[fn] as Sprite2D).texture.get_size()
+ 	var lowest := -INF
+-	for side: String in ["near", "far"]:
+-		var fn: String = "foot_" + side
+-		var xf := _rig_xform(fn) * (_offsets[fn] as Transform2D)
+-		var size := (_sprites[fn] as Sprite2D).texture.get_size()
+-		for s in SOLE:
+-			lowest = maxf(lowest, (xf * (s * size)).y - hips_y)
++	for s in SOLE:
++		lowest = maxf(lowest, (xf * (s * size)).y - hips_y)
+ 	return lowest
+ 
+ 
++## Де стопа стоїть уздовж підлоги, px текстур у просторі рига: x п'яти, а коли стопа перекочується
++## на носок — x носка мінус довжина підошви (п'ята, якби стопа лежала). Поки стопа на підлозі й не
++## ковзає, ця точка нерухома відносно підлоги. Для перевірки бігу.
++func sole_anchor(side: String) -> float:
++	var fn: String = "foot_" + side
++	var xf := _rig_xform(fn) * (_offsets[fn] as Transform2D)
++	var size := (_sprites[fn] as Sprite2D).texture.get_size()
++	var heel := xf * (SOLE[0] * size)
++	var toe := xf * (SOLE[1] * size)
++	if heel.y >= toe.y:
++		return heel.x
++	return toe.x - (SOLE[1].x - SOLE[0].x) * size.x
++
++
+ func _sync_sprites() -> void:
+ 	for n in _sprites:
+ 		(_sprites[n] as Sprite2D).transform = _rig_xform(n) * (_offsets[n] as Transform2D)
+diff --git a/tests/test_heavy_rig.gd b/tests/test_heavy_rig.gd
+index 93fb109..d17dab6 100644
+--- a/tests/test_heavy_rig.gd
++++ b/tests/test_heavy_rig.gd
+@@ -98,16 +98,125 @@ func _init() -> void:
+ 	for i in 6:
+ 		rig.animate(sim, p, Sim.STEP)
+ 	_check(absf(rig.sole_y()) < 0.01, "у присіді після приземлення стоїть на підлозі (%.3f)" % rig.sole_y())
+-	p.vx = 80.0
+-	for i in 20:
++	# У сталому бігу: опорна стопа на підлозі, у фазі польоту — обидві над нею (лише рендер)
++	p.vx = HeavyRig.RUN_CYCLE_UNITS * 1.5
++	before = _snapshot(sim)
++	var stance_ok := true
++	var flew := false
++	for i in 90:
+ 		rig.animate(sim, p, Sim.STEP)
+-	_check(absf(rig.sole_y()) < 0.01, "у бігу опорна нога на підлозі (%.3f)" % rig.sole_y())
++		if i < 30:
++			continue  # вхід у біг (RUN_BLEND_IN)
++		var u := rig._run_phase / TAU
++		var on_floor := rig.run_stance(u, "near") or rig.run_stance(u, "far")
++		if on_floor and absf(rig.sole_y()) > 0.01:
++			stance_ok = false
++		if not on_floor and rig.sole_y() < -0.1:
++			flew = true
++	_check(stance_ok, "у бігу опорна стопа на підлозі")
++	_check(flew, "у бігу є політ: обидві стопи над підлогою")
++	_check(_snapshot(sim) == before, "біг рига не змінює стан Sim")
++
++	# 7. Цикл бігу (за Мейбриджем): плавний, ноги чергуються, політ, стопа не ковзає, руки
++	_check_run_cycle(rig)
+ 	rig.free()
+ 
+ 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
+ 	quit(failures)
+ 
+ 
++func _check_run_cycle(rig: HeavyRig) -> void:
++	var upp := rig.units_per_px()
++	# Крива ноги неперервна й без зламів швидкості, зокрема на стику кінця циклу з початком (8 → 1)
++	const N := 720
++	var max_step := 0.0
++	var max_kink := 0.0
++	for i in N:
++		var a := HeavyRig.run_leg(float(i - 1) / N)
++		var b := HeavyRig.run_leg(float(i) / N)
++		var c := HeavyRig.run_leg(float(i + 1) / N)
++		for k in [1, 2, 3]:
++			max_step = maxf(max_step, absf(c[k] - b[k]))
++			max_kink = maxf(max_kink, absf((c[k] - b[k]) - (b[k] - a[k])))
++	_check(max_step < 2.0, "кути ноги без стрибків (найбільший крок %.2f° на 1/%d циклу)" % [max_step, N])
++	_check(max_kink < 0.5, "швидкість кутів без зламів (%.3f°)" % max_kink)
++	var first := HeavyRig.run_leg(0.0)
++	var last := HeavyRig.run_leg(1.0 - 1.0 / N)
++	_check(absf(first.y - last.y) < 2.0 and absf(first.z - last.z) < 2.0, "цикл замикається плавно")
++
++	# Ноги чергуються: опори не перетинаються, кожна займає ≈ RUN_STANCE циклу, між ними — політ
++	var both := false
++	var near_n := 0
++	var far_n := 0
++	var flight_n := 0
++	var flight_clear := INF
++	var swing_clear := INF
++	var stance_err := 0.0
++	var hips_low := INF
++	var hips_high := -INF
++	var anchor := {"near": [], "far": []}
++	var hand_ok := true
++	var hand_msg := ""
++	const M := 96
++	for i in M:
++		var u := float(i) / M
++		rig.pose_run(u)
++		var near := rig.run_stance(u, "near")
++		var far := rig.run_stance(u, "far")
++		both = both or (near and far)
++		near_n += int(near)
++		far_n += int(far)
++		var hips_y := rig.bone("hips").position.y
++		var hips_h := -hips_y * upp
++		hips_low = minf(hips_low, hips_h)
++		hips_high = maxf(hips_high, hips_h)
++		for side: String in ["near", "far"]:
++			var gap := -(hips_y + rig._sole_depth(side)) * upp  # над підлогою, од.
++			if rig.run_stance(u, side):
++				stance_err = maxf(stance_err, absf(gap))
++				anchor[side].append(rig.sole_anchor(side) * upp + u * HeavyRig.RUN_CYCLE_UNITS)
++			elif near or far:
++				swing_clear = minf(swing_clear, gap)
++		if not near and not far:
++			flight_n += 1
++			# Середина польоту (краї — відрив і контакт, там стопа щойно над підлогою)
++			var f: Dictionary = rig._flights["near" if u < 0.5 else "far"]
++			var s := (fposmod(u - float(f.t0), 1.0)) / (float(f.t1) - float(f.t0))
++			if s > 0.25 and s < 0.75:
++				flight_clear = minf(flight_clear, -(hips_y + rig._lowest_sole()) * upp)
++		# Дальня рука в задній половині змаху (протифаза до ноги): кисть не вилазить кулаком перед
++		# живіт, а в крайній задній чверті — за плечем, біля стегна
++		var arm_front := 0.5 + 0.5 * cos(TAU * (u + 0.5 - HeavyRig.ARM_FWD_PHASE))
++		if arm_front < 0.5:
++			var wrist := rig._rig_xform("hand_far")
++			var tip := (wrist * Vector2(0.0, rig.bone("hand_far").get_length())).x
++			var hand_x := maxf(wrist.origin.x, tip)
++			var shoulder := rig._rig_xform("upper_arm_far").origin.x
++			var torso: Sprite2D = rig._sprites["torso"]
++			var front := maxf((torso.transform * Vector2(torso.texture.get_width(), 0.0)).x,
++					(torso.transform * torso.texture.get_size()).x)
++			var limit := shoulder if arm_front < 0.25 else front
++			if hand_x > limit:
++				hand_ok = false
++				hand_msg = " (фаза %.2f: кисть x %.1f при межі %.1f)" % [u, hand_x, limit]
++	_check(not both, "ноги не стоять на підлозі одночасно (біг, а не ходьба)")
++	_check(near_n > 0 and far_n > 0 and absi(near_n - far_n) <= 2, "ноги чергуються (%d / %d з %d)" % [near_n, far_n, M])
++	_check(flight_n >= M / 8, "є фаза польоту (%d з %d кадрів)" % [flight_n, M])
++	_check(flight_clear > 0.1 and flight_clear < INF, "посеред польоту обидві стопи над підлогою (≥ %.2f од.)" % flight_clear)
++	_check(stance_err < 0.01, "опорна стопа рівно на підлозі (%.3f од.)" % stance_err)
++	_check(swing_clear > 0.2, "махова стопа не чіпляє підлогу (≥ %.2f од.)" % swing_clear)
++	_check(hips_high - hips_low > 0.5 and hips_high - hips_low < 2.0,
++			"таз підскакує помірно (%.2f од.)" % [hips_high - hips_low])
++	var slip := 0.0
++	for side: String in anchor:
++		var xs: Array = anchor[side]
++		for x: float in xs:
++			slip = maxf(slip, absf(x - float(xs[0])))
++	_check(slip < 0.4, "опорна стопа не ковзає при RUN_CYCLE_UNITS (%.2f од.)" % slip)
++	_check(hand_ok, "дальня кисть позаду не вилазить перед тулубом" + hand_msg)
++	rig.reset()
++
++
+ func _snapshot(w: Sim) -> String:
+ 	return var_to_str([w.players.map(func(pl): return pl.to_array()), w.bell.to_array(), w.tick])
+ 
+diff --git a/tools/anim_compare.sh b/tools/anim_compare.sh
+index b460fc3..e3dc096 100755
+--- a/tools/anim_compare.sh
++++ b/tools/anim_compare.sh
+@@ -18,7 +18,7 @@ capture() { # назва, далі аргументи сцени
+   "$GODOT" --path . --fixed-fps 60 --resolution 1920x1080 --script res://tools/anim_compare.gd -- \
+     --capture "$OUT/cap_$name" "$@" >/dev/null 2>&1
+ }
+-capture normal --frames 82            # 4 цикли скелета (≈0.34 с кожен)
++capture normal --frames 82            # 5 циклів скелета (≈0.27 с кожен)
+ capture zoom_slow --frames 164 --zoom 2 --speed 0.25
+ capture raw --frames 82 --raw
+ 

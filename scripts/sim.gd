@@ -20,10 +20,10 @@ const BODIES: Array[Dictionary] = [
 	{ # Важкий акробат: «нижній» у дуеті
 		"name": "heavy",
 		"w": 12.0, "h": 18.0,
-		"run_speed": 88.0,      # одиниць/с по землі
-		"accel_ground": 950.0,  # як швидко розганяється (повільніше — відчуття ваги)
-		"accel_air": 650.0,     # керованість у повітрі
-		"friction": 1500.0,     # як швидко зупиняється
+		"run_speed": 72.0,      # одиниць/с по землі: 4.5 тайла/с (після плейтесту 1 було 5.5 — надто метушливо)
+		"accel_ground": 780.0,  # як швидко розганяється (повільніше — відчуття ваги): до повної швидкості ≈0.09 с
+		"accel_air": 535.0,     # керованість у повітрі
+		"friction": 1230.0,     # як швидко зупиняється: з бігу ≈0.06 с
 		"jump_vel": 340.0,      # початкова швидкість стрибка
 		"gravity": 1450.0,
 		"fall_mult": 1.4,       # падає швидше, ніж злітає: відчуття ваги
@@ -35,10 +35,10 @@ const BODIES: Array[Dictionary] = [
 	{ # Легкий акробат: «верхній» у дуеті
 		"name": "light",
 		"w": 9.0, "h": 13.0,
-		"run_speed": 132.0,
-		"accel_ground": 1600.0,
-		"accel_air": 1100.0,
-		"friction": 1900.0,
+		"run_speed": 106.0,     # 6.6 тайла/с (було 8.2): спритніший за важкого, але не метушливий
+		"accel_ground": 1310.0, # до повної швидкості ≈0.08 с
+		"accel_air": 900.0,
+		"friction": 1560.0,     # з бігу ≈0.07 с
 		"jump_vel": 380.0,
 		"gravity": 1250.0,
 		"fall_mult": 1.3,
@@ -54,7 +54,7 @@ const JUMP_CUT := 0.45    # відпустив стрибок раніше — �
 const COYOTE := 0.1       # можна стрибнути ще трохи після сходу з краю
 const BUFFER := 0.12      # натискання трохи до приземлення теж спрацює
 const PUSH_SHARE_HEAVY := 0.05 # при зіткненні боками важкий зсувається на 5%, легкий на 95%:
-                               # легкий ледь-ледь пхає важкого (≈0.4 тайла/с), важкий штовхає майже не гальмуючи
+                               # легкий ледь-ледь пхає важкого (≈0.3 тайла/с), важкий штовхає майже не гальмуючи
 ## Стрибок з напарником на голові слабший (множник початкової швидкості; висота ∝ квадрату).
 const CARRY_JUMP_LIGHT := 0.78 # несеш легкого: важкий стрибає на ≈1.4 тайла замість 2.3 — сходинку 2 не взяти
 const CARRY_JUMP_HEAVY := 0.55 # несеш важкого: легкий ледве підскакує, ≈1 тайл замість 3.4
@@ -94,14 +94,19 @@ const SEESAW_TIMING_BONUS := 9.0 # на скільки (≈0.6 тайла) ви�
 ## Зійшов з дошки — пам'ять і ланцюжок скидаються.
 const SEESAW_TIMED_STEP := 19.0       # легкий з ритмом щоразу злітає вище щонайменше на ≈1.2 тайла
 const SEESAW_TIMED_STEP_HEAVY := 9.6  # важкий — щонайменше на ≈0.6 тайла
-const SEESAW_TIMING_EARLY := 6    # стрибок за стільки кроків (0.1 с) ДО поштовху ще вчасний
-const SEESAW_TIMING_LATE := 6     # і стільки кроків (0.1 с) ПІСЛЯ, поки летиш угору.
+const SEESAW_TIMING_EARLY := 11   # стрибок за стільки кроків (≈0.18 с) ДО поштовху ще вчасний
+const SEESAW_TIMING_LATE := 11    # і стільки кроків (≈0.18 с) ПІСЛЯ, поки летиш угору.
+                                  # Плейтест 1: з ±0.1 с ритм ловився надто важко
                                   # Відома асиметрія: герої рухаються по черзі (id 0, потім 1), тож коли
                                   # дошку перекидає легкий, важкий уже зробив свій рух і злітає з
                                   # наступного кроку, а легкого (від важкого) підкидає в тому ж кроці.
                                   # У кроках вікно однакове, але важкий за той самий крок пролітає на
                                   # крок менше. Різниця — 1/60 с; виправлення змінило б висоти дошки
                                   # (tests/test_reach.gd), тому поки лишаємо
+## Підказка «зараз!» (плейтест 1): поки напарник падає на піднятий край, край під тобою світиться
+## дедалі яскравіше, а коли стрибок уже зарахувався б у ритм — горить повністю. Лише для показу:
+## на фізику не впливає, але рахується в Sim (детерміновано), щоб показ збігався з вікном.
+const SEESAW_CUE_LEAD := 24       # за скільки кроків (0.4 с) до відкриття вікна підказка починає наростати
 const SEESAW_MAX_RISE := 240.0    # стеля підкидання легкого: 15 тайлів над піднятим краєм (на ділі
                                   # обмежує стеля кімнати; швидкість ≈13 од./крок — без тунелювання)
 const SEESAW_MAX_RISE_HEAVY := 128.0 # стеля для важкого: 8 тайлів
@@ -145,10 +150,15 @@ const WHIP_PULL_GRACE := 30        # скільки кроків після ро
 ## в верхній точці — без гравітації (зависає на висоті). Якщо легкий уже падає, ривок падіння не гасить:
 ## лише штовхає вбік, а вниз він летить як завжди — так ривок не рятує від запізнілого стрибка.
 ## Один за стрибок: відновлюється, щойно легкий стоїть на будь-якій опорі. Афіш не рве (це шолом).
-const DASH_DIST := 40.0   # на скільки зсуває ривок: 2.5 тайла по горизонталі, висоти не додає
-const DASH_STEPS := 9     # скільки кроків триває (0.15 с): увесь цей час легкий не падає й не кермує
-const DASH_SPEED := DASH_DIST / (DASH_STEPS * STEP) # ≈267 од./с — вдвічі швидше за біг легкого.
+## На підйомі й у верхній точці спершу мить завмирання (легкий зависає на місці, «набирає» ривок),
+## далі сам ривок. На спуску завмирання немає: ривок одразу штовхає вбік, інакше легкий біля
+## землі впав би за час завмирання й ривок не дав би зсуву.
+const DASH_DIST := 64.0   # на скільки зсуває ривок: 4 тайли по горизонталі, висоти не додає
+const DASH_STEPS := 11    # скільки кроків летить (≈0.18 с): увесь цей час легкий не падає й не кермує
+const DASH_SPEED := DASH_DIST / (DASH_STEPS * STEP) # ≈349 од./с — у ≈3.3 раза швидше за біг легкого (106).
                                                     # Після ривка швидкість гасне до бігової
+const DASH_FREEZE_STEPS := 3 # скільки кроків легкий завмирає перед ривком на підйомі (0.05 с): стоїть
+                             # у повітрі, не кермує — пауза, щоб ривок читався як удар
 
 ## Ящики (P3, docs/design/abilities.md): лише штовхаються й тягнуться батогом, не носяться.
 const CRATE_SIZE := 16.0           # ящик — рівно тайл: сходинка на 1 тайл, затуляє прірву на тайл
@@ -157,8 +167,8 @@ const CRATE_MAX_FALL := KETTLEBELL_MAX_FALL
 const CRATE_FRICTION := 1200.0     # як швидко ящик зупиняється, ковзнувши по землі після батога
 const CRATE_WEIGHT := 2.0          # вага на підкидній дошці: як важкий і гиря
 ## Яку частку заходу героя в ящик забирає ящик (решту героя відштовхує назад), як у поштовхах героїв.
-const CRATE_PUSH_SHARE_HEAVY := 0.5          # важкий штовхає ящик удвічі повільніше за біг (≈2.75 тайла/с)
-const CRATE_PUSH_SHARE_LIGHT := PUSH_SHARE_HEAVY # легкий ледь зсуває ящик, як і важкого (≈0.4 тайла/с)
+const CRATE_PUSH_SHARE_HEAVY := 0.5          # важкий штовхає ящик удвічі повільніше за біг (≈2.25 тайла/с)
+const CRATE_PUSH_SHARE_LIGHT := PUSH_SHARE_HEAVY # легкий ледь зсуває ящик, як і важкого (≈0.3 тайла/с)
 ## Плити-кнопки: тіло натискає плиту, коли стоїть ногами в її клітинці й заходить на неї хоча б на
 ## стільки (чверть тайла) — щоб плита не спрацьовувала від самого краєчка.
 const PLATE_MIN_OVERLAP := 4.0
@@ -239,6 +249,7 @@ class Player extends Body:
 	var seesaw_memory := 0.0     # висота останнього підкидання з дошки (храповик); 0 — немає
 	var seesaw_chain := false    # останнє підкидання з дошки було вчасним (ланка ланцюжка ритму)
 	var seesaw_bonus_ready := false # ще можна впіймати ритм стрибком «після»
+	var seesaw_launch_from := -1 # з якого краю підкинуло востаннє: дошка * 2 + бік, або -1
 	var prev_ability := false
 	var wants_ability := false   # натиснув Y у цьому кроці
 	var whip_aiming := false     # легкий тримає Y і цілиться батогом
@@ -250,7 +261,8 @@ class Player extends Body:
 	var firm := false            # на початку кроку мав опору для стрибка: земля або напарник, що сам стоїть
 	var prev_dash := false
 	var dash_ready := true       # ривок доступний: відновлюється на опорі, витрачається в повітрі
-	var dash_left := 0           # кроків ривка, що лишилися, +1 на завершальний (гасить швидкість); 0 — не ривок
+	var dash_left := 0           # кроків ривка, що лишилися (завмирання на підйомі + політ), +1 на
+	                             # завершальний (гасить швидкість); 0 — не ривок. Більше за DASH_STEPS — ще завмирання
 	var dash_dir := 1
 	var dash_fall := false       # ривок почато на спуску: падіння триває, ривок лише штовхає вбік
 
@@ -258,11 +270,16 @@ class Player extends Body:
 	func dashing() -> bool:
 		return dash_left > 1
 
+	## Ривок у фазі завмирання: легкий висить на місці перед ривком.
+	func dash_frozen() -> bool:
+		return dash_left > DASH_STEPS
+
 	func to_array() -> Array:
 		return [x, y, vx, vy, on_ground, standing_on, coyote, buffer, prev_jump, facing,
 				launched, bump_cd, prev_bump, prev_action, aiming, aim, held_by,
 				seesaw_flight, seesaw_jump_from, seesaw_jump_tick, seesaw_launch_tick,
 				seesaw_launch_y, seesaw_timed_rise, seesaw_memory, seesaw_chain, seesaw_bonus_ready,
+				seesaw_launch_from,
 				prev_ability, whip_cd, whip_aiming, whip_aim, whip_hold, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
 				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate]
@@ -272,9 +289,10 @@ var level: LevelData
 var tick := 0
 var players: Array[Player] = []
 ## Події останнього кроку: [{ "type": "jump"|"land"|"land_on_partner"|"fell"|"bump"|"throw"
-## |"seesaw"|"seesaw_timed"|"poster_broken"|"star"|"exit_open"|"room_complete"
+## |"seesaw"|"seesaw_timed"|"seesaw_miss"|"poster_broken"|"star"|"exit_open"|"room_complete"
 ## |"kettlebell_place"|"kettlebell_drop"|"kettlebell_blocked"|"kettlebell_pickup"
-## |"plate_down"|"plate_up"|"plate_latch"|"door_open"|"door_close"|"crate_land"|"crate_return"|...,
+## |"plate_down"|"plate_up"|"plate_latch"|"door_open"|"door_close"|"crate_land"|"crate_return"
+## |"dash" (натиснув ривок)|"dash_go" (легкий рушає: після завмирання чи одразу на спуску)|...,
 ## "id": int, ... }]. Подіям об'єктів світу id — герой, що натиснув плиту, або -1.
 ## Рендер і вібрація читають їх, але не змінюють стан.
 var events: Array[Dictionary] = []
@@ -282,6 +300,13 @@ var star_taken: Array[bool] = [] # за індексом level.stars
 var completed := false           # обидва дійшли до відчиненого виходу
 ## Який край кожної підкидної дошки внизу (за індексом level.seesaws): 0 — лівий, 1 — правий.
 var seesaw_down: Array[int] = []
+## Підказка ритму для кожного героя (за id), рахується наприкінці кроку для рендеру; на стан не впливає.
+## seesaw_window — стрибок у наступному кроці зарахувався б у ритм (вікно «до» чи «після» відкрите);
+## seesaw_cue — 0..1, наростає, поки напарник (гиря, ящик) падає на піднятий край, 1 — вікно відкрите;
+## seesaw_cue_edge — нижній край, на якому стоїть герой (дошка * 2 + бік), або -1.
+var seesaw_window: Array[bool] = []
+var seesaw_cue: Array[float] = []
+var seesaw_cue_edge: Array[int] = []
 ## Гиря важкого (ADR-0007). На старті в руках важкого, якщо карта не кладе її символом W.
 var bell := Kettlebell.new()
 ## Об'єкти світу (P3). Ящики — за індексом level.crate_cells, плити — level.plates, двері — level.doors.
@@ -302,6 +327,9 @@ func _init(lvl: LevelData) -> void:
 		p.h = b.h
 		_place_at_spawn(p)
 		players.append(p)
+		seesaw_window.append(false)
+		seesaw_cue.append(0.0)
+		seesaw_cue_edge.append(-1)
 	for i in lvl.stars.size():
 		star_taken.append(false)
 	for i in lvl.seesaws.size():
@@ -365,6 +393,8 @@ func step(inputs: Array) -> void:
 	for p in players:
 		var inp: Dictionary = inputs[p.id] if p.id < inputs.size() else EMPTY_INPUT
 		_apply_input(p, inp)
+	for p in players:
+		_expire_seesaw_window(p)
 	_apply_bumps()
 	_apply_actions()
 	_apply_abilities()
@@ -385,6 +415,7 @@ func step(inputs: Array) -> void:
 	_update_plates_and_doors()
 	_check_goals()
 	tick += 1
+	_update_seesaw_cues()
 
 
 func _apply_input(p: Player, inp: Dictionary) -> void:
@@ -493,17 +524,23 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 		p.seesaw_chain = true
 		p.seesaw_bonus_ready = false
 		p.buffer = 0.0
-		events.append({"type": "seesaw_timed", "id": p.id, "rise": rise})
+		events.append({"type": "seesaw_timed", "id": p.id, "rise": rise,
+				"board": p.seesaw_launch_from / 2, "side": p.seesaw_launch_from % 2})
 	if released and p.vy < 0.0 and not p.launched and not p.seesaw_flight:
 		p.vy *= JUMP_CUT
 
-	# Гравітація: швидше вниз, повільніше біля верхньої точки (якщо тримаєш стрибок)
+	p.vy = minf(p.vy + _air_gravity(b, p.vy, jump) * STEP, b.max_fall)
+
+
+## Гравітація героя за крок: швидше вниз, повільніше біля верхньої точки (якщо тримаєш стрибок).
+## Спільна для справжнього кроку й прогнозу підказки ритму.
+func _air_gravity(b: Dictionary, vy: float, jump: bool) -> float:
 	var g: float = b.gravity
-	if p.vy > 0.0:
+	if vy > 0.0:
 		g *= b.fall_mult
-	elif jump and absf(p.vy) < APEX_SPEED:
+	elif jump and absf(vy) < APEX_SPEED:
 		g *= b.apex_mult
-	p.vy = minf(p.vy + g * STEP, b.max_fall)
+	return g
 
 
 ## Протидія поштовху з голови в повітрі: того, від кого відштовхнулися, відкидає вниз.
@@ -1211,7 +1248,9 @@ func _dash_update(p: Player, inp: Dictionary) -> bool:
 	p.prev_dash = dash
 	if p.on_ground:
 		p.dash_ready = true # підлога, голова напарника, дошка, гиря — усе це опора
-	if p.dash_left > 1 and (p.on_ground or p.launched or p.pulled() or p.held_by != -1 or p.vx == 0.0):
+	# Стіну видно з нульової швидкості лише після кроку польоту (у завмиранні швидкість і так 0)
+	var hit_wall := p.vx == 0.0 and p.dash_left <= DASH_STEPS
+	if p.dash_left > 1 and (p.on_ground or p.launched or p.pulled() or p.held_by != -1 or hit_wall):
 		# Перервано: стіна (_move_x обнулив швидкість), опора, удар пузом чи кидок (швидкість уже
 		# задали вони), батіг або руки важкого
 		p.dash_left = 0
@@ -1222,7 +1261,11 @@ func _dash_update(p: Player, inp: Dictionary) -> bool:
 	if p.dash_left <= 1:
 		return false
 	p.dash_left -= 1
-	p.vx = p.dash_dir * DASH_SPEED
+	# Завмирання: стоїть на місці; далі — ривкова швидкість
+	p.vx = 0.0 if p.dash_left > DASH_STEPS else p.dash_dir * DASH_SPEED
+	if p.dash_left == DASH_STEPS:
+		# Перший крок польоту: легкий рушає (поштовх камери, вібрація, риски)
+		events.append({"type": "dash_go", "id": p.id, "dir": p.dash_dir})
 	if p.dash_fall:
 		# Падає далі, як без ривка (гравітація спуску)
 		var b := body_of(p)
@@ -1244,9 +1287,10 @@ func _can_dash(p: Player) -> bool:
 func _start_dash(p: Player, move: float) -> void:
 	p.dash_dir = int(signf(move)) if move != 0.0 else p.facing
 	p.facing = p.dash_dir
-	p.dash_left = DASH_STEPS + 1
-	p.dash_ready = false
 	p.dash_fall = p.vy > 0.0
+	# Завмирання лише на підйомі та у верхній точці; на спуску ривок летить одразу
+	p.dash_left = DASH_STEPS + 1 + (0 if p.dash_fall else DASH_FREEZE_STEPS)
+	p.dash_ready = false
 	p.launched = false
 	p.seesaw_flight = false
 	p.seesaw_bonus_ready = false
@@ -1999,6 +2043,7 @@ func _flip_seesaw(i: int, faller: Body, drop: float) -> void:
 		q.seesaw_launch_tick = tick
 		q.seesaw_bonus_ready = not early
 		q.seesaw_jump_from = -1
+		q.seesaw_launch_from = i * 2 + other
 		q.vy = _seesaw_vy(q, rise)
 		q.seesaw_flight = true
 		q.on_ground = false
@@ -2009,10 +2054,140 @@ func _flip_seesaw(i: int, faller: Body, drop: float) -> void:
 		q.air_top_y = q.y
 		launched = true
 		events.append({"type": "seesaw", "id": faller_id, "target": q.id, "rise": rise, "timed": early,
-				"board": i, "kettlebell": faller == bell, "crate": crates.find(faller) if faller is Crate else -1})
+				"board": i, "side": other, "kettlebell": faller == bell, "crate": crates.find(faller) if faller is Crate else -1})
 	if not launched:
 		events.append({"type": "seesaw", "id": faller_id, "target": -1, "rise": 0.0, "timed": false,
 				"board": i, "kettlebell": faller == bell, "crate": crates.find(faller) if faller is Crate else -1})
+
+
+## Вікно «після» закрилося без стрибка в ритм (минуло SEESAW_TIMING_LATE кроків або політ угору
+## скінчився): промах, рендер показує тьмяне згасання. Перевіряється після вводу, тож натиск
+## в останньому кроці вікна ще встигає зарахуватися.
+func _expire_seesaw_window(p: Player) -> void:
+	if not p.seesaw_bonus_ready:
+		return
+	if tick - p.seesaw_launch_tick < SEESAW_TIMING_LATE and p.vy < 0.0:
+		return
+	p.seesaw_bonus_ready = false
+	events.append({"type": "seesaw_miss", "id": p.id,
+			"board": p.seesaw_launch_from / 2, "side": p.seesaw_launch_from % 2})
+
+
+## Підказка ритму (лише для рендеру, стан гри не змінює). Викликається після кроку: tick — номер
+## наступного кроку, у якому гравець може натиснути стрибок.
+func _update_seesaw_cues() -> void:
+	for p in players:
+		var id := p.id
+		seesaw_window[id] = false
+		seesaw_cue[id] = 0.0
+		seesaw_cue_edge[id] = -1
+		# Натиск стрибка в наступному кроці не спрацює (приціл, руки важкого тощо) — підказки немає
+		if not _jump_press_counts(p):
+			continue
+		# Вікно «після»: щойно підкинуло, ще летить угору — стрибок зараз зарахується
+		if p.seesaw_bonus_ready and p.vy < 0.0 and tick - p.seesaw_launch_tick <= SEESAW_TIMING_LATE:
+			seesaw_window[id] = true
+			seesaw_cue[id] = 1.0
+			continue
+		if not p.on_ground:
+			continue
+		var edge := _low_edge_of(p)
+		# Нижній край тримає вантаж — дошка не перекинеться, край не підсвічуємо
+		if edge == -1 or _low_edge_loaded(edge / 2):
+			continue
+		seesaw_cue_edge[id] = edge
+		var n := _seesaw_ticks_to_flip(edge / 2, p)
+		if n == -1:
+			continue
+		# Стрибок у кроці tick зарахується, якщо поштовх станеться не пізніше за tick + EARLY,
+		# тобто на n-му кроці прогнозу, де n ≤ EARLY + 1
+		var open_at := SEESAW_TIMING_EARLY + 1
+		if n <= open_at:
+			seesaw_window[id] = true
+			seesaw_cue[id] = 1.0
+		else:
+			seesaw_cue[id] = clampf(1.0 - float(n - open_at) / float(SEESAW_CUE_LEAD), 0.0, 1.0)
+
+
+## Гиря чи ящик на нижньому краю дошки i: край притиснуто, дошка не перекидається.
+func _low_edge_loaded(i: int) -> bool:
+	return _bell_on_edge(i, seesaw_down[i], seesaw_low_top(i)) or _crate_on_low_edge(i)
+
+
+## Чи натиск стрибка в наступному кроці дійде до стрибка: та сама умова, що й pressed у
+## _apply_input. Цілиться кидком чи батогом (утримання Y веде або до прицілу, або до удару), у руках
+## важкого, летить від батога чи ривком — стрибка немає.
+func _jump_press_counts(p: Player) -> bool:
+	if p.aiming or p.whip_aiming or p.held_by != -1 or p.pulled():
+		return false
+	# Ривок у повітрі пропускає звичайний ввід; на опорі він обірветься, і стрибок спрацює
+	return not p.dashing() or p.on_ground
+
+
+## Через скільки кроків (1 — у наступному) щось упаде на піднятий край дошки i так, що перекине
+## її й підкине героя q; -1 — не впаде в межах підказки. Прогноз грубий: без керування в повітрі
+## (напарник може відрулити), але детермінований.
+func _seesaw_ticks_to_flip(i: int, q: Player) -> int:
+	if _low_edge_loaded(i):
+		return -1 # нижній край тримає вантаж — дошка не перекинеться
+	var up := 1 - seesaw_down[i]
+	var top := seesaw_edge_top(i, up)
+	var horizon := SEESAW_TIMING_EARLY + 1 + SEESAW_CUE_LEAD
+	var best := -1
+	var fallers: Array[Body] = []
+	for o in players:
+		if o != q and o.held_by == -1:
+			fallers.append(o)
+	if bell.holder == -1:
+		fallers.append(bell)
+	for c in crates:
+		fallers.append(c)
+	for f in fallers:
+		if f.on_ground or f.pulled() or not _over_edge(f, i, up) or f.bottom() > top + 0.5:
+			continue
+		var n := _ticks_to_land(f, top, horizon if best == -1 else best - 1)
+		if n != -1:
+			best = n
+	return best
+
+
+## Прогноз вільного падіння f до висоти top за не більше ніж max_n кроків, з тим самим порядком
+## гравітації й руху, що й у Sim. -1 — не долетить або впаде з висоти, меншої за SEESAW_MIN_DROP.
+## Герой: стрибок тримає так, як тримав в останньому кроці (зависання легкого у верхній точці),
+## ривок на підйомі тримає висоту до кінця. Кермування не прогнозуємо.
+func _ticks_to_land(f: Body, top: float, max_n: int) -> int:
+	var y := f.y
+	var vy := f.vy
+	var apex := f.air_top_y
+	var hold := false
+	var dash_steps := 0
+	if f is Player:
+		var fp := f as Player
+		hold = fp.prev_jump
+		if fp.dashing() and not fp.dash_fall:
+			dash_steps = fp.dash_left - 1 # стільки кроків ще летить ривком без гравітації
+	for n in range(1, max_n + 1):
+		var prev_bottom := y + f.h
+		if f is Player:
+			# Герой: гравітація у вводі, до руху
+			var b := body_of(f as Player)
+			if dash_steps > 0:
+				dash_steps -= 1
+				vy = 0.0
+			else:
+				vy = minf(vy + _air_gravity(b, vy, hold) * STEP, float(b.max_fall))
+			y += vy * STEP
+		else:
+			# Гиря й ящик: рух, потім гравітація
+			y += vy * STEP
+			if f is Crate:
+				vy = minf(vy + CRATE_GRAVITY * STEP, CRATE_MAX_FALL)
+			else:
+				vy = minf(vy + KETTLEBELL_GRAVITY * STEP, KETTLEBELL_MAX_FALL)
+		apex = minf(apex, y)
+		if vy >= 0.0 and prev_bottom <= top + 0.5 and y + f.h >= top - 0.01:
+			return n if (top - f.h) - apex >= SEESAW_MIN_DROP else -1
+	return -1
 
 
 ## Після руху: того, хто стоїть зверху, тримаємо на голові напарника,

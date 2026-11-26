@@ -780,12 +780,14 @@ func _kettlebell_stack(idx: int) -> Sim:
 	return w
 
 
-## Піраміда на гирі: важкий стоїть, легкий стрибає з його голови (тримає) і, вже вище уступу
-## (верх ledge_top) або падаючи, кермує праворуч.
+## Піраміда на гирі: важкий стоїть, легкий стрибає з його голови (тримає) і, щойно макушкою
+## минув низ уступу (верх ledge_top, уступ у тайл завтовшки) або падаючи, кермує праворуч.
+## Кермувати лише тоді, коли ноги вже вище за уступ, запізно: після сповільнення бігу (плейтест 1)
+## легкий упирається в бік уступу в ту мить, коли ноги опускаються нижче краю.
 func _pyramid_from_bell(w: Sim, ledge_top: float) -> void:
 	var light := w.players[1]
 	for i in 120:
-		var steer := i > 0 and (light.vy >= 0.0 or light.bottom() < ledge_top)
+		var steer := i > 0 and (light.vy >= 0.0 or light.y < ledge_top + T)
 		w.step([IDLE, {"move_x": 1.0 if steer else 0.0, "jump": true}])
 	_settle(w)
 
@@ -840,6 +842,9 @@ func _test_room_whip_solvable() -> void:
 	_climb_bell(w, heavy)
 	_check(light.on_ground and absf(light.bottom() - 7 * T) < 0.01 and light.x >= edge, "легкий на краю уступу")
 	_check(heavy.on_ground and absf(heavy.bottom() - w.bell.y) < 0.01, "важкий стоїть на гирі")
+	# Батіг б'є з руки: легкий повертається до краю (ліворуч), інакше рука над уступом, а не над прірвою.
+	# Підходячи, він міг проскочити точку й розвернутися праворуч
+	_face(w, light, -1)
 	_aimed(w, 0.0, 1.0)
 	var ev := _event(w, "whip")
 	var pulled: bool = not ev.is_empty() and ev.hit and ev.target == heavy.id

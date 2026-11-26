@@ -27,14 +27,15 @@ const EXPECT := {
 	# 1–2. Стрибки
 	"heavy.height": 2.3,
 	"heavy.ledge": 2,
-	"heavy.run_dist": 2.4,
-	"heavy.gap_stand": 2,
-	"heavy.gap_run": 3,
+	# Плейтест 1: біг сповільнено на ~20% — горизонтальні дальності менші (було 2.4 / 2 / 3)
+	"heavy.run_dist": 1.9,
+	"heavy.gap_stand": 1,
+	"heavy.gap_run": 2,
 	"light.height": 3.4,
 	"light.ledge": 3,
-	"light.run_dist": 4.8,
-	"light.gap_stand": 4,
-	"light.gap_run": 5,
+	"light.run_dist": 3.9, # було 4.8 / 4 / 5
+	"light.gap_stand": 3,
+	"light.gap_run": 4,
 	"heavy_bell_hands.height": 2.3,
 	# 3–5. Стоси
 	"heavy_carry.height": 1.4,
@@ -105,12 +106,12 @@ const EXPECT := {
 	"tunnel.light_1": true,
 	"tunnel.heavy_1": false,
 	"tunnel.heavy_2": true,
-	"run.heavy": 5.5,
-	"run.light": 8.2,
-	"push.light_pushes_heavy": 0.4,
-	"push.heavy_pushes_light": 5.2,
-	"push.heavy_pushes_crate": 2.75,
-	"push.light_pushes_crate": 0.4,
+	"run.heavy": 4.5, # плейтест 1: було 5.5
+	"run.light": 6.6, # було 8.2
+	"push.light_pushes_heavy": 0.33,
+	"push.heavy_pushes_light": 4.3,
+	"push.heavy_pushes_crate": 2.25,
+	"push.light_pushes_crate": 0.33,
 	# 10. Підкидна дошка (висоти від підлоги; цикл — номер підкидання цього героя)
 	"seesaw.jump_on.heavy": 2.0,
 	"seesaw.jump_on.heavy_timed": 2.8,
@@ -141,19 +142,22 @@ const EXPECT := {
 	"seesaw.heavy_only.light_max": 4.4,
 	"seesaw.heavy_only.heavy_max": 2.8,
 	# 11. Ривок легкого (RB)
-	"dash.dist": 2.5,
+	# Плейтест 1: ривок 4 тайли (було 2.5) поверх повільнішого бігу. Було (старі біг і ривок):
+	# dist 2.5, run_dist 7.3, gap_stand 6, gap_run 8, ledge_gap 7, bump.ground 11.7 / 11
+	"dash.dist": 4.0,
 	"dash.rise": 0.0,
-	"dash.run_dist": 7.3,
-	"dash.gap_stand": 6,
+	"dash.run_dist": 7.9,
+	"dash.gap_stand": 7,
 	"dash.gap_run": 8,
-	"dash.ledge_gap": 7,
-	# Після удару пузом і кидка ривок далі не несе: швидкість там і так вища за бігову, ривок її
-	# гасить, а на спуску ще й не тримає висоту (ривок «б») — найкраще без ривка
-	"dash.bump.ground.dist": 11.7,
-	"dash.bump.ground.gap": 11,
+	"dash.ledge_gap": 8,
+	# Після кидка й удару з голови ривок далі не несе: швидкість там і так вища за бігову, ривок її
+	# гасить, а на спуску ще й не тримає висоту (ривок «б») — найкраще без ривка. Після удару з землі
+	# ривок (4 тайли, ≈349 од./с) додає менше тайла
+	"dash.bump.ground.dist": 12.1,
+	"dash.bump.ground.gap": 12,
 	"dash.bump.head.gap": 12,
 	"dash.throw.default.dist": 14.9,
-	"dash.throw.best.dist": 15.7,
+	"dash.throw.best.dist": 16.0, # ривок на спуску без завмирання: +0.3 тайла до кидка без ривка
 }
 
 var failures := 0
@@ -1242,7 +1246,7 @@ func _dash_at_apex() -> Dictionary:
 	var x0 := p.x
 	var b0 := p.bottom()
 	var top := b0
-	for i in Sim.DASH_STEPS:
+	for i in Sim.DASH_FREEZE_STEPS + Sim.DASH_STEPS: # завмирання, далі політ
 		w.step([_in(), _in(0.0, 0.0, true, false, false, false, i == 0)])
 		top = minf(top, p.bottom())
 	return {"dist": _tiles(p.x - x0), "rise": _tiles(b0 - top)}
