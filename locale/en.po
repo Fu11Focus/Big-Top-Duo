@@ -106,5 +106,11 @@ msgstr "Wrong Place"
 msgid "room.trust.title"
 msgstr "Trust"
 
+msgid "room.two_trips.title"
+msgstr "Two Trips"
+
+msgid "room.cannonball.title"
+msgstr "Cannonball"
+
 msgid "room.sandbox.title"
 msgstr "Sandbox"

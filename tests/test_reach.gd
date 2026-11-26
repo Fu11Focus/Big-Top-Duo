@@ -68,6 +68,17 @@ const EXPECT := {
 	"pyramid_crate.ledge": 5,
 	"pyramid_jump_crate.height": 5.8,
 	"pyramid_jump_crate.ledge": 5,
+	# Стос «гиря на ящику» (важкий скидає гирю в стрибку над ящиком): опора 30/16 ≈ 1.9 тайла.
+	# Піраміда на стосі бере уступ 6 — територію кидка й дошки; батіг на важкого на стосі — теж 6
+	"stack.heavy.height": 4.2,
+	"stack.heavy.ledge": 4,
+	"stack.light.height": 5.3,
+	"stack.light.ledge": 5,
+	"stack.pyramid.height": 6.4,
+	"stack.pyramid.ledge": 6,
+	"stack.pyramid_jump.height": 6.7,
+	"stack.pyramid_jump.ledge": 6,
+	"stack.whip.ledge": 6,
 	# 6. Удар пузом
 	"bump.ground.height": 3.4,
 	"bump.ground.dist": 11.7,
@@ -211,12 +222,18 @@ func _group_stacks() -> void:
 		[S_HEAVY_CARRY_CRATE, "heavy_carry_crate", "Важкий на ящику з легким на голові: стрибок важкого"],
 		[S_PYRAMID_CRATE, "pyramid_crate", "Піраміда на ящику: важкий на ящику, легкий стрибає з його голови"],
 		[S_PYRAMID_JUMP_CRATE, "pyramid_jump_crate", "Піраміда в стрибку з ящика"],
+		[S_HEAVY_STACK, "stack.heavy", "Важкий зі стосу «гиря на ящику»"],
+		[S_LIGHT_STACK, "stack.light", "Легкий зі стосу «гиря на ящику»"],
+		[S_PYRAMID_STACK, "stack.pyramid", "Піраміда на стосі: важкий на гирі на ящику, легкий з його голови"],
+		[S_PYRAMID_JUMP_STACK, "stack.pyramid_jump", "Піраміда в стрибку зі стосу"],
 	]
 	for r in rows:
 		_row(r[1] + ".height", r[2] + " — висота", _stack_height(r[0]))
 		# Важкий на голові легкого ширший за нього: біля стіни не поставиш, а уступ і так нижчий за 1.5
 		if r[0] != S_LIGHT_CARRY:
 			_row(r[1] + ".ledge", r[2] + " — уступ", _stack_ledge(r[0]))
+	_row("stack.whip.ledge", "Батіг: легкий нагорі, важкий стоїть на стосі «гиря на ящику» — найвищий уступ",
+			_whip_max_ledge(W_STACK))
 
 
 func _group_bump() -> void:
@@ -386,13 +403,17 @@ func _tiles(units: float) -> float:
 
 enum {S_LIGHT, S_HEAVY, S_HEAVY_BELL_HANDS, S_HEAVY_CARRY, S_LIGHT_CARRY, S_PYRAMID, S_PYRAMID_JUMP,
 		S_LIGHT_BELL, S_HEAVY_BELL, S_HEAVY_CARRY_BELL, S_PYRAMID_BELL, S_PYRAMID_JUMP_BELL,
-		S_LIGHT_CRATE, S_HEAVY_CRATE, S_HEAVY_CARRY_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE}
+		S_LIGHT_CRATE, S_HEAVY_CRATE, S_HEAVY_CARRY_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE,
+		S_LIGHT_STACK, S_HEAVY_STACK, S_PYRAMID_STACK, S_PYRAMID_JUMP_STACK}
 
 const BELL_STACKS := [S_LIGHT_BELL, S_HEAVY_BELL, S_HEAVY_CARRY_BELL, S_PYRAMID_BELL, S_PYRAMID_JUMP_BELL]
 const CRATE_STACKS := [S_LIGHT_CRATE, S_HEAVY_CRATE, S_HEAVY_CARRY_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE]
+## Стос «гиря на ящику»: ящик притиснутий до стіни, гиря лежить на ньому
+const PROP_STACKS := [S_LIGHT_STACK, S_HEAVY_STACK, S_PYRAMID_STACK, S_PYRAMID_JUMP_STACK]
 const LIGHT_JUMPS := [S_LIGHT, S_LIGHT_CARRY, S_PYRAMID, S_PYRAMID_JUMP, S_LIGHT_BELL, S_PYRAMID_BELL,
-		S_PYRAMID_JUMP_BELL, S_LIGHT_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE]
-const TIMED_STACKS := [S_PYRAMID_JUMP, S_PYRAMID_JUMP_BELL, S_PYRAMID_JUMP_CRATE]
+		S_PYRAMID_JUMP_BELL, S_LIGHT_CRATE, S_PYRAMID_CRATE, S_PYRAMID_JUMP_CRATE, S_LIGHT_STACK,
+		S_PYRAMID_STACK, S_PYRAMID_JUMP_STACK]
+const TIMED_STACKS := [S_PYRAMID_JUMP, S_PYRAMID_JUMP_BELL, S_PYRAMID_JUMP_CRATE, S_PYRAMID_JUMP_STACK]
 
 
 ## Стос притиснутий правим краєм до x = WALL·T (там стіна уступу, якщо ledge_h > 0).
@@ -404,25 +425,29 @@ func _stack_sim(kind: int, ledge_h: int) -> Sim:
 		bell_cell = Vector2i(WALL - 1, F - 1)
 	elif kind == S_HEAVY_BELL_HANDS:
 		bell_cell = Vector2i(-1, -1)
-	if kind in CRATE_STACKS:
+	if kind in CRATE_STACKS or kind in PROP_STACKS:
 		_put_char(g, WALL - 1, F - 1, "O") # ящик притиснутий до стіни уступу
 	var w := _make(g, bell_cell)
 	var heavy := w.players[0]
 	var light := w.players[1]
 	var right := WALL * T - 0.01
 	var bottom := float(FLOOR_Y)
-	if kind in BELL_STACKS:
+	if kind in PROP_STACKS:
+		_bell_on_crate(w)
+		right = w.bell.x + w.bell.w
+		bottom = w.bell.y
+	elif kind in BELL_STACKS:
 		right = w.bell.x + w.bell.w
 		bottom = w.bell.y
 	elif kind in CRATE_STACKS:
 		right = w.crates[0].x + w.crates[0].w
 		bottom = w.crates[0].y
 	match kind:
-		S_LIGHT, S_LIGHT_BELL, S_LIGHT_CRATE:
+		S_LIGHT, S_LIGHT_BELL, S_LIGHT_CRATE, S_LIGHT_STACK:
 			_place(heavy, 6 * T, FLOOR_Y)
 			_place(light, right - light.w, bottom)
 			_settle(w)
-		S_HEAVY, S_HEAVY_BELL, S_HEAVY_BELL_HANDS, S_HEAVY_CRATE:
+		S_HEAVY, S_HEAVY_BELL, S_HEAVY_BELL_HANDS, S_HEAVY_CRATE, S_HEAVY_STACK:
 			_place(light, 6 * T, FLOOR_Y)
 			_place(heavy, right - heavy.w, bottom)
 			_settle(w)
@@ -435,6 +460,24 @@ func _stack_sim(kind: int, ledge_h: int) -> Sim:
 			_settle(w)
 			_on_head(w, light, heavy)
 	return w
+
+
+## Кладе гирю на перший ящик (по центру, впритул правими краями не виходить: гиря вужча) і чекає, поки ляже.
+## У грі так само: важкий стрибає над ящиком і скидає гирю з-під ніг.
+func _bell_on_crate(w: Sim) -> void:
+	var c: Sim.Crate = w.crates[0]
+	var b := w.bell
+	b.holder = -1
+	b.x = c.x + (c.w - b.w) / 2
+	b.y = c.y - b.h - 0.5
+	b.vx = 0.0
+	b.vy = 0.0
+	b.prev_x = b.x
+	b.prev_y = b.y
+	b.air_top_y = b.y
+	b.on_ground = false
+	b.standing_on = -1
+	_settle(w, 5)
 
 
 ## Висота ніг стрибуна над підлогою і чи став він на уступ ledge_h.
@@ -711,7 +754,7 @@ func _throw_max_ledge(n: int) -> int:
 
 # --- 8. Батіг -----------------------------------------------------------------
 
-enum {W_STAND, W_JUMP, W_BELL, W_CARRY}
+enum {W_STAND, W_JUMP, W_BELL, W_CARRY, W_STACK}
 
 
 ## Чи влучає батіг у важкого, що висить у точці (x — лівий край, bottom — ноги) цього ж кроку.
@@ -770,10 +813,14 @@ func _whip_ledge_ok(h: int, mode: int, light_off: float, heavy_k: float, dir: Ve
 		bell_cell = Vector2i(WALL - 1, F - 1)
 	elif mode == W_CARRY:
 		bell_cell = Vector2i(-1, -1) # гиря в руках важкого
+	elif mode == W_STACK:
+		_put_char(g, WALL - 1, F - 1, "O")
 	var w := _make(g, bell_cell)
 	var heavy := w.players[0]
 	var light := w.players[1]
-	if mode == W_BELL:
+	if mode == W_STACK:
+		_bell_on_crate(w)
+	if mode == W_BELL or mode == W_STACK:
 		_place(heavy, w.bell.x + w.bell.w - heavy.w, w.bell.y)
 	else:
 		_place(heavy, WALL * T - heavy_k - heavy.w, FLOOR_Y)
@@ -798,9 +845,10 @@ func _whip_max_ledge(mode: int) -> int:
 	var dirs := [Vector2(0, 1), Vector2(-1, 1)]
 	# Перебір: важкий від самої стіни до 2 тайлів від неї, батіг униз і по діагоналі, момент — до 0.5 с
 	# після стрибка важкого. Напарника в польоті батіг не тягне, тож підстриб нічого не додає.
-	var ks: Array = [0.0] if mode == W_BELL else range(0, 9).map(func(k: int) -> float: return k * 4.0)
+	var ks: Array = [0.0] if mode == W_BELL or mode == W_STACK else range(0, 9).map(func(k: int) -> float: return k * 4.0)
 	var ts: Array = range(0, 30, 2) if mode == W_JUMP else [0]
-	for h in range(1, 20):
+	# Стос вищий за уступ 1 (≈1.9 тайла): з уступу 1 тягнути нікуди, тож починаємо з 2
+	for h in range(2 if mode == W_STACK else 1, 20):
 		var ok := false
 		for light_off in [0.0, 3.0, 6.0, 8.0]:
 			for dir in dirs:

@@ -106,5 +106,11 @@ msgstr "Гиря не там"
 msgid "room.trust.title"
 msgstr "Довіра"
 
+msgid "room.two_trips.title"
+msgstr "Два рейси"
+
+msgid "room.cannonball.title"
+msgstr "Гарматне ядро"
+
 msgid "room.sandbox.title"
 msgstr "Пісочниця"
