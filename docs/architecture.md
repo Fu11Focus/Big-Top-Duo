@@ -64,11 +64,22 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 - `Settings` (автозавантаження) вибирає мову: збережена в `user://settings.cfg`, інакше мова системи, інакше англійська. Сигнал `language_changed` оновлює HUD.
 - `tests/test_i18n.gd` стежить за повнотою перекладів і відсутністю тексту в коді.
 
+## Генератор і розв'язувач (P5, `scripts/gen/`)
+
+Офлайн-інструменти прототипу, **не викликаються з `Sim`** і не впливають на нього. Чисті `RefCounted`. Дизайн: [design/generator-p5.md](design/generator-p5.md).
+
+- `ReachTable` (`reach_table.gd`): виміряна таблиця досяжності як числа й теги виконання (`robust`/`tight`/`precision`), консервативний і дозвільний режими.
+- `PuzzleModel` (`puzzle_model.gd`): абстрактна модель кімнати з `LevelData`/карти: регіони, ребра дій, упакований стан.
+- `PuzzleSolver` (`puzzle_solver.gd`): A* за значущими кроками, статуси `solved`/`unsolvable`/`limit`/`none_within`.
+- `PuzzleMetrics` (`puzzle_metrics.gd`): метрика складності (L, R, T, V, X, C, D) і підсумковий бал.
+- `tools/gen_report.gd`: важкі прогони (розв'язки, доведення «не коротше», обходи); окремо від `tools/test.sh`.
+- Тест: `tests/test_puzzle_solver.gd`.
+
 ## Структура папок
 
 ```
 scenes/      сцени Godot (.tscn)
-scripts/     код гри
+scripts/     код гри (scripts/gen/ — генератор і розв'язувач P5)
 tests/       headless-тести (test_*.gd, extends SceneTree)
 tools/       скрипти розробки
 locale/      переклади (.po)

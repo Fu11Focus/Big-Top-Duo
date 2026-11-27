@@ -2,28 +2,64 @@ class_name PuzzleMetrics
 extends RefCounted
 ## Метрики складності розв'язку (docs/design/generator-p5.md, «Метрика складності»), пораховані на
 ## знайденому найкоротшому розв'язку абстрактної моделі:
-## L — значущі кроки; R — найбільше різних ролей одного предмета; T — хибні гілки (незворотний крок,
-## після якого цілі не досягти) і їхня глибина; V — частка незворотних помилок із видимою причиною
-## (кольорова плита чи люк); X — перехресні залежності через спільний предмет; C — місця злагодженості;
-## D — приманки (невикористані плити й предмети на один використаний).
+## L — значущі кроки (дії з ціною > 0; ціна розв'язку з довгим ритмом — cost); R — найбільше різних ролей
+## одного предмета; N — скільки різних предметів працює в розв'язку; T — хибні гілки (незворотний крок,
+## після якого цілі не досягти) і їхня глибина; V — частка хибних гілок із видимою причиною (плита «на один
+## раз» чи люк); X — перехресні залежності через спільний предмет; C — дії вдвох (синхронні дії й рух,
+## можливий лише завдяки напарнику на плиті чи в прорізі); CA — злагодженість на відстані: синхронні дії,
+## де герої не тримають один одного (предмет чи герой падає на дошку й підкидає іншого, розгойдування);
+## D — невикористані плити й видимі предмети на один використаний.
+## Бал і жорсткі умови «складної» кімнати відкалібровано на плейтестах 2–4 (таблиця в generator-p5.md).
 
 ## Ліміт станів для перевірки «гілка мертва» (повний перебір із відсівом евристикою).
 const DEAD_LIMIT := 800
 ## Ліміт станів для оцінки глибини мертвої гілки.
 const DEPTH_LIMIT := 400
-## Глибина, вище якої вважаємо «дуже глибоко» (обрізаємо).
+## Глибина, вище якої вважаємо «дуже глибоко» (обрізаємо). Має бути більша за T_MAX_OK, щоб це помітити.
 const DEPTH_CAP := 6
 
+## Ваги балу. Кожна одиниця балу — приблизно «одна річ, яку гравцям треба придумати».
+## Значущий крок: одна дія, яку треба знайти й виконати.
+const W_STEP := 1.0
+## Перехресна залежність (предмет потрібен двом підцілям): треба тримати в голові порядок.
+## Вага 1, а не 2: з одним предметом у кімнаті переплетення вимушене й видне (плейтест 4, «Два рейси»).
+const W_CROSS := 1.0
+## Кожен предмет розв'язку понад перший: питання «що куди», яке з одним предметом не постає.
+const W_EXTRA_OBJ := 1.0
+## Дія вдвох (синхронна дія чи рух завдяки напарнику): друга людина потрібна, а не лише друга пара рук.
+const W_COOP := 1.0
+
+## Жорсткі умови «складної» кімнати (P4b і генератор P5): усі разом, бал сам по собі не вирішує.
+## Щонайменше значущих кроків: P4 з 2–4 кроками всі «занадто легкі» (плейтест 2), ціль P4b 5–7.
+const HARD_MIN_STEPS := 5
+## Щонайменше перехресних залежностей: підцілі мають переплітатися, а не йти по черзі.
+const HARD_MIN_CROSS := 1
+## Щонайменше місць злагодженості на відстані: «Два рейси» v2 з одним «ага» і CA=0 — «дуже легко»
+## (плейтест 4), «Гарматне ядро» з підкиданням ящиком — «складніше й цікаво» (плейтест 3). У кооперативі
+## складність, яку не розв'яже одна голова, — момент, коли обидва діють разом, кожен на своєму місці.
+const HARD_MIN_APART := 1
+## Найглибша хибна гілка, яку ще терпимо: глибше гравці надто довго «прогресують», не знаючи про програш.
+## Це попередження, а не умова: глибоких гілок у даних калібрування ще немає (лише «Противага», де гілку
+## видно, а кімната «занадто легка»), тож поріг з плану не перевірено плейтестом.
+const T_MAX_OK := 4
+
 var L := 0
+var cost := 0
 var R := 0
+var N := 0
 var T := 0
 var T23 := 0
 var T_max := 0
 var V := 1.0
 var X := 0
 var C := 0
+var CA := 0
 var D := 0.0
 var score := 0.0
+## Чи кімната «складна» (усі жорсткі умови) і які умови не виконано (для звіту).
+var hard := false
+var hard_missing: Array[String] = []
+var warnings: Array[String] = []
 var roles := {}        # предмет → масив ролей (для звіту)
 var branches: Array[String] = []
 
@@ -33,7 +69,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	var pm := PuzzleMetrics.new()
 	var m := solver.model
 	var path := solver.path()
-	pm.L = solver.length
+	pm.cost = solver.length
 	var role_sets := {}   # предмет → {роль: true}
 	var mech_sets := {}   # предмет → {механізм: true}
 	var used_objs := {}
@@ -47,6 +83,8 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 		var flags := PuzzleModel.act_flags(a)
 		var obj := PuzzleModel.act_obj(a)
 		var aux := PuzzleModel.act_aux(a)
+		if cost > 0:
+			pm.L += 1
 		for pi in m.n_plates:
 			if m.pressed(s, -1) & (1 << pi):
 				used_plates[pi] = true
@@ -97,23 +135,38 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 					pm.C += 1
 		if flags & PuzzleModel.F_SYNC:
 			pm.C += 1
+			# Кидок і удар пузом — герої тримають один одного (комбо з уроку); решта синхронних дій —
+			# підкидання дошкою й розгойдування: кожен на своєму місці, але в одне вікно
+			if kind != PuzzleModel.A_THROW and kind != PuzzleModel.A_BUMP:
+				pm.CA += 1
 	for o: int in role_sets:
 		var rs: Dictionary = role_sets[o]
 		pm.roles[o] = rs.keys()
 		pm.R = maxi(pm.R, rs.size())
 	for o: int in mech_sets:
 		pm.X += maxi(0, (mech_sets[o] as Dictionary).size() - 1)
+	pm.N = used_objs.size()
 	var unused := 0
 	for pi in m.n_plates:
 		if not used_plates.has(pi):
 			unused += 1
 	for o in _objects(m):
-		if not used_objs.has(o):
+		# Замурована гиря невидима (LevelData.kettlebell_sealed): це «гирі немає», а не приманка
+		if not used_objs.has(o) and not (o == PuzzleModel.OBJ_BELL and m.level.kettlebell_sealed()):
 			unused += 1
 	pm.D = float(unused) / maxf(1.0, float(used_plates.size() + used_objs.size()))
 	if with_branches:
 		_branches(pm, solver, path)
-	pm.score = pm.L + 2.0 * pm.X + maxf(0.0, pm.R - 1.0) + pm.C + mini(pm.T23, 2)
+	pm.score = W_STEP * pm.L + W_CROSS * pm.X + W_EXTRA_OBJ * maxi(0, pm.N - 1) + W_COOP * pm.C
+	if pm.L < HARD_MIN_STEPS:
+		pm.hard_missing.append("L<%d" % HARD_MIN_STEPS)
+	if pm.X < HARD_MIN_CROSS:
+		pm.hard_missing.append("X<%d" % HARD_MIN_CROSS)
+	if pm.CA < HARD_MIN_APART:
+		pm.hard_missing.append("CA<%d" % HARD_MIN_APART)
+	pm.hard = pm.hard_missing.is_empty()
+	if pm.T_max > T_MAX_OK:
+		pm.warnings.append("хибна гілка глибиною %d > %d" % [pm.T_max, T_MAX_OK])
 	return pm
 
 
@@ -236,4 +289,5 @@ static func _depth(m: PuzzleModel, st: PackedInt32Array) -> int:
 
 
 func summary() -> String:
-	return "L=%d R=%d T=%d(2–3: %d, max %d) V=%.2f X=%d C=%d D=%.2f бал=%.1f" % [L, R, T, T23, T_max, V, X, C, D, score]
+	return "L=%d R=%d N=%d T=%d(2–3: %d, max %d) V=%.2f X=%d C=%d CA=%d D=%.2f бал=%.1f %s" % [L, R, N, T, T23, T_max,
+			V, X, C, CA, D, score, "складна" if hard else "не складна (%s)" % ", ".join(hard_missing)]

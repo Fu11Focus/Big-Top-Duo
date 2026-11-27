@@ -40,6 +40,8 @@ const TIME_MS := 500
 const TIME_P4B_MS := 6000
 ## Ліміт станів для «не розв'язується» (повний перебір із відсівом евристикою).
 const LIMIT := 60000
+## «Помітно нижче» в калібруванні метрики: різниця балів, більша за один зайвий крок чи одну дію вдвох.
+const SCORE_GAP := 3.0
 
 var failures := 0
 var _cons := {}   # назва кімнати → PuzzleSolver (консервативний розв'язок)
@@ -255,22 +257,36 @@ func _test_permissive_not_shorter() -> void:
 
 # --- Метрика --------------------------------------------------------------------
 
-## Кожна кімната P4 має менший бал, ніж кожна P4b. Друкуємо всі 13 для порівняння з оцінками осей.
+## Калібрування метрики на плейтестах (docs/design/generator-p5.md, «Метрика складності»): уроки й P4 —
+## «занадто легко» (плейтест 2), «Два рейси» v2 — «дуже легко» (плейтест 4), «Гарматне ядро» — «складніше
+## й цікаво» (плейтест 3). Порядок балів: уроки й P4 < «Два рейси» < «Гарматне ядро», і «Ядро» помітно вище
+## (на SCORE_GAP). Жорсткі умови «складної» кімнати виконує лише «Ядро». Друкуємо всі 13 кімнат.
 func _test_metrics() -> void:
 	print("\n## Метрика")
-	var scores := {}
+	var ms := {}
 	for i in Rooms.count():
 		var title := Rooms.title_key(i)
 		var s: PuzzleSolver = _cons[title]
-		var heavy := P4B.has(title)
-		var m := PuzzleMetrics.compute(s, not heavy)
-		scores[title] = m.score
-		print("  %-26s %s%s" % [title, m.summary(), "" if not heavy else " (T не рахуємо: довго)"])
+		var m := PuzzleMetrics.compute(s)
+		ms[title] = m
+		print("  %-26s %s" % [title, m.summary()])
 		for b in m.branches:
 			print("      хибна гілка: ", b)
-	for p4: String in P4:
-		for p4b: String in P4B:
-			_check(float(scores[p4]) < float(scores[p4b]), "бал %s (%.1f) < %s (%.1f)" % [p4, scores[p4], p4b, scores[p4b]])
+		for wrn in m.warnings:
+			print("      увага: ", wrn)
+	var tt: PuzzleMetrics = ms["room.two_trips.title"]
+	var cb: PuzzleMetrics = ms["room.cannonball.title"]
+	for title: String in ms:
+		if P4B.has(title):
+			continue
+		var m: PuzzleMetrics = ms[title]
+		_check(m.score < tt.score, "бал %s (%.1f) < «Два рейси» (%.1f)" % [title, m.score, tt.score])
+		_check(m.score + SCORE_GAP <= cb.score, "бал %s (%.1f) помітно < «Гарматне ядро» (%.1f)" % [title, m.score, cb.score])
+		_check(not m.hard, "%s не складна (%s)" % [title, ", ".join(m.hard_missing)])
+	_check(tt.score + SCORE_GAP <= cb.score, "бал «Два рейси» (%.1f) помітно < «Гарматне ядро» (%.1f)" % [tt.score, cb.score])
+	_check(not tt.hard and tt.hard_missing.has("CA<%d" % PuzzleMetrics.HARD_MIN_APART),
+			"«Два рейси» не складна: немає злагодженості на відстані (%s)" % ", ".join(tt.hard_missing))
+	_check(cb.hard, "«Гарматне ядро» складна (L=%d X=%d CA=%d)" % [cb.L, cb.X, cb.CA])
 
 
 ## Евристика A* — нижня межа: на кожному стані знайденого розв'язку h ≤ решти ціни (інакше пошук міг би пропустити

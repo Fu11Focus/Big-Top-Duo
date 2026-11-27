@@ -205,6 +205,21 @@ func door_at(tx: int, ty: int) -> bool:
 	return tiles[ty * width + tx] == DOOR
 
 
+## Гиря замурована: W оточений із 4 боків твердими тайлами (не дверима, що відчиняються, і не афішами,
+## що рвуться). Так записують кімнату «без гирі»: Sim без W дає гирю в руки важкому. Замуровану гирю
+## ніхто не дістане, тож рендер її не малює (видима недосяжна гиря — хибна приманка, плейтест 4,
+## docs/design/puzzles-p4b.md), а метрика P5 не рахує її приманкою.
+func kettlebell_sealed() -> bool:
+	var c := kettlebell_cell
+	if c.x < 0:
+		return false
+	for v: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var n := c + v
+		if not solid_at(n.x, n.y) or door_at(n.x, n.y) or poster_at(n.x, n.y):
+			return false
+	return true
+
+
 ## Зачиняє (тверді тайли DOOR) чи відчиняє (порожні) двері з індексом i. Викликає лише Sim.
 func set_door(i: int, closed: bool) -> void:
 	var d: Dictionary = doors[i]

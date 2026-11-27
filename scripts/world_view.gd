@@ -123,6 +123,8 @@ var _dash_lines: Array[Dictionary] = []
 ## Риг важкого (null — малюємо тимчасову фігурку) і шар поверх героїв.
 var _heavy_rig: HeavyRig
 var _front: FrontLayer
+## Клітинка замурованої гирі (LevelData.kettlebell_sealed; -1, -1 — немає): малюємо її як стіну, гирю не малюємо.
+var _sealed_bell := Vector2i(-1, -1)
 
 
 ## Шар поверх героїв: малює те, що має перекривати риг важкого (WorldView малює під ним).
@@ -175,6 +177,8 @@ func reset() -> void:
 		_crate_squash_vel.append(Vector2.ZERO)
 	if _heavy_rig != null:
 		_heavy_rig.reset()
+	# Замурована гиря = кімната без гирі, Sim вимагає W: малюємо нішу стіною, гирю не малюємо
+	_sealed_bell = sim.level.kettlebell_cell if sim.level.kettlebell_sealed() else Vector2i(-1, -1)
 
 
 ## Видимий на екрані прямокутник у локальних координатах вузла (для WorldView і фону — в
@@ -378,7 +382,7 @@ func _draw() -> void:
 	_draw_exit()
 	_draw_stars()
 	_draw_crates()
-	if sim.bell.holder == -1:
+	if sim.bell.holder == -1 and _sealed_bell.x < 0:
 		_draw_bell()
 	_draw_dash_fx()
 	var rp := _rig_player()
@@ -423,13 +427,15 @@ func _draw_tiles() -> void:
 
 	for ty in range(y0, y1 + 1):
 		for tx in range(x0, x1 + 1):
-			if not level.solid_at(tx, ty) or _is_pivot(tx, ty) or level.door_at(tx, ty):
+			var sealed := Vector2i(tx, ty) == _sealed_bell
+			if not (sealed or level.solid_at(tx, ty)) or _is_pivot(tx, ty) or level.door_at(tx, ty):
 				continue
 			var pos := Vector2(tx * TILE, ty * TILE)
 			if level.poster_at(tx, ty):
 				_draw_poster(pos, ty)
 				continue
-			var exposed_top := not level.solid_at(tx, ty - 1) or level.poster_at(tx, ty - 1) \
+			var above_sealed := Vector2i(tx, ty - 1) == _sealed_bell
+			var exposed_top := not (above_sealed or level.solid_at(tx, ty - 1)) or level.poster_at(tx, ty - 1) \
 					or _is_pivot(tx, ty - 1) or level.door_at(tx, ty - 1)
 			draw_rect(Rect2(pos, Vector2(TILE, TILE)), COLOR_TILE if exposed_top else COLOR_TILE_DARK)
 			if exposed_top:

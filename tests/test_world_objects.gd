@@ -36,6 +36,7 @@ func _init() -> void:
 	_test_room_two_plates_solvable()
 	_test_room_two_plates_needs_both()
 	_test_room_two_plates_sealed()
+	_test_sealed_bell_hidden()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
@@ -792,6 +793,28 @@ func _test_room_two_plates_sealed() -> void:
 
 
 # --- Детермінізм ---------------------------------------------------------
+
+## Замурована гиря = кімната без гирі (LevelData.kettlebell_sealed, рендер ховає її з нішею): лише W, оточений
+## з 4 боків твердими тайлами, а не дверима чи афішею. Без W (гиря в руках) і з вільною W — гирю видно.
+func _test_sealed_bell_hidden() -> void:
+	var base := ["#######", "###...#", "##W####", "###12.#", "#######"]
+	var cases := [
+		[base, true, "W у суцільній масі — ховаємо"],
+		[["#######", "#.....#", "#.W...#", "#.12..#", "#######"], false, "W на підлозі — видно"],
+		[["#######", "###...#", "##WA###", "###12.#", "#######"], false, "поруч двері — видно"],
+		[["#######", "###...#", "##WP###", "###12.#", "#######"], false, "поруч афіша — видно"],
+		[["#######", "###...#", "#######", "###12.#", "#######"], false, "без W (гиря в руках) — видно"],
+	]
+	for c: Array in cases:
+		var lvl := LevelData.parse(PackedStringArray(c[0]))
+		_check((lvl.kettlebell_sealed()) == c[1], "замурована гиря: %s" % c[2])
+	for title: String in ["room.two_trips.title", "room.ticket.title"]:
+		var i := -1
+		for k in Rooms.count():
+			if Rooms.title_key(k) == title:
+				i = k
+		_check(i >= 0 and Rooms.load_room(i).kettlebell_sealed(), "%s: гиря замурована й невидима" % title)
+
 
 func _test_determinism() -> void:
 	var script := func(t: int) -> Array:

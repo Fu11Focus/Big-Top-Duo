@@ -176,7 +176,7 @@ const TICKET_DECK := 10 # рядок верху помосту h 2 (верх —
 
 
 ## Шахта під ящиком завглибшки 5 (глибше за батіг), c «на один раз», d — звичайна, шлюз D до стелі,
-## гиря замурована.
+## гирі немає (W замурована й невидима).
 func _test_ticket_structure() -> void:
 	var lvl := Rooms.load_room(_room("room.ticket.title"))
 	var c_i := _plate_index(lvl, 2)
@@ -192,12 +192,8 @@ func _test_ticket_structure() -> void:
 		for y in range(1, int(d.y0)):
 			gates_ok = gates_ok and lvl.solid_at(d.x, y)
 	_check(gates_ok, "шлюз D: дві брами, над кожною стіна до стелі")
-	var bell := lvl.kettlebell_cell
-	var sealed := true
-	for v in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
-		sealed = sealed and lvl.solid_at(bell.x + v.x, bell.y + v.y) \
-				and not lvl.door_at(bell.x + v.x, bell.y + v.y) and not lvl.poster_at(bell.x + v.x, bell.y + v.y)
-	_check(bell.x >= 0 and sealed, "гиря в закритій ніші: важкий не візьме, батіг не дістане")
+	_check(lvl.kettlebell_sealed(),
+			"гирі в кімнаті немає: W замурована з 4 боків (недосяжна, рендер її не малює)")
 	_check(lvl.exit_cells.all(func(e): return e.x > gates[1].x) and lvl.stars.all(func(s): return s.x > gates[1].x),
 			"зірка й вихід за шлюзом D")
 
@@ -721,7 +717,7 @@ const TT_LEDGE := 11  # верх уступу виходу h 5 — 11 * T
 const TT_FACE := 44   # перша колонка уступу виходу
 
 
-## Один ящик на люку B глибшому за батіг, b «на один раз»; гиря замурована; плита c упритул до ями 3 × 2
+## Один ящик на люку B глибшому за батіг, b «на один раз»; гирі немає (W замурована й невидима); плита c упритул до ями 3 × 2
 ## перед дверима C; над C стіна до стелі урівень з уступом; вихід на уступі h 5; без прірв.
 func _test_tt_structure() -> void:
 	var lvl := Rooms.load_room(_room("room.two_trips.title"))
@@ -735,11 +731,8 @@ func _test_tt_structure() -> void:
 	var hatch := lvl.doors.filter(func(d): return d.letter == 1 and d.x == crate.x)
 	_check(lvl.crate_cells.size() == 1 and hatch.size() == 1 and int(hatch[0].y0) == crate.y + 1 \
 			and int(hatch[0].h) * T > Sim.WHIP_RANGE, "один ящик, і він стоїть на люку B глибшому за батіг")
-	var bell: Vector2i = lvl.kettlebell_cell
-	var walled := bell.x >= 0
-	for dv in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		walled = walled and lvl.solid_at(bell.x + dv.x, bell.y + dv.y)
-	_check(walled, "гиря замурована в ніші: ящик нічим не підмінити")
+	_check(lvl.kettlebell_sealed(),
+			"гирі в кімнаті немає: W замурована з 4 боків (рендер не малює), ящик нічим не підмінити")
 	var door_c := lvl.doors.filter(func(d): return d.letter == 2)
 	var c_ok: bool = door_c.size() == 1 and int(door_c[0].x) == TT_DOOR and int(door_c[0].h) == 2
 	for y in range(1, int(door_c[0].y0)):
