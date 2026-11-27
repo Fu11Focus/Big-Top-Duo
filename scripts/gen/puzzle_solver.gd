@@ -6,6 +6,10 @@ extends RefCounted
 ## MAX_STATES обмежує пошук, щоб не зависати: тоді status = STATUS_LIMIT (відповіді немає).
 
 const STATUS_SOLVED := "solved"
+## Розв'язку немає в межах пошуку: без cost_bound — немає розв'язку дешевшого за MAX_COST (і ліміт станів не
+## вичерпано); з cost_bound пошук натомість повертає STATUS_NONE_WITHIN. Точна межа доведення — у proven_within.
+## Генератор: «не розв'язується» = STATUS_UNSOLVABLE, але кімнату з розв'язком довшим за MAX_COST модель теж так
+## назве (для кімнат P5 із L 5–9 це не трапляється; довші — і так поза коридором метрики).
 const STATUS_UNSOLVABLE := "unsolvable"
 const STATUS_LIMIT := "limit"
 ## Доведено, що розв'язку довжиною ≤ cost_bound немає (A*: усі стани з g + h ≤ межі розкрито).
@@ -30,6 +34,11 @@ var status := ""
 var length := -1
 var expanded := 0
 var msec := 0
+## Для STATUS_UNSOLVABLE і STATUS_NONE_WITHIN: доведено, що розв'язку ціною ≤ proven_within немає (-1 — інакше).
+var proven_within := -1
+## Скільки разів за цей пошук осідання стану в моделі вичерпало запобіжник (PuzzleModel.settle_overflows).
+## Не 0 — відповідь під сумнівом: модель могла загубити чи вигадати перехід.
+var settle_overflows := 0
 var states: Array[PackedInt32Array] = []
 var dist := PackedInt32Array()
 var parent := PackedInt32Array()
@@ -80,6 +89,15 @@ func _add(st: PackedInt32Array, d: int, par: int, a: int) -> int:
 ## stop_at_goal = false — обійти все досяжне (до ліміту), для метрик; тоді евристику не застосовуємо,
 ## окрім відсіву станів, з яких ціль недосяжна навіть у послабленні (use_h = false вимикає й це).
 func solve(stop_at_goal := true, use_h := true) -> String:
+	var so0 := model.settle_overflows
+	_search(stop_at_goal, use_h)
+	settle_overflows = model.settle_overflows - so0
+	if status == STATUS_UNSOLVABLE or status == STATUS_NONE_WITHIN:
+		proven_within = MAX_COST if cost_bound < 0 else mini(cost_bound, MAX_COST)
+	return status
+
+
+func _search(stop_at_goal: bool, use_h: bool) -> String:
 	var t0 := Time.get_ticks_msec()
 	states.clear()
 	dist.clear()
@@ -92,6 +110,8 @@ func solve(stop_at_goal := true, use_h := true) -> String:
 	_ids.clear()
 	goal_id = -1
 	expanded = 0
+	length = -1
+	proven_within = -1
 	var hval := PackedInt32Array()
 	var buckets: Array[PackedInt32Array] = []
 	buckets.resize(MAX_COST + 1)

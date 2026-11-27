@@ -99,6 +99,8 @@ const K_WHIP := 8
 const LIGHT_PUSH_MAX := 3
 ## Найбільша ширина камери між брамами одного шлюзу, клітинок (для заклинювання).
 const LOCK_GAP_MAX := 3
+## Найбільше окремих афіш у кімнаті: маска розірваних — 31 біт (стан у PackedInt32Array, ключі кешів).
+const MAX_POSTERS := 31
 ## Скільки рядків униз шукаємо приземлення від найвищої точки (вікно генерації траєкторій).
 const RISE_BELOW_MAX := 6
 
@@ -144,7 +146,6 @@ class Reach:
 	var out := false
 	## Номер досяжності в моделі (однаковий світ і старт — той самий об'єкт), для ключів кешу пар.
 	var id := 0
-	var drop_cache := {}
 	var unreached_done := false
 	var unreached := PackedInt32Array()
 
@@ -198,6 +199,17 @@ var pin: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray()]
 var scc: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
 var scc_cells: Array = [[], []]
 var scc_reps: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+## По областях (див. _build_scc_guard): двері й афіші під клітинками області, слід ребер області.
+var _scc_doors: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+var _scc_posters: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+var _scc_foot: Array = [[], []]
+var _scc_edges: Array = [[], []]
+var _scc_e_src: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+var _scc_e_dst: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+var _scc_e_fp_first: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+var _scc_e_fp: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+## Кеш _canon_parts: [тіло, область, двері, афіші, предмети у сліді] → {клітинка → представник}.
+var _canon_cache := {}
 var star_touch: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
 var exit_floor: Array[PackedByteArray] = [PackedByteArray(), PackedByteArray()]
 var exit_list: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
@@ -222,14 +234,24 @@ var body_hold := true:
 			return
 		body_hold = value
 		if _built:
-			# Інші правила дверей: досяжності й наступники рахуються заново, послаблення — теж
-			_adj_cache.clear()
-			_succ_cache.clear()
-			_pair_cache.clear()
+			# Інші правила дверей: усе, що залежить від досяжностей (і їхніх номерів), рахується заново,
+			# послаблення — теж. Кеші траєкторій і видимості (_conc_cache, _los_cache) мають повний ключ, але й
+			# їх скидаємо, щоб прогін після перемикання не залежав від історії.
+			_clear_caches()
 			_build_relaxed_doors()
 var _built := false
-## Зводити області, між якими герой ходить через предмети чи назавжди відчинені двері (менше станів).
-var dyn_merge := false
+
+
+## Скидає всі кеші пошуку, що залежать від правил дверей і досяжностей.
+func _clear_caches() -> void:
+	_adj_cache.clear()
+	_succ_cache.clear()
+	_pair_cache.clear()
+	_single_cache.clear()
+	_drop_cache.clear()
+	_conc_cache.clear()
+	_los_cache.clear()
+
 
 # Уступи й параметри режиму
 var ledge_heavy := 2
@@ -253,6 +275,16 @@ var spawn_cell := PackedInt32Array([0, 0])
 ## Статистика для звіту.
 var reach_calls := 0
 var reach_hits := 0
+## Скільки разів осідання стану не зійшлося (вичерпано запобіжник): стан лишився неосілим або гілки підкидань
+## відкинуто. Має бути 0; інакше модель могла пропустити чи вигадати перехід.
+var settle_overflows := 0
+## Скільки станів відкинуто при осіданні: предмет опинився в клітинці героя (гирю поклали на легкого, батіг чи падіння
+## опустили предмет на героя) — модель такого не описує. Раніше такі стани вичерпували запобіжник і йшли далі неосілими.
+var settle_invalid := 0
+
+## Запобіжники _settle: скільки гілок (підкидань) і скільки змін в одній гілці щонайбільше.
+const SETTLE_BRANCHES_MAX := 64
+const SETTLE_STEPS_MAX := 24
 
 
 func _init(lvl: LevelData, mode_: int, allow_precision_ := true, banned_ := 0) -> void:
@@ -337,6 +369,8 @@ func _build_grid() -> void:
 					poster_at[n] = n_posters
 					queue.append(n)
 		n_posters += 1
+	# Маска розірваних афіш — у молодших 32 бітах ключів (gen_concrete, _pair_landings) і в int32 стану
+	assert(n_posters <= MAX_POSTERS, "PuzzleModel: афіш більше за MAX_POSTERS")
 	n_plates = level.plates.size()
 	for i in n_plates:
 		var pl: Dictionary = level.plates[i]
@@ -353,6 +387,7 @@ func _build_grid() -> void:
 	all_stars = (1 << star_cell.size()) - 1
 	for i in level.seesaws.size():
 		var ss: Dictionary = level.seesaws[i]
+		assert(i < 32, "PuzzleModel: дошок більше за 32 (ключ кешу _max_drop)")
 		seesaw_row.append(int(ss.row))
 		seesaw_pivot.append(int(ss.pivot))
 		for x in range(int(ss.x0), int(ss.x0) + int(ss.len)):
@@ -751,6 +786,142 @@ func _build_scc() -> void:
 				reps.append(l[0])
 		reps.sort()
 		scc_reps[b] = reps
+		_build_scc_guard(b, t, ids, n_ids)
+
+
+## Для _canon: ребра всередині кожної статичної області і від чого вони залежать. Ребро ламається, якщо відчинили двері
+## чи розірвали афішу під клітинкою приземлення (підлоги немає) або предмет потрапив у його «слід»: клітинки підйому,
+## польоту, падіння й приземлення (там _path_blocked і _land зупинили б стрибок). Ребра з дверима чи афішами на шляху в
+## область не входять, тож інші двері й афіші ребер області не ламають.
+func _build_scc_guard(b: int, t: TrajTable, ids: PackedInt32Array, n_ids: int) -> void:
+	var dm := PackedInt32Array()
+	dm.resize(n_ids)
+	var pm := PackedInt32Array()
+	pm.resize(n_ids)
+	var foot: Array[PackedByteArray] = []
+	foot.resize(n_ids)
+	var edges: Array[PackedInt32Array] = []
+	edges.resize(n_ids)
+	for i in n_ids:
+		foot[i] = PackedByteArray()
+		foot[i].resize(N)
+		edges[i] = PackedInt32Array()
+	var e_src := PackedInt32Array()
+	var e_dst := PackedInt32Array()
+	var e_fp_first := PackedInt32Array()
+	var e_fp := PackedInt32Array()
+	var tall := 1 if b == HEAVY else 0
+	var mark := PackedInt32Array()
+	mark.resize(N)
+	mark.fill(-1)
+	for c in N:
+		var id := ids[c]
+		if id < 0:
+			continue
+		dm[id] |= f_closed[b][c]
+		pm[id] |= f_intact[b][c]
+		var fp: PackedByteArray = foot[id]
+		fp[c] = 1
+		if tall and c >= W:
+			fp[c - W] = 1
+		if t.first[c] < 0:
+			foot[id] = fp
+			continue
+		for i in range(t.first[c], t.first[c] + t.count[c]):
+			if t.tdm[i] != 0 or t.tpm[i] != 0:
+				continue
+			var l := _land(t.tx[i], t.ta[i], 0, 0, PackedInt32Array(), -1)
+			if l < 0 or l == c or ids[l] != id or t.tj[i] > _jmax(t.kind, t.tk[i], cy[c] - cy[l]):
+				continue
+			var e := e_src.size()
+			e_src.append(c)
+			e_dst.append(l)
+			e_fp_first.append(e_fp.size())
+			edges[id].append(e)
+			var x0 := cx[c]
+			var a := t.ta[i]
+			var top := maxi(a - tall, 0)
+			var cells := PackedInt32Array()
+			for y in range(top, cy[c]):
+				cells.append(y * W + x0)
+			var s := signi(t.tx[i] - x0)
+			var x := x0
+			while x != t.tx[i]:
+				x += s
+				for y in range(top, a + 1):
+					cells.append(y * W + x)
+			for y in range(top, cy[l] + 1):
+				cells.append(y * W + t.tx[i])
+			if tall and l >= W:
+				cells.append(l - W)
+			cells.append(l)
+			for q in cells:
+				if mark[q] != e:
+					mark[q] = e
+					e_fp.append(q)
+					fp[q] = 1
+		foot[id] = fp
+	e_fp_first.append(e_fp.size())
+	_scc_doors[b] = dm
+	_scc_posters[b] = pm
+	_scc_foot[b] = foot
+	_scc_edges[b] = edges
+	_scc_e_src[b] = e_src
+	_scc_e_dst[b] = e_dst
+	_scc_e_fp_first[b] = e_fp_first
+	_scc_e_fp[b] = e_fp
+
+
+## Представник кожної клітинки області sid героя b у світі, де частина її ребер зламана (open — відчинені двері, torn —
+## розірвані афіші, objs — предмети у сліді області): зв'язні туди й назад частини області лише по цілих ребрах, у кожній —
+## найменша клітинка без предмета з scc_cells (не «шпилька»), або -1. Цілі ребра є й у поточному світі, тож перенесення
+## до представника не веде крізь предмет; предмети-сходинки й відчинені двері можуть з'єднати більше — тоді лише зайві стани.
+func _canon_parts(b: int, sid: int, open: int, torn: int, objs: PackedInt32Array) -> Dictionary:
+	var key := PackedInt32Array([b, sid, open, torn])
+	key.append_array(objs)
+	var hit: Variant = _canon_cache.get(key)
+	if hit != null:
+		return hit
+	var blocked := PackedByteArray()
+	blocked.resize(N)
+	for o in objs:
+		blocked[o] = 1
+	var e_src: PackedInt32Array = _scc_e_src[b]
+	var e_dst: PackedInt32Array = _scc_e_dst[b]
+	var e_fp_first: PackedInt32Array = _scc_e_fp_first[b]
+	var e_fp: PackedInt32Array = _scc_e_fp[b]
+	var adj: Array[PackedInt32Array] = []
+	adj.resize(N)
+	for c in N:
+		adj[c] = PackedInt32Array()
+	for e in _scc_edges[b][sid]:
+		var l := e_dst[e]
+		if (f_closed[b][l] & open) != 0 or (f_intact[b][l] & torn) != 0:
+			continue
+		var ok := true
+		for k in range(e_fp_first[e], e_fp_first[e + 1]):
+			if blocked[e_fp[k]]:
+				ok = false
+				break
+		if ok:
+			adj[e_src[e]].append(l)
+	var comp := _tarjan(adj, b)
+	var rep_of := {}
+	var first := {}
+	var ids: PackedInt32Array = scc[b]
+	for c in N:
+		if ids[c] != sid:
+			continue
+		var k := comp[c]
+		if not first.has(k):
+			first[k] = -1
+		if first[k] < 0 and not pin[b][c] and not blocked[c] and not (b == HEAVY and c >= W and blocked[c - W]):
+			first[k] = c
+	for c in N:
+		if ids[c] == sid:
+			rep_of[c] = first[comp[c]]
+	_canon_cache[key] = rep_of
+	return rep_of
 
 
 ## Ітеративний Тарʼян (детермінований порядок обходу за номером клітинки).
@@ -2043,7 +2214,7 @@ func _gen_concrete_raw(kind: int, body: int, kmax: int, x0: int, y0: int, open: 
 					continue
 				if j > _jmax(kind, k, y0 - cy[l]):
 					continue
-				var key := l * 64 + pm
+				var key := (l << 32) | pm
 				if not seen.has(key):
 					seen[key] = true
 					out.append([l, pm, k])
@@ -2132,14 +2303,16 @@ func reach_in(st: PackedInt32Array, body: int, start: int, open: int) -> Reach:
 			tops_done = false
 		else:
 			break
-	# Та сама множина клітинок з іншого старту — той самий об'єкт (і порядок списку першого), щоб кеші
-	# наступників і пар спрацьовували для героя будь-де в області
+	# Та сама множина клітинок з іншого старту — той самий об'єкт, щоб кеші наступників і пар спрацьовували для героя
+	# будь-де в області. Список — за зростанням клітинок: порядок залежить лише від множини, а не від того, з якого старту
+	# її порахували вперше (інакше результат пошуку залежав би від попередніх запитів до моделі)
 	var sk := r.list.duplicate()
 	sk.sort()
 	var same: Reach = wa.by_set.get(sk)
 	if same != null:
 		wa.reach[start] = same
 		return same
+	r.list = sk
 	wa.by_set[sk] = r
 	return r
 
@@ -2219,13 +2392,18 @@ func _top_ok(st: PackedInt32Array, body: int, l: int, open: int, torn: int, objs
 func _settle(st0: PackedInt32Array, flags0: int, out: Array) -> void:
 	var work: Array = [[st0, flags0]]
 	var guard_total := 0
-	while work.size() > 0 and guard_total < 64:
+	while work.size() > 0:
+		if guard_total >= SETTLE_BRANCHES_MAX:
+			settle_overflows += 1
+			break
 		guard_total += 1
 		var item: Array = work.pop_back()
 		var st: PackedInt32Array = item[0]
 		var flags: int = item[1]
 		var branched := false
-		for guard in 24:
+		var settled := false
+		var invalid := false
+		for guard in SETTLE_STEPS_MAX:
 			var changed := false
 			var pm := pressed(st, -1)
 			var nl := st[S_LATCH] | (pm & plate_latch_mask)
@@ -2273,12 +2451,19 @@ func _settle(st0: PackedInt32Array, flags0: int, out: Array) -> void:
 				if c < 0 or hero_can_stand(st, b, c, open):
 					continue
 				var l := _land(cx[c], cy[c], open, st[S_TORN], objs_of(st), st[S_BELL])
+				if l == c or _has_obj(st, c) or (b == HEAVY and c >= W and _has_obj(st, c - W)):
+					# Предмет у клітинці героя (поклали чи впав на нього) або герой застряг: модель такого стану не
+					# описує — відкидаємо гілку, а не віддаємо неосілий стан
+					invalid = true
+					break
 				if l == OUT:
 					var p := st[1 - b]
 					st[b] = p if hero_can_stand(st, b, p, open) else spawn_cell[b]
 				elif l >= 0:
 					st[b] = l
 				changed = true
+				break
+			if invalid:
 				break
 			if changed:
 				continue
@@ -2287,9 +2472,15 @@ func _settle(st0: PackedInt32Array, flags0: int, out: Array) -> void:
 			for b in 2:
 				if st[b] >= 0:
 					st[S_STARS] |= star_touch[b][st[b]]
+			settled = true
 			break
 		if branched:
 			continue
+		if invalid:
+			settle_invalid += 1
+			continue
+		if not settled:
+			settle_overflows += 1
 		_canon(st)
 		out.append([st, flags])
 
@@ -2440,12 +2631,17 @@ func edge_outer(c: int) -> int:
 
 
 ## «Вільного» героя переносимо в представника його області (порядок клітинок — детермінований).
+## Статичні області (scc) пораховані без предметів, із зачиненими дверима й цілими афішами, тож у поточному світі
+## герой туди може й не дійти (предмет перегородив коридор, двері відчинилися під ногами). Переносимо, лише коли в
+## поточному світі жодне ребро області не зламане (_build_scc_guard): тоді вся область зв'язна туди й назад, досяжність
+## та сама — той самий стан. Інакше — до представника частини області, зв'язної туди й назад по цілих ребрах
+## (_canon_parts), а якщо в ній немає вільної клітинки — герой лишається, де стоїть.
 func _canon(st: PackedInt32Array) -> void:
 	for b in 2:
 		var c := st[b]
 		if c >= 0 and edge_at[c] >= 0:
 			var o := edge_outer(c)
-			if not _has_obj(st, o) and not (b == HEAVY and _has_obj(st, o - W)):
+			if o != c and _edge_walk(st, b, c, o):
 				st[b] = o
 			continue
 		if c >= 0 and lock_cell[c]:
@@ -2455,28 +2651,60 @@ func _canon(st: PackedInt32Array) -> void:
 			continue
 		if not floor_ok[b][c]:
 			continue
-		var lst: PackedInt32Array = scc_cells[b][scc[b][c]]
-		for q in lst:
-			if not _has_obj(st, q) and not (b == HEAVY and _has_obj(st, q - W)):
-				st[b] = q
-				break
-		# Області, між якими герой зараз ходить туди й назад (через ящик, відчинені двері), — одна позиція
-		# (лише через двері, відчинені назавжди: інакше губимо, з якого боку герой, коли двері зачиняться)
-		if not dyn_merge:
+		var sid := scc[b][c]
+		var lst: PackedInt32Array = scc_cells[b][sid]
+		if lst.is_empty():
 			continue
-		c = st[b]
-		var perm_open := open_for(st, b) & _latched_open(st)
-		var r := reach_in(st, b, c, perm_open)
-		for q in scc_reps[b]:
-			if q >= c:
-				break
-			if not r.vis[q]:
-				continue
-			var s2 := st.duplicate()
-			s2[b] = q
-			if reach_in(s2, b, q, perm_open).vis[c]:
-				st[b] = q
-				break
+		# Що в поточному світі може зламати ребра області: предмети в її сліді, відчинені двері й розірвані афіші під нею
+		var fp: PackedByteArray = _scc_foot[b][sid]
+		var objs := PackedInt32Array()
+		if st[S_BELL] >= 0 and fp[st[S_BELL]]:
+			objs.append(st[S_BELL])
+		for i in n_crates:
+			if st[S_CRATES + i] >= 0 and fp[st[S_CRATES + i]]:
+				objs.append(st[S_CRATES + i])
+		var torn := st[S_TORN] & _scc_posters[b][sid]
+		var open := open_for(st, b) & _scc_doors[b][sid] if _scc_doors[b][sid] != 0 else 0
+		if objs.is_empty() and torn == 0 and open == 0:
+			st[b] = lst[0]   # нічого не зламано — уся область зв'язна, як у статиці
+			continue
+		var q: int = _canon_parts(b, sid, open, torn, objs).get(c, -1)
+		if q >= 0:
+			st[b] = q
+
+
+## Герой переходить краєм дошки з c у o (той самий край, той самий ряд) і назад: між ними (й над ними для важкого)
+## немає предметів — просто йде, інакше перевіряємо досяжністю.
+func _edge_walk(st: PackedInt32Array, b: int, c: int, o: int) -> bool:
+	var s := signi(o - c)
+	var x := c
+	while x != o:
+		x += s
+		if _has_obj(st, x) or (b == HEAVY and _has_obj(st, x - W)):
+			return _mutual(st, b, c, o) and not _has_obj(st, o) and not (b == HEAVY and _has_obj(st, o - W))
+	return true
+
+
+## Герой body ходить між клітинками a і q туди й назад у світі стану st (двері — як для нього зараз).
+func _mutual(st: PackedInt32Array, b: int, a: int, q: int) -> bool:
+	var sa := st.duplicate()
+	sa[b] = a
+	if not reach_in(sa, b, a, open_for(sa, b)).vis[q]:
+		return false
+	var sq := st.duplicate()
+	sq[b] = q
+	return reach_in(sq, b, q, open_for(sq, b)).vis[a] == 1
+
+
+## Стан без предметів і без напарника (для досяжності героя b у світі, який не зміниться, хоч би що зробив
+## напарник з предметами).
+func _bare_world(st: PackedInt32Array, b: int) -> PackedInt32Array:
+	var s0 := st.duplicate()
+	s0[S_BELL] = NONE
+	for i in n_crates:
+		s0[S_CRATES + i] = NONE
+	s0[1 - b] = NONE
+	return s0
 
 
 func settle_new(st: PackedInt32Array, flags: int) -> Array:
@@ -2497,11 +2725,11 @@ func is_goal(st: PackedInt32Array) -> bool:
 				continue
 			var s2 := st.duplicate()
 			s2[first] = e
+			# Не лише перша клітинка виходу: інша може бути плитою чи прорізом і відчинити двері напарнику
 			var r2 := reach_of(s2, 1 - first)
 			for e2 in exit_list[1 - first]:
 				if r2.vis[e2]:
 					return true
-			break
 	return false
 
 
@@ -2622,7 +2850,8 @@ func _combos(st: PackedInt32Array, rh: Reach, rl: Reach) -> Array:
 		return [[rh, rl]]
 	var hi := reach_indep(st, HEAVY)
 	var li := reach_indep(st, LIGHT)
-	return [[rh, single(st[S_LIGHT])], [single(st[S_HEAVY]), rl], [hi, li]]
+	# Третій елемент — «незалежна» пара: кожен рахує двері без напарника (див. _succ_drop_launch)
+	return [[rh, single(st[S_LIGHT])], [single(st[S_HEAVY]), rl], [hi, li, true]]
 
 
 func reach_indep(st: PackedInt32Array, body: int) -> Reach:
@@ -2677,6 +2906,10 @@ func _obj_into_doorway(pre: PackedInt32Array, post: PackedInt32Array) -> bool:
 func _succ_moves(st: PackedInt32Array, b: int, r: Reach, out: Array) -> void:
 	var seen_scc := {}
 	var stars := st[S_STARS]
+	# Двері, відчинені назавжди (вони завжди й серед open_for), і світ без предметів — для «звідти можна повернутися»
+	var latched := -1
+	var bare := PackedInt32Array()
+	var r0: Reach = null
 	for c in r.list:
 		if c == st[b]:
 			continue
@@ -2689,10 +2922,16 @@ func _succ_moves(st: PackedInt32Array, b: int, r: Reach, out: Array) -> void:
 			kind = A_STAR
 		elif scc[b][c] >= 0 and floor_ok[b][c] and not pin[b][c] and not lock_cell[c] and not seen_scc.has(scc[b][c]):
 			seen_scc[scc[b][c]] = true
-			# Звідти можна повернутися — та сама позиція (досяжність однакова)
-			var s1 := st.duplicate()
-			s1[b] = c
-			target = not reach_in(s1, b, c, open_for(s1, b) & _latched_open(s1)).vis[st[b]]
+			# Звідти можна повернутися — та сама позиція (досяжність однакова). Але лише якщо так буде й далі:
+			# двері — тільки відчинені назавжди, а туди й назад — і з предметами, і без них. Інакше перехід окремий:
+			# напарник може забрати предмет-сходинку (чи поставити предмет-перепону), і тоді важливо, з якого боку герой.
+			# (Досяжність залежить від світу й старту, а не від клітинки героя в стані.)
+			if latched < 0:
+				latched = _latched_open(st)
+				bare = _bare_world(st, b)
+				r0 = reach_in(bare, b, st[b], latched)
+			target = not reach_in(st, b, c, latched).vis[st[b]] or not r0.vis[c] \
+					or not reach_in(bare, b, c, latched).vis[st[b]]
 		if not target:
 			continue
 		var s2 := st.duplicate()
@@ -3199,9 +3438,13 @@ func _can_mount(r: Reach, c: int, body: int) -> bool:
 ## Результат: [[опора, приземлення, розірвані афіші], ...].
 func _pair_landings(st: PackedInt32Array, kind: int, base_r: Reach, new_r: Reach, base_body: int,
 		mount_r: Reach, zone_only: bool) -> Array:
-	var key := kind | (base_r.id << 3) | (new_r.id << 23) | (mount_r.id << 43)
-	if _pair_cache.has(key):
-		return _pair_cache[key]
+	# Ключ: досяжності (номери не повторюються; досяжність new_r — це й афіші та предмети стану) і зафіксовані плити
+	# (від них залежать двері в світі польоту). Масив, а не упаковане число: номерів досяжностей буває понад 2^20.
+	var key := PackedInt32Array([kind, base_r.id, new_r.id, mount_r.id, st[S_LATCH], st[S_TORN], st[S_BELL]])
+	key.append_array(st.slice(S_CRATES))
+	var hit: Variant = _pair_cache.get(key)
+	if hit != null:
+		return hit
 	var t: TrajTable = tables[kind]
 	var fly_body := t.body
 	var torn := st[S_TORN]
@@ -3255,7 +3498,7 @@ func _pair_landings(st: PackedInt32Array, kind: int, base_r: Reach, new_r: Reach
 					continue
 				if new_r.vis[l] and pm == 0:
 					continue
-				var k2 := a * N * 8 + l * 8 + mini(pm, 7)
+				var k2 := ((a * N + l) << 32) | pm
 				if seen.has(k2):
 					continue
 				seen[k2] = true
@@ -3275,7 +3518,7 @@ func _pair_landings(st: PackedInt32Array, kind: int, base_r: Reach, new_r: Reach
 				var l: int = r2[0]
 				if l < 0 or (new_r.vis[l] and r2[1] == 0):
 					continue
-				var k2 := a * N * 8 + l * 8 + mini(int(r2[1]), 7)
+				var k2 := ((a * N + l) << 32) | int(r2[1])
 				if seen.has(k2):
 					continue
 				seen[k2] = true
@@ -3298,7 +3541,7 @@ func _succ_pair(st: PackedInt32Array, combos: Array, kind: int, base_body: int, 
 			mount_r = cmb[HEAVY]
 		for p: Array in _pair_landings(st, kind, base_r, new_r, LIGHT if kind == K_BUMP_GROUND else base_body,
 				mount_r, zone_only):
-			var key := int(p[0]) * N * 8 + int(p[1]) * 8 + mini(int(p[2]), 7)
+			var key := ((int(p[0]) * N + int(p[1])) << 32) | int(p[2])
 			if seen.has(key):
 				continue
 			seen[key] = true
@@ -3330,14 +3573,18 @@ func _succ_bump(st: PackedInt32Array, combos: Array, _rh: Reach, rl: Reach, out:
 	_succ_pair(st, combos, K_BUMP_HEAD, HEAVY, rl, false, A_BUMP, HEAVY, F_PRECISION | F_SYNC, out)
 
 
-## Найбільше падіння героя (тайли) на піднятий край side дошки i з будь-якої клітинки досяжності r.
-func _max_drop(st: PackedInt32Array, body: int, r: Reach, i: int, side: int) -> Array:
+## Найбільше падіння героя (тайли) на піднятий край side дошки i з будь-якої клітинки досяжності r у світі
+## (двері open, афіші й предмети стану st). Кеш — за всім, від чого залежить відповідь: dc — кеш світу афіш і
+## предметів (_drop_world), у ньому ключ — список клітинок (r.id), край, тіло й двері. Світ обов'язково в ключі:
+## single() — спільний об'єкт для всіх світів.
+func _max_drop(st: PackedInt32Array, body: int, r: Reach, i: int, side: int, open: int, dc: Dictionary) -> Array:
 	var key := i * 2 + side
-	if r.drop_cache.has(key):
-		return r.drop_cache[key]
-	var t: TrajTable = tables[K_HEAVY if body == HEAVY else K_LIGHT]
-	var open := open_for(st, body)
 	var torn := st[S_TORN]
+	var ck := ((r.id * 128 + key * 2 + body) << 32) | open
+	var hit: Variant = dc.get(ck)
+	if hit != null:
+		return hit
+	var t: TrajTable = tables[K_HEAVY if body == HEAVY else K_LIGHT]
 	var objs := objs_of(st)
 	var best := -1.0
 	var best_cell := -1
@@ -3360,8 +3607,22 @@ func _max_drop(st: PackedInt32Array, body: int, r: Reach, i: int, side: int) -> 
 				best = fall
 				best_cell = l
 	var res := [best, best_cell]
-	r.drop_cache[key] = res
+	dc[ck] = res
 	return res
+
+
+## Кеш _max_drop: [афіші, гиря, ящики] → {ключ досяжності, краю, тіла й дверей → [падіння, клітинка]}.
+var _drop_cache := {}
+
+
+func _drop_world(st: PackedInt32Array) -> Dictionary:
+	var wk := PackedInt32Array([st[S_TORN], st[S_BELL]])
+	wk.append_array(st.slice(S_CRATES))
+	var dc: Variant = _drop_cache.get(wk)
+	if dc == null:
+		dc = {}
+		_drop_cache[wk] = dc
+	return dc
 
 
 ## Герой падає на піднятий край, напарник на нижньому краю злітає.
@@ -3369,6 +3630,16 @@ func _succ_drop_launch(st: PackedInt32Array, combos: Array, out: Array) -> void:
 	var objs := objs_of(st)
 	var seen := {}
 	var full: Array = [reach_of(st, HEAVY), reach_of(st, LIGHT)]
+	var dc := _drop_world(st)
+	# Двері для того, хто падає, — у тому самому світі, у якому рахували його досяжність: у «незалежній» парі
+	# напарник нічого не тримає (reach_indep, open_ind), інакше стоїть, де стоїть
+	var open_now := PackedInt32Array([open_for(st, HEAVY), open_for(st, LIGHT)])
+	var open_ind := PackedInt32Array([0, 0])
+	if combos.size() > 2:
+		for d in 2:
+			var sd := st.duplicate()
+			sd[1 - d] = NONE
+			open_ind[d] = open_for(sd, d)
 	for i in seesaw_row.size():
 		var down := (st[S_TILT] >> i) & 1
 		var up := 1 - down
@@ -3383,7 +3654,8 @@ func _succ_drop_launch(st: PackedInt32Array, combos: Array, out: Array) -> void:
 				var flier := 1 - dropper
 				var rd: Reach = cmb[dropper]
 				var rf: Reach = cmb[flier]
-				var drop: Array = _max_drop(st, dropper, rd, i, up)
+				var drop: Array = _max_drop(st, dropper, rd, i, up,
+						open_ind[dropper] if cmb.size() > 2 else open_now[dropper], dc)
 				if float(drop[0]) < 1.0:
 					continue
 				var h := ReachTable.hero_drop_height(float(drop[0]), dropper == HEAVY)

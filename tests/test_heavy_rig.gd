@@ -68,6 +68,9 @@ func _init() -> void:
 	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_FREE, "руки вільні")
 	q.standing_on = p.id
 	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_CARRY, "легкий на голові — руки страхують")
+	p.grip_rope = 0
+	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_ROPE, "тримає канат (v2) — руки вперед, відхилився назад")
+	p.grip_rope = -1
 	sim.bell.holder = p.id
 	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_BELL, "гиря в руках")
 	p.aiming = true

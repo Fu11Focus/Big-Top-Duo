@@ -172,6 +172,28 @@ const CRATE_PUSH_SHARE_LIGHT := PUSH_SHARE_HEAVY # легкий ледь зсу�
 ## Плити-кнопки: тіло натискає плиту, коли стоїть ногами в її клітинці й заходить на неї хоча б на
 ## стільки (чверть тайла) — щоб плита не спрацьовувала від самого краєчка.
 const PLATE_MIN_OVERLAP := 4.0
+const PLATE_WEIGHT := 1.0       # звичайну плиту тисне будь-хто: легкий (вага 1), важкий, ящик
+const HEAVY_PLATE_WEIGHT := 2.0 # важку плиту (v2) тисне лише вага від 2: важкий чи ящик; легкий сам — ні
+## Крихка полиця (v2, design/mechanics-v2.md 4.2, варіант N=1): тримає вагу 1 (легкого), ламається
+## миттєво й назавжди від ваги 2: важкий, ящик, піраміда, легкий на ящику. Вага передається крізь стос.
+const FRAGILE_BREAK_WEIGHT := 2.0
+## Ліфт-противага (v2, design/mechanics-v2.md 4.1): дві платформи на одному тросі. Важча сторона (вага крізь
+## стос: піраміда 3, легкий на ящику 3) їде вниз, легша вгору; рівні ваги (і порожні платформи) — до
+## положення рівноваги, як на карті. Хід — LevelData.LIFT_REACH тайлів угору й униз від рівноваги.
+const LIFT_SPEED := 32.0 # швидкість платформи: 2 тайли/с — від рівноваги до краю за 1 с, весь хід (4) за 2 с
+const LIFT_THICK := 4.0  # товщина платформи: чверть тайла, під нею можна стояти, якщо вистачає місця
+## Канат із натягом (v2, design/mechanics-v2.md 5.1): поки хтось стоїть у зоні T і тримає X, канат натягнутий
+## його вагою. Натягнутий канат — підлога згори (знизу й збоку проходиш) лише для легкого. Відпустили —
+## канат одразу провисає, і легкий падає (лише звичайний coyote дає мить відстрибнути).
+const ROPE_TENSION_WEIGHT := 2.0 # натяг дає вага від 2: важкий натягує, легкий сам собі — ні (лише наполовину)
+## Натягнутий канат тримає вагу до 1 (крізь стос): лише легкого. Важкий, ящик, легкий з ящиком на голові
+## провалюються: канат під ними провисає до дна.
+const ROPE_CARRY_WEIGHT := 1.0
+## Правила v2 (ADR-0010): батіг чіпляється лише за кільця й підтягує легкого до кільця.
+const RING_SIZE := 6.0  # рамка кільця для влучання батогом (в одиницях, по центру клітинки), плюс WHIP_HIT_PAD
+const RING_GRIP := 2.0  # наприкінці підтягування голова легкого на стільки одиниць нижче центру кільця
+## Позначка «гирі немає» (правила v2) у Kettlebell.holder: не в руках (≥ 0) і не на рівні (-1).
+const BELL_ABSENT := -2
 
 const EMPTY_INPUT := {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false,
 		"ability": false, "aim_digital": false, "dash": false}
@@ -205,7 +227,8 @@ class Body:
 		return pull_n > 0
 
 
-## Гиря важкого. Одна на рівні; holder — хто несе (лише важкий) або -1.
+## Гиря важкого. Одна на рівні; holder — хто несе (лише важкий), -1 — лежить на рівні,
+## BELL_ABSENT — гирі немає (правила v2).
 class Kettlebell extends Body:
 	var holder := -1
 
@@ -265,6 +288,9 @@ class Player extends Body:
 	                             # завершальний (гасить швидкість); 0 — не ривок. Більше за DASH_STEPS — ще завмирання
 	var dash_dir := 1
 	var dash_fall := false       # ривок почато на спуску: падіння триває, ривок лише штовхає вбік
+	var ring_pull := -1          # v2: батіг підтягує легкого до цього кільця (індекс level.rings), або -1
+	var grip_rope := -1          # v2: тримає X у зоні T цього каната (індекс level.ropes), або -1
+	var on_rope := -1            # v2: стоїть на цьому канаті (індекс level.ropes), або -1
 
 	## Чи летить ривком саме зараз (для рендеру).
 	func dashing() -> bool:
@@ -282,7 +308,8 @@ class Player extends Body:
 				seesaw_launch_from,
 				prev_ability, whip_cd, whip_aiming, whip_aim, whip_hold, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
-				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate]
+				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate, ring_pull,
+				grip_rope, on_rope]
 
 
 var level: LevelData
@@ -292,7 +319,13 @@ var players: Array[Player] = []
 ## |"seesaw"|"seesaw_timed"|"seesaw_miss"|"poster_broken"|"star"|"exit_open"|"room_complete"
 ## |"kettlebell_place"|"kettlebell_drop"|"kettlebell_blocked"|"kettlebell_pickup"
 ## |"plate_down"|"plate_up"|"plate_latch"|"door_open"|"door_close"|"crate_land"|"crate_return"
-## |"dash" (натиснув ривок)|"dash_go" (легкий рушає: після завмирання чи одразу на спуску)|...,
+## |"dash" (натиснув ривок)|"dash_go" (легкий рушає: після завмирання чи одразу на спуску)
+## |"fragile_crack" (на цілу полицю вперше стала вага)|"fragile_break" (полиця зламалась)
+## |"lift_start" / "lift_stop" (ліфт рушив / став; riders — id героїв на ньому, blocked — став не на краю)
+## |"lift_push" (ліфт виштовхнув когось зі шляху)
+## |"rope_grip" / "rope_release" (взявся за канат у зоні T / відпустив; index — канат)
+## |"rope_taut" (канат натягнувся; id — хто тримає) / "rope_slack" (провис; id — хто тримав, riders — id тих,
+## хто стояв на канаті)|...,
 ## "id": int, ... }]. Подіям об'єктів світу id — герой, що натиснув плиту, або -1.
 ## Рендер і вібрація читають їх, але не змінюють стан.
 var events: Array[Dictionary] = []
@@ -314,6 +347,24 @@ var crates: Array[Crate] = []
 var plate_down: Array[bool] = []    # плита натиснута (зокрема зафіксована «на один раз»)
 var plate_latched: Array[bool] = [] # плита «на один раз» уже спрацювала — натиснута назавжди
 var door_open: Array[bool] = []
+## Крихкі полиці (v2) за індексом level.fragiles. broken — зламана назавжди (тайли вже порожні);
+## cracked — на ній уже хтось стояв: тріщини видно й далі; load — вага на ній наприкінці кроку.
+var fragile_broken: Array[bool] = []
+var fragile_cracked: Array[bool] = []
+var fragile_load: Array[float] = []
+## Ліфти-противаги (v2) за індексом level.lifts. offset — на скільки одиниць платформа u нижче за своє
+## місце на карті (v — на стільки ж вище): від -LIFT_REACH до +LIFT_REACH тайлів, 0 — рівновага.
+## move — куди їхала u за останній крок: 1 — униз, -1 — угору, 0 — стоїть (рушила/стала — події).
+## load — вага на платформах наприкінці кроку: [u0, v0, u1, v1, ...]. prev — offset на початку кроку
+## (для інтерполяції рендеру).
+var lift_offset: Array[float] = []
+var lift_move: Array[int] = []
+var lift_load: Array[float] = []
+var lift_prev: Array[float] = []
+## Канати (v2) за індексом level.ropes. tension — вага того, хто тримає канат у зоні T (0 — ніхто, 1 — легкий,
+## 2 — важкий); taut — натягнутий (tension ≥ ROPE_TENSION_WEIGHT): лише тоді тримає легкого.
+var rope_tension: Array[float] = []
+var rope_taut: Array[bool] = []
 
 
 func _init(lvl: LevelData) -> void:
@@ -336,7 +387,12 @@ func _init(lvl: LevelData) -> void:
 		seesaw_down.append(0)
 	bell.w = KETTLEBELL_SIZE
 	bell.h = KETTLEBELL_SIZE
-	if lvl.kettlebell_cell.x >= 0:
+	if lvl.is_v2():
+		# Правила v2: гирі немає ні в руках, ні на рівні. Стоїть далеко за межами карти й ніде не діє
+		bell.holder = BELL_ABSENT
+		bell.x = -10.0 * TILE
+		bell.y = -10.0 * TILE
+	elif lvl.kettlebell_cell.x >= 0:
 		var c := lvl.kettlebell_cell
 		bell.x = c.x * TILE + (TILE - bell.w) / 2
 		bell.y = (c.y + 1) * TILE - bell.h
@@ -362,11 +418,25 @@ func _init(lvl: LevelData) -> void:
 		plate_latched.append(false)
 	for i in lvl.doors.size():
 		door_open.append(false)
+	for i in lvl.fragiles.size():
+		fragile_broken.append(false)
+		fragile_cracked.append(false)
+		fragile_load.append(0.0)
+	for i in lvl.lifts.size():
+		lift_offset.append(0.0)
+		lift_move.append(0)
+		lift_load.append_array([0.0, 0.0])
+		lift_prev.append(0.0)
+	for i in lvl.ropes.size():
+		rope_tension.append(0.0)
+		rope_taut.append(false)
 
 
 ## Стан об'єктів світу для знімків детермінізму (тайли дверей — у level.tiles).
 func world_state() -> Array:
-	return [crates.map(func(c: Crate) -> Array: return c.to_array()), plate_down, plate_latched, door_open]
+	return [crates.map(func(c: Crate) -> Array: return c.to_array()), plate_down, plate_latched, door_open,
+			fragile_broken, fragile_cracked, fragile_load, lift_offset, lift_move, lift_load,
+			rope_tension, rope_taut]
 
 
 func body_of(p: Player) -> Dictionary:
@@ -390,6 +460,8 @@ func step(inputs: Array) -> void:
 		c.prev_x = c.x
 		c.prev_y = c.y
 		c.moved_x = 0.0
+	for i in lift_offset.size():
+		lift_prev[i] = lift_offset[i]
 	for p in players:
 		var inp: Dictionary = inputs[p.id] if p.id < inputs.size() else EMPTY_INPUT
 		_apply_input(p, inp)
@@ -398,6 +470,8 @@ func step(inputs: Array) -> void:
 	_apply_bumps()
 	_apply_actions()
 	_apply_abilities()
+	# Натяг канатів — до руху: усі герої цього кроку бачать той самий канат, незалежно від порядку
+	_update_ropes()
 	# Ящики й гиря рухаються раніше за героїв: скинута в повітрі гиря встигає відлетіти з-під ніг важкого
 	_move_crates()
 	_move_bell()
@@ -412,6 +486,8 @@ func step(inputs: Array) -> void:
 	_crates_follow()
 	_check_bell_fall()
 	_check_crates_fall()
+	_update_fragiles()
+	_update_lifts()
 	_update_plates_and_doors()
 	_check_goals()
 	tick += 1
@@ -455,6 +531,11 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	# Легкий цілиться батогом (і в кроці удару): стоїть, стік лише повертає приціл, стрибка немає
 	if p.whip_aiming or p.whip_fire:
 		move = 0.0
+	# Тримає канат (v2): стоїть на місці, без стрибка й удару. Відпустив X — рухається вже в цьому кроці
+	var gripping := p.grip_rope != -1 and action
+	if gripping:
+		move = 0.0
+		p.wants_bump = false
 	# Легкий у руках: рухатися не може, стрибок — вирватися
 	if p.held_by != -1:
 		if jump and not p.prev_jump:
@@ -482,7 +563,8 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 
 	# Стрибок: coyote time + буфер натискання + змінна висота
 	# Під час прицілу клавіша стрибка (W/↑) — це «вгору», стрибка немає
-	var pressed := jump and not p.prev_jump and not p.aiming and not p.whip_aiming and not p.whip_fire
+	var pressed := jump and not p.prev_jump and not p.aiming and not p.whip_aiming and not p.whip_fire \
+			and not gripping
 	var released := not jump and p.prev_jump
 	p.prev_jump = jump
 	# Coyote дає лише тверда опора: земля або напарник, що сам стоїть. Поки напарник у повітрі,
@@ -718,7 +800,8 @@ func _apply_abilities() -> void:
 			if p.whip_fire:
 				_whip(p)
 			continue
-		if not p.wants_ability or p.aiming or p.held_by != -1:
+		# Правила v2: гирі немає, Y важкого в резерві
+		if not p.wants_ability or p.aiming or p.held_by != -1 or level.is_v2():
 			continue
 		_kettlebell_action(p)
 
@@ -880,6 +963,8 @@ func _bell_land_on_players(prev_bottom: float) -> void:
 
 ## Після руху героїв: гиря в руках іде за важким, гиря на голові — за тим, на кому стоїть.
 func _bell_follow() -> void:
+	if bell.holder == BELL_ABSENT:
+		return
 	if bell.holder != -1:
 		_carry_bell(players[bell.holder])
 		return
@@ -1030,12 +1115,15 @@ func _whip(p: Player) -> void:
 	var from := _whip_origin(p, dir)
 	var hit := _whip_trace(p, from, dir)
 	var target: Body = hit.target
-	events.append({"type": "whip", "id": p.id, "hit": target != null,
+	var ring: int = hit.ring
+	events.append({"type": "whip", "id": p.id, "hit": target != null or ring != -1,
 			"target": (target as Player).id if target is Player else -1,
 			"kettlebell": target == bell, "crate": crates.find(target) if target is Crate else -1,
-			"from": from, "to": hit.to, "dir": dir})
+			"ring": ring, "from": from, "to": hit.to, "dir": dir})
 	if target != null:
 		_start_pull(p, target)
+	elif ring != -1:
+		_start_ring_pull(p, ring)
 
 
 ## Приціл батога для рендеру (без зміни стану): лінія від легкого до місця удару й ціль, у яку
@@ -1074,6 +1162,22 @@ func _whip_assist(p: Player, aim: Vector2, now := false) -> Vector2:
 	var center := Vector2(p.x + p.w / 2, p.y + p.h / 2)
 	var best := aim
 	var best_dot := WHIP_ASSIST_COS
+	if level.is_v2():
+		# Правила v2: наводимося лише на кільця (у порядку level.rings)
+		for r in level.rings.size():
+			var rc := ring_center(r)
+			var rfrom := _whip_origin(p, rc - center)
+			var rd := rc - rfrom
+			if rd.length() < 0.001:
+				continue
+			var rdir := rd.normalized()
+			var rdot := aim.dot(rdir)
+			if rdot < best_dot:
+				continue
+			if _whip_trace(p, rfrom, rdir, now).ring == r:
+				best = rdir
+				best_dot = rdot
+		return best
 	for t in _whip_targets(p, now):
 		var tc := Vector2(t.x + t.w / 2, t.y + t.h / 2)
 		# Рука — з того боку, де ціль; лінія від руки до центру цілі
@@ -1105,10 +1209,22 @@ func _whip_targets(p: Player, now := false) -> Array[Body]:
 	return out
 
 
-## Лінія батога від from у напрямку dir: до стіни чи на всю дальність. {to, target (Body або null)}.
+## Лінія батога від from у напрямку dir: до стіни чи на всю дальність.
+## {to, target (Body або null), ring (індекс кільця або -1)}. У правилах v2 батіг чіпляє лише кільця.
 func _whip_trace(p: Player, from: Vector2, dir: Vector2, now := false) -> Dictionary:
 	var to := from
 	var target: Body = null
+	if level.is_v2():
+		var reach2 := WHIP_RANGE - absf(from.x - (p.x + p.w / 2))
+		for s in range(1, int(reach2) + 1):
+			var pt := from + dir * float(s)
+			if level.solid_at(floori(pt.x / TILE), floori(pt.y / TILE)):
+				break
+			to = pt
+			for r in level.rings.size():
+				if _point_near_ring(pt, r):
+					return {"to": to, "target": null, "ring": r}
+		return {"to": to, "target": null, "ring": -1}
 	# Дальність рахуємо від центру легкого: удар з руки не додає досяжності
 	var reach := WHIP_RANGE - absf(from.x - (p.x + p.w / 2))
 	for s in range(1, int(reach) + 1):
@@ -1129,7 +1245,7 @@ func _whip_trace(p: Player, from: Vector2, dir: Vector2, now := false) -> Dictio
 					break
 		if target != null:
 			break
-	return {"to": to, "target": target}
+	return {"to": to, "target": target, "ring": -1}
 
 
 ## Напарника тягнемо, лише коли обоє на опорі на початку кроку: легкий на твердому (важкого
@@ -1150,6 +1266,32 @@ func _has_support(p: Player) -> bool:
 	return p.on_ground and (p.standing_on == -1 or players[p.standing_on].on_ground)
 
 
+## Центр кільця r (в одиницях): середина його клітинки.
+func ring_center(r: int) -> Vector2:
+	var c := level.rings[r]
+	return Vector2((c.x + 0.5) * TILE, (c.y + 0.5) * TILE)
+
+
+func _point_near_ring(pt: Vector2, r: int) -> bool:
+	var rc := ring_center(r)
+	var half := RING_SIZE / 2 + WHIP_HIT_PAD
+	return absf(pt.x - rc.x) <= half and absf(pt.y - rc.y) <= half
+
+
+## Куди батіг підтягує легкого до кільця r (лівий край і низ тіла): під кільце, руки на кільці.
+func ring_hang_point(p: Player, r: int) -> Vector2:
+	var rc := ring_center(r)
+	return Vector2(rc.x - p.w / 2, rc.y + RING_GRIP + p.h)
+
+
+## Правила v2: батіг влучив у кільце — легкий летить по дузі за WHIP_PULL_TIME під кільце,
+## там на мить зависає (швидкість гаситься) і далі падає сам, кермуючи в повітрі.
+func _start_ring_pull(p: Player, r: int) -> void:
+	p.ring_pull = r
+	_launch_pull(p, ring_hang_point(p, r), float(body_of(p).gravity))
+	p.dash_left = 0
+
+
 func _point_near(pt: Vector2, b: Body) -> bool:
 	return pt.x >= b.x - WHIP_HIT_PAD and pt.x <= b.x + b.w + WHIP_HIT_PAD \
 			and pt.y >= b.y - WHIP_HIT_PAD and pt.y <= b.bottom() + WHIP_HIT_PAD
@@ -1158,7 +1300,6 @@ func _point_near(pt: Vector2, b: Body) -> bool:
 ## Запускає ціль по дузі: за WHIP_PULL_TIME вона долітає до точки біля ніг легкого.
 func _start_pull(p: Player, t: Body) -> void:
 	var land := _pull_landing(p, t)
-	var n := roundi(WHIP_PULL_TIME / STEP)
 	var g: float
 	if t == bell:
 		g = KETTLEBELL_GRAVITY
@@ -1166,6 +1307,13 @@ func _start_pull(p: Player, t: Body) -> void:
 		g = CRATE_GRAVITY
 	else:
 		g = float(body_of(t as Player).gravity)
+	_launch_pull(t, land, g)
+
+
+## Запускає тіло t по дузі з гравітацією g так, щоб за WHIP_PULL_TIME його низ прийшов у land
+## (land.x — лівий край, land.y — низ).
+func _launch_pull(t: Body, land: Vector2, g: float) -> void:
+	var n := roundi(WHIP_PULL_TIME / STEP)
 	t.pull_n = n
 	t.pull_k = 0
 	t.pull_x0 = t.x
@@ -1233,6 +1381,14 @@ func _pull_step_x(t: Body) -> void:
 
 
 func _pull_check_end(t: Body) -> void:
+	# Підтягування до кільця (v2): долетів під кільце — зависає на мить і далі падає сам
+	if t is Player and (t as Player).ring_pull != -1:
+		if (t.pull_k >= 2 and t.on_ground) or t.pull_k >= t.pull_n:
+			t.pull_n = 0
+			t.vx = 0.0
+			t.vy = 0.0 if not t.on_ground else t.vy
+			(t as Player).ring_pull = -1
+		return
 	if (t.pull_k >= 2 and t.on_ground) or t.pull_k >= t.pull_n + WHIP_PULL_GRACE:
 		t.pull_n = 0
 		t.vx = 0.0
@@ -1416,6 +1572,7 @@ func _move(p: Player) -> void:
 	p.on_ground = false
 	p.standing_on = -1
 	p.on_crate = -1
+	p.on_rope = -1
 	_move_y(p, p.vy * STEP)
 	if p.vy < 0.0 or p.y < prev_top:
 		_bell_ceiling(p, prev_top)
@@ -1425,6 +1582,8 @@ func _move(p: Player) -> void:
 		_lift_crates(p)
 	if p.vy >= 0.0:
 		_land_on_seesaw(p, prev_bottom)
+	if p.vy >= 0.0 and not p.on_ground and not rope_taut.is_empty():
+		_land_on_rope(p, prev_bottom)
 	if p.vy >= 0.0 and not p.on_ground:
 		_land_on_bell(p, prev_bottom)
 	if p.vy >= 0.0 and not p.on_ground:
@@ -1752,7 +1911,7 @@ func _crates_follow() -> void:
 		var q := players[c.standing_on]
 		var nx := c.x + q.moved_x
 		var ny := q.y - c.h
-		if not _box_hits_tile(nx, ny, c.w, c.h):
+		if not _box_blocked(nx, ny, c.w, c.h):
 			c.moved_x += nx - c.x
 			c.x = nx
 			c.y = ny
@@ -1786,9 +1945,9 @@ func _check_crates_fall() -> void:
 		events.append({"type": "crate_return", "id": -1, "index": i})
 
 
-## Чи вільний прямокутник: без тайлів, героїв, гирі й інших ящиків (крім skip).
+## Чи вільний прямокутник: без тайлів, платформ ліфтів, героїв, гирі й інших ящиків (крім skip).
 func _box_free(x: float, y: float, w: float, h: float, skip: Body) -> bool:
-	if _box_hits_tile(x, y, w, h):
+	if _box_blocked(x, y, w, h):
 		return false
 	var others: Array[Body] = []
 	others.assign(players)
@@ -1802,18 +1961,74 @@ func _box_free(x: float, y: float, w: float, h: float, skip: Body) -> bool:
 	return true
 
 
-## Хто натискає плиту i: id героя, -1 — гиря чи ящик, -2 — ніхто.
-func _plate_presser(i: int) -> int:
-	var cell: Vector2i = level.plates[i].cell
+# --- Вага на ділянці (спільне: плити, крихкі полиці, ліфт-противага) --------
+
+## Вага на ділянці: сума ваг тіл, що стоять на ній ногами (stands.call(тіло) == true), у сталому
+## порядку: герої за id, гиря, ящики за індексом. through_stack (v2) — разом з усім, що стоїть на них
+## стосом: легкий на голові важкого дає 3, легкий на ящику — 3. Тоді рахуються лише ті, хто стоїть
+## на ділянці безпосередньо (не на напарнику й не на ящику), решта — крізь них.
+## Повертає { "weight": float, "first": id першого героя на ділянці, -1 — предмет, -2 — ніхто }.
+func weight_on(stands: Callable, through_stack: bool) -> Dictionary:
+	var total := 0.0
+	var first := -2
 	for p in players:
-		if p.held_by == -1 and _presses(p, cell):
-			return p.id
-	if _bell_solid() and _presses(bell, cell):
-		return -1
+		if p.held_by != -1 or (through_stack and (p.standing_on != -1 or p.on_crate != -1)):
+			continue
+		if stands.call(p):
+			total += _stack_weight(p, 0) if through_stack else float(body_of(p).weight)
+			if first == -2:
+				first = p.id
+	if _bell_solid() and stands.call(bell):
+		total += KETTLEBELL_WEIGHT
+		if first == -2:
+			first = -1
 	for c in crates:
-		if not c.pulled() and _presses(c, cell):
-			return -1
-	return -2
+		if c.pulled() or (through_stack and (c.standing_on != -1 or c.on_crate != -1)):
+			continue
+		if stands.call(c):
+			total += _stack_weight(c, 0) if through_stack else CRATE_WEIGHT
+			if first == -2:
+				first = -1
+	return {"weight": total, "first": first}
+
+
+## Вага тіла разом з усім, що стоїть на ньому (і тим, кого важкий тримає над головою для кидка),
+## рекурсивно, у сталому порядку. depth — запобіжник від циклів.
+func _stack_weight(b: Body, depth: int) -> float:
+	var total := float(body_of(b as Player).weight) if b is Player else CRATE_WEIGHT
+	if depth > players.size() + crates.size():
+		return total
+	var pid := (b as Player).id if b is Player else -1
+	var ci := crates.find(b) if b is Crate else -1
+	for q in players:
+		if q == b:
+			continue
+		var rides := false
+		if pid != -1:
+			rides = q.held_by == pid or (q.on_ground and q.standing_on == pid)
+		else:
+			rides = q.held_by == -1 and q.on_ground and q.on_crate == ci
+		if rides:
+			total += _stack_weight(q, depth + 1)
+	for o in crates:
+		if o == b or o.pulled() or not o.on_ground:
+			continue
+		if (pid != -1 and o.standing_on == pid) or (ci != -1 and o.on_crate == ci):
+			total += _stack_weight(o, depth + 1)
+	return total
+
+
+## Вага на плиті i. У v1 — лише ті, хто стоїть на ній ногами (як було); у v2 — крізь стос.
+func plate_weight(i: int) -> Dictionary:
+	var cell: Vector2i = level.plates[i].cell
+	return weight_on(func(b: Body) -> bool: return _presses(b, cell), level.is_v2())
+
+
+## Хто натискає плиту i: id героя, -1 — гиря чи ящик, -2 — ніхто (або замала вага на важкій плиті).
+func _plate_presser(i: int) -> int:
+	var need := HEAVY_PLATE_WEIGHT if level.plates[i].get("heavy", false) else PLATE_WEIGHT
+	var w := plate_weight(i)
+	return int(w.first) if float(w.weight) >= need else -2
 
 
 ## Тіло стоїть ногами в клітинці плити й заходить на неї хоча б на PLATE_MIN_OVERLAP.
@@ -1880,10 +2095,504 @@ func _update_plates_and_doors() -> void:
 			door_open[d] = true
 			level.set_door(d, false)
 			events.append({"type": "door_open", "id": -1, "index": d, "letter": letter})
-		elif not want_open and door_open[d] and not door_occupied(d):
+		elif not want_open and door_open[d] and (not door_occupied(d) or (level.is_v2() and _clear_doorway(d))):
 			door_open[d] = false
 			level.set_door(d, true)
 			events.append({"type": "door_close", "id": -1, "index": d, "letter": letter})
+
+
+## Правила v2: двері тримає лише плита. Зачиняючись, вони виштовхують усіх із прорізу (_evict).
+## true — проріз вільний і двері можна зачинити; false — комусь нема куди подітися, двері лишаються
+## відчиненими (без розчавлювання і без застрягання в стіні), спробуємо наступного кроку.
+func _clear_doorway(d: int) -> bool:
+	var door: Dictionary = level.doors[d]
+	var area := Rect2(int(door.x) * TILE, int(door.y0) * TILE, TILE, int(door.h) * TILE)
+	var moved := _evict(area)
+	if moved.is_empty() and _bodies_in(area).size() > 0:
+		return false
+	for m: Dictionary in moved:
+		var b: Body = m.body
+		events.append({"type": "door_push", "id": (b as Player).id if b is Player else -1,
+				"index": d, "crate": crates.find(b) if b is Crate else -1, "side": int(m.side)})
+	return true
+
+
+# --- «Виштовхни або не рухайся» (спільне: двері v2, ліфт-противага) --------
+
+## Тіла (герої за id, далі ящики за індексом), що перетинають прямокутник area, крім skip.
+func _bodies_in(area: Rect2, skip: Array[Body] = []) -> Array[Body]:
+	var out: Array[Body] = []
+	var all: Array[Body] = []
+	all.assign(players)
+	for c in crates:
+		all.append(c)
+	for b in all:
+		if skip.has(b):
+			continue
+		if b.x < area.end.x - 0.01 and b.x + b.w > area.position.x + 0.01 \
+				and b.y < area.end.y - 0.01 and b.bottom() > area.position.y + 0.01:
+			out.append(b)
+	return out
+
+
+## Виштовхує з area усіх, хто її перетинає (крім skip), у сталому порядку (герої за id, далі ящики):
+## по горизонталі на ближчий бік за центром тіла (рівно посередині — у бік старту героя чи дому
+## ящика), а якщо там тісно (тайл, інший герой, ящик) — на інший. Усе або нічого: якщо комусь нема
+## куди подітися, усіх уже зсунутих повертає назад і віддає [] — тоді той, хто штовхає (двері, ліфт),
+## цього кроку не рухається. Інакше повертає [{ "body", "side": -1 | 1 }] (порожньо — нікого не було).
+## Тайли area на момент виклику ще не мають бути твердими: перевірка місця — _box_free.
+func _evict(area: Rect2, skip: Array[Body] = []) -> Array[Dictionary]:
+	var moved: Array[Dictionary] = []
+	var undo: Array[Array] = [] # [тіло, x, vx, launched]
+	var mid := area.position.x + area.size.x / 2.0
+	for b in _bodies_in(area, skip):
+		var center := b.x + b.w / 2
+		var side := -1.0 if center < mid else 1.0
+		if center == mid:
+			var home_x: float = level.spawns[(b as Player).id].x + TILE / 2.0 if b is Player \
+					else (b as Crate).home.x + b.w / 2
+			side = -1.0 if home_x <= mid else 1.0
+		var placed := false
+		for s: float in [side, -side]:
+			var nx := area.position.x - b.w if s < 0.0 else area.end.x
+			if _box_free(nx, b.y, b.w, b.h, b):
+				undo.append([b, b.x, b.vx, (b as Player).launched if b is Player else false])
+				b.x = nx
+				b.vx = 0.0
+				if b is Player:
+					(b as Player).launched = false
+				moved.append({"body": b, "side": int(s)})
+				placed = true
+				break
+		if not placed:
+			for k in range(undo.size() - 1, -1, -1):
+				var u: Array = undo[k]
+				var ub: Body = u[0]
+				ub.x = u[1]
+				ub.vx = u[2]
+				if ub is Player:
+					(ub as Player).launched = u[3]
+			return []
+	return moved
+
+
+# --- Крихка полиця (v2) ---------------------------------------------------
+
+## Тіло стоїть ногами на крихкій полиці f (хоч краєм).
+func _on_fragile(b: Body, f: int) -> bool:
+	var seg: Dictionary = level.fragiles[f]
+	if not b.on_ground or absf(b.bottom() - int(seg.row) * TILE) > 0.5:
+		return false
+	var x0: float = int(seg.x0) * TILE
+	var x1: float = x0 + int(seg.len) * TILE
+	return b.x < x1 - 0.01 and b.x + b.w > x0 + 0.01
+
+
+## Вага на крихкій полиці f (крізь стос).
+func fragile_weight(f: int) -> Dictionary:
+	return weight_on(func(b: Body) -> bool: return _on_fragile(b, f), true)
+
+
+## Після руху всіх: вага на кожній цілій полиці. Будь-яка вага — тріщини (видно й надалі);
+## від FRAGILE_BREAK_WEIGHT полиця ламається вся, одразу й назавжди: її тайли порожні з наступного
+## кроку, тож ті, хто стояв на ній, падають. Без затримки «тріщить»: за неї важкий устиг би
+## перебігти коротку полицю (4.5 тайла/с), і поріг ваги перестав би бути порогом.
+func _update_fragiles() -> void:
+	for f in level.fragiles.size():
+		if fragile_broken[f]:
+			continue
+		var w := fragile_weight(f)
+		var weight := float(w.weight)
+		fragile_load[f] = weight
+		var seg: Dictionary = level.fragiles[f]
+		if weight >= FRAGILE_BREAK_WEIGHT:
+			fragile_broken[f] = true
+			fragile_cracked[f] = true
+			fragile_load[f] = 0.0
+			level.break_fragile(f)
+			events.append({"type": "fragile_break", "id": int(w.first), "index": f,
+					"row": int(seg.row), "x0": int(seg.x0), "len": int(seg.len), "weight": weight})
+		elif weight > 0.0 and not fragile_cracked[f]:
+			fragile_cracked[f] = true
+			events.append({"type": "fragile_crack", "id": int(w.first), "index": f, "weight": weight})
+
+
+# --- Канат із натягом (v2) -----------------------------------------------
+
+## Канат, який герой може натягнути зараз: стоїть ногами на твердому (не на напарнику, ящику чи канаті)
+## у зоні T цього каната, вільний (не в руках, не цілиться, не летить від батога, не в ривку). Або -1.
+func rope_grip_target(p: Player) -> int:
+	if not p.on_ground or p.standing_on != -1 or p.on_crate != -1 or p.on_rope != -1 or p.held_by != -1 \
+			or p.aiming or p.pulled() or p.dash_left > 0 or zone_of(p) != LevelData.ZONE_TENSION:
+		return -1
+	return level.rope_of_zone_cell(floori((p.x + p.w / 2) / TILE), floori((p.bottom() - 1.0) / TILE))
+
+
+## Чи показувати над героєм підказку X біля каната (стоїть у зоні T і ще не тримає).
+func can_grip(p: Player) -> bool:
+	return p.grip_rope == -1 and rope_grip_target(p) != -1
+
+
+## Поверхня каната i (в одиницях): x — лівий край, y — правий, висота — rope_top(i).
+func rope_span(i: int) -> Vector2:
+	var seg: Dictionary = level.ropes[i]
+	return Vector2(int(seg.x0) * TILE, (int(seg.x0) + int(seg.len)) * TILE)
+
+
+func rope_top(i: int) -> float:
+	return int(level.ropes[i].row) * TILE
+
+
+## Хто тримає канат i: id героя з найбільшою вагою (за рівної — менший id), або -1.
+func rope_holder(i: int) -> int:
+	var best := -1
+	for p in players:
+		if p.grip_rope == i and (best == -1 or body_of(p).weight > body_of(players[best]).weight):
+			best = p.id
+	return best
+
+
+## Хват і натяг (до руху, після вводу всіх). Натиснув X у зоні T — узявся за канат; тримає, поки тримає X і
+## стоїть у зоні (зійти не може: стоїть на місці). Натяг каната — вага того, хто тримає (не стос: легкий
+## із важким на голові натягує лише на 1). Плита чи ящик натягу не дають. Порядок — герої за id.
+func _update_ropes() -> void:
+	if rope_taut.is_empty():
+		return
+	var before: Array[int] = [] # хто тримав кожен канат до цього кроку (той, хто відпустив, — у події)
+	for i in rope_taut.size():
+		before.append(rope_holder(i))
+	for p in players:
+		var target := rope_grip_target(p)
+		if p.grip_rope != -1 and (not p.prev_action or target != p.grip_rope):
+			events.append({"type": "rope_release", "id": p.id, "index": p.grip_rope})
+			p.grip_rope = -1
+		if p.grip_rope == -1 and p.wants_action and target != -1:
+			p.grip_rope = target
+			p.vx = 0.0
+			# Обличчям до свого каната (до ближчого кінця)
+			var span := rope_span(target)
+			var end_x := span.y if int(level.ropes[target].anchor) == 1 else span.x
+			if absf(end_x - (p.x + p.w / 2)) > 0.5:
+				p.facing = 1 if end_x > p.x + p.w / 2 else -1
+			events.append({"type": "rope_grip", "id": p.id, "index": target})
+	for i in rope_taut.size():
+		var holder := rope_holder(i)
+		var tension := 0.0 if holder == -1 else float(body_of(players[holder]).weight)
+		rope_tension[i] = tension
+		var taut := tension >= ROPE_TENSION_WEIGHT
+		if taut == rope_taut[i]:
+			continue
+		rope_taut[i] = taut
+		if taut:
+			events.append({"type": "rope_taut", "id": holder, "index": i})
+		else:
+			var riders: Array[int] = []
+			for p in players:
+				if p.on_rope == i:
+					riders.append(p.id)
+			events.append({"type": "rope_slack", "id": before[i], "index": i, "riders": riders})
+
+
+## Натягнутий канат — одностороння підлога, як піднятий край дошки: стаєш згори, знизу й збоку проходиш.
+## Тримає лише вагу до ROPE_CARRY_WEIGHT крізь стос (легкий сам); важкий і ящик провалюються. Провислий
+## не тримає нікого: хто стояв, наступного кроку падає.
+func _land_on_rope(p: Player, prev_bottom: float) -> void:
+	if p.standing_on != -1 or _stack_weight(p, 0) > ROPE_CARRY_WEIGHT:
+		return
+	for i in rope_taut.size():
+		if not rope_taut[i]:
+			continue
+		var span := rope_span(i)
+		if p.x + p.w <= span.x or p.x >= span.y:
+			continue
+		var top := rope_top(i)
+		if prev_bottom <= top + 0.5 and p.bottom() >= top - 0.01:
+			p.y = top - p.h
+			p.vy = 0.0
+			p.on_ground = true
+			p.on_rope = i
+			return
+
+
+# --- Ліфт-противага (v2) --------------------------------------------------
+
+## Прямокутник платформи side (0 — u, 1 — v) ліфта i за зсуву offset (u нижче на offset, v вище).
+func lift_rect_at(i: int, side: int, offset: float) -> Rect2:
+	var seg := level.lift_seg(i, side)
+	var dy := offset if side == 0 else -offset
+	return Rect2(int(seg.x0) * TILE, int(seg.row) * TILE + dy, int(seg.len) * TILE, LIFT_THICK)
+
+
+## Прямокутник платформи зараз.
+func lift_rect(i: int, side: int) -> Rect2:
+	return lift_rect_at(i, side, lift_offset[i])
+
+
+## Найбільший зсув ліфта: платформа доходить до краю шахти.
+func lift_reach() -> float:
+	return LevelData.LIFT_REACH * TILE
+
+
+## Прямокутник перетинає якусь платформу ліфта (дотик краями не рахується).
+func _box_hits_lift(x: float, y: float, w: float, h: float) -> bool:
+	for i in lift_offset.size():
+		for side in 2:
+			var r := lift_rect(i, side)
+			if x < r.end.x - 0.01 and x + w > r.position.x + 0.01 and y < r.end.y - 0.01 and y + h > r.position.y + 0.01:
+				return true
+	return false
+
+
+## Платформа — стіна збоку для всього, що рухається: тіло, яке на початку руху було з боку від неї,
+## упирається в неї (як у тайл).
+func _lift_clip_x(p: Body, x0: float, dx: float) -> void:
+	for i in lift_offset.size():
+		for side in 2:
+			var r := lift_rect(i, side)
+			if p.y + p.h <= r.position.y + 0.01 or p.y >= r.end.y - 0.01:
+				continue
+			if dx > 0.0 and x0 + p.w <= r.position.x + 0.01 and p.x + p.w > r.position.x:
+				p.x = r.position.x - p.w
+			elif dx < 0.0 and x0 >= r.end.x - 0.01 and p.x < r.end.x:
+				p.x = r.end.x
+			else:
+				continue
+			p.vx = 0.0
+			p.launched = false
+
+
+## Згори платформа — підлога, знизу — стеля. Перевірка за перетином (тіло було з боку платформи на
+## початку руху), тож навіть швидке падіння крізь тонку платформу не проскакує.
+func _lift_clip_y(p: Body, y0: float, dy: float) -> void:
+	for i in lift_offset.size():
+		for side in 2:
+			var r := lift_rect(i, side)
+			if p.x + p.w <= r.position.x + 0.01 or p.x >= r.end.x - 0.01:
+				continue
+			if dy > 0.0 and y0 + p.h <= r.position.y + 0.01 and p.y + p.h > r.position.y:
+				p.y = r.position.y - p.h
+				p.vy = 0.0
+				p.on_ground = true
+			elif dy < 0.0 and y0 >= r.end.y - 0.01 and p.y < r.end.y:
+				p.y = r.end.y
+				p.vy = 0.0
+
+
+## Тіло лежить на платформі (низом на її верху з допуском пів одиниці, хоча б краєм). Не на напарнику
+## й не на ящику: ті їдуть як частина стосу того, на кому стоять.
+func _rests_on_lift(b: Body, i: int, side: int) -> bool:
+	if b.pulled() or b.standing_on != -1 or b.on_crate != -1:
+		return false
+	if b is Player and (b as Player).held_by != -1:
+		return false
+	var r := lift_rect(i, side)
+	return absf(b.bottom() - r.position.y) <= 0.5 and b.x < r.end.x - 0.01 and b.x + b.w > r.position.x + 0.01
+
+
+## Вага на платформі (крізь стос): рахуються ті, хто стоїть на ній ногами.
+func lift_weight(i: int, side: int) -> Dictionary:
+	return weight_on(func(b: Body) -> bool: return b.on_ground and _rests_on_lift(b, i, side), true)
+
+
+## Хто стоїть на тілі b (стос): герої, що стоять на ньому чи кого він тримає для кидка, ящики на ньому.
+## Сталий порядок: герої за id, далі ящики за індексом.
+func _riders_on(b: Body) -> Array[Body]:
+	var out: Array[Body] = []
+	var pid := (b as Player).id if b is Player else -1
+	var ci := crates.find(b) if b is Crate else -1
+	for q in players:
+		if q == b:
+			continue
+		if (pid != -1 and (q.held_by == pid or q.standing_on == pid)) \
+				or (ci != -1 and q.held_by == -1 and q.on_crate == ci):
+			out.append(q)
+	for o in crates:
+		if o != b and not o.pulled() and ((pid != -1 and o.standing_on == pid) or (ci != -1 and o.on_crate == ci)):
+			out.append(o)
+	return out
+
+
+## Усі, хто їде на платформі: ті, хто лежить на ній, і їхні стоси (від нижніх до верхніх, без повторів).
+func _lift_load_bodies(i: int, side: int) -> Array[Body]:
+	var out: Array[Body] = []
+	for p in players:
+		if _rests_on_lift(p, i, side):
+			out.append(p)
+	for c in crates:
+		if _rests_on_lift(c, i, side):
+			out.append(c)
+	var k := 0
+	while k < out.size():
+		for r in _riders_on(out[k]):
+			if not out.has(r):
+				out.append(r)
+		k += 1
+	return out
+
+
+## Після руху всіх (разом із плитами й полицями): вага на платформах вирішує, куди їде ліфт, і він
+## зсувається на крок, везучи тих, хто на ньому. Важча u — u вниз, важча v — v вниз, рівно — до рівноваги.
+func _update_lifts() -> void:
+	var step_len := LIFT_SPEED * STEP
+	for i in lift_offset.size():
+		var wu := lift_weight(i, 0)
+		var wv := lift_weight(i, 1)
+		lift_load[i * 2] = float(wu.weight)
+		lift_load[i * 2 + 1] = float(wv.weight)
+		var target := 0.0
+		if float(wu.weight) > float(wv.weight):
+			target = lift_reach()
+		elif float(wv.weight) > float(wu.weight):
+			target = -lift_reach()
+		var off := lift_offset[i]
+		var moved := 0
+		var blocked := false
+		if target != off:
+			var next := target if absf(target - off) <= step_len else off + signf(target - off) * step_len
+			if _try_move_lift(i, next):
+				moved = 1 if next > off else -1
+			else:
+				blocked = true
+		var heavier: Dictionary = wu if float(wu.weight) >= float(wv.weight) else wv
+		if moved != 0 and lift_move[i] == 0:
+			events.append({"type": "lift_start", "id": int(heavier.first), "index": i, "dir": moved,
+					"riders": _lift_riders_ids(i)})
+		elif moved == 0 and lift_move[i] != 0:
+			events.append({"type": "lift_stop", "id": -1, "index": i, "blocked": blocked,
+					"riders": _lift_riders_ids(i)})
+		lift_move[i] = moved
+
+
+## Id героїв, що їдуть на ліфті i (на будь-якій платформі, разом зі стосом).
+func _lift_riders_ids(i: int) -> Array[int]:
+	var ids: Array[int] = []
+	for side in 2:
+		for b in _lift_load_bodies(i, side):
+			if b is Player:
+				ids.append((b as Player).id)
+	ids.sort()
+	return ids
+
+
+## Зсуває ліфт i до offset next разом із тими, хто на ньому. «Виштовхни або не рухайся»: платформа не
+## входить у тайли; хто опиниться на шляху (над стосом при підйомі, під платформою при спуску), того
+## виштовхує вбік (_evict); якщо комусь нема куди подітися чи стос уперся в стелю, увесь крок
+## скасовується: ліфт стоїть, усі на своїх місцях. true — зсунувся.
+func _try_move_lift(i: int, next: float) -> bool:
+	var off := lift_offset[i]
+	for side in 2:
+		var nr := lift_rect_at(i, side, next)
+		if _box_hits_tile(nr.position.x, nr.position.y, nr.size.x, nr.size.y):
+			return false
+	var loads: Array = [_lift_load_bodies(i, 0), _lift_load_bodies(i, 1)]
+	var on_lift: Array[Body] = []
+	on_lift.append_array(loads[0])
+	on_lift.append_array(loads[1])
+	# Знімок усіх тіл: якщо крок не вдасться, повертаємо все як було
+	var all: Array[Body] = []
+	all.assign(players)
+	for c in crates:
+		all.append(c)
+	var snap: Array[Array] = []
+	for b in all:
+		snap.append([b.x, b.y, b.vx, b.launched])
+	lift_offset[i] = next
+	var ok := true
+	var pushed: Array[Dictionary] = []
+	for side in 2:
+		var dy := (next - off) if side == 0 else (off - next)
+		var load: Array[Body] = []
+		load.assign(loads[side])
+		var areas: Array[Rect2] = [lift_rect(i, side)]
+		if dy < 0.0:
+			# Угору: хто падає згори й опиниться в платформі чи стосі менше ніж за крок, той «приземляється»
+			# й їде разом (а не виштовхується вбік)
+			_catch_from_above(lift_rect_at(i, side, off), dy, load, on_lift)
+			# Весь стос має влізти (стеля зупиняє ліфт), і він теж «штовхає» тих, хто над ним
+			for b in load:
+				if _box_blocked(b.x, b.y + dy, b.w, b.h):
+					ok = false
+					break
+				areas.append(Rect2(b.x, b.y + dy, b.w, b.h))
+		if not ok:
+			break
+		for area in areas:
+			if _bodies_in(area, on_lift).is_empty():
+				continue
+			var moved := _evict(area, on_lift)
+			if moved.is_empty():
+				ok = false
+				break
+			pushed.append_array(moved)
+		if not ok:
+			break
+		if dy < 0.0:
+			for b in load:
+				b.y += dy
+		else:
+			# Униз: їдуть ті, кому є куди, і ті, під ким опора теж поїхала (хто висить краєм над тайлом,
+			# лишається на ньому разом із тими, хто стоїть на ньому). load упорядковано від нижніх до верхніх
+			var went: Array[Body] = []
+			for b in load:
+				var under := _support_of(b)
+				if (under == null or went.has(under)) and not _box_blocked(b.x, b.y + dy, b.w, b.h):
+					b.y += dy
+					went.append(b)
+	if not ok:
+		lift_offset[i] = off
+		for k in all.size():
+			var b := all[k]
+			b.x = snap[k][0]
+			b.y = snap[k][1]
+			b.vx = snap[k][2]
+			b.launched = snap[k][3]
+		return false
+	for m: Dictionary in pushed:
+		var pb: Body = m.body
+		events.append({"type": "lift_push", "id": (pb as Player).id if pb is Player else -1, "index": i,
+				"crate": crates.find(pb) if pb is Crate else -1, "side": int(m.side)})
+	return true
+
+
+## Ліфт іде вгору на dy (< 0): тіла, що на початку кроку були над платформою (old — її прямокутник до
+## зсуву) чи падають на когось зі стосу load і цього кроку опинилися б у ньому, додаються до load разом
+## зі своїми стосами (on_lift теж поповнюється). Сталий порядок: герої за id, далі ящики.
+func _catch_from_above(old: Rect2, dy: float, load: Array[Body], on_lift: Array[Body]) -> void:
+	var others: Array[Body] = []
+	others.assign(players)
+	for c in crates:
+		others.append(c)
+	var k := -1 # -1 — сама платформа, далі — тіла стосу (список росте)
+	while k < load.size():
+		var r := old if k == -1 else Rect2(load[k].x, load[k].y, load[k].w, load[k].h)
+		for o in others:
+			if on_lift.has(o) or o.pulled() or (o is Player and (o as Player).held_by != -1):
+				continue
+			# Над стосом ловимо лише тих, хто падає: хто стоїть на опорі (ящик на уступі), того виштовхуємо
+			if (k >= 0 and o.on_ground) or o.x >= r.end.x - 0.01 or o.x + o.w <= r.position.x + 0.01:
+				continue
+			if o.bottom() <= r.position.y + 0.5 and o.bottom() > r.position.y + dy + 0.01:
+				var add: Array[Body] = [o]
+				var j := 0
+				while j < add.size():
+					for q in _riders_on(add[j]):
+						if not add.has(q) and not on_lift.has(q):
+							add.append(q)
+					j += 1
+				load.append_array(add)
+				on_lift.append_array(add)
+		k += 1
+
+
+## На кому стоїть тіло в стосі (напарник, ящик, той, хто тримає для кидка), або null.
+func _support_of(b: Body) -> Body:
+	if b is Player and (b as Player).held_by != -1:
+		return players[(b as Player).held_by]
+	if b.standing_on != -1:
+		return players[b.standing_on]
+	if b.on_crate != -1:
+		return crates[b.on_crate]
+	return null
 
 
 # --- Підкидна дошка -------------------------------------------------------
@@ -2199,7 +2908,7 @@ func _separate_players() -> void:
 			var overlap_x := p.x + p.w > q.x and p.x < q.x + q.w
 			if overlap_x:
 				var target := q.y - p.h
-				if not _box_hits_tile(p.x, target, p.w, p.h):
+				if not _box_blocked(p.x, target, p.w, p.h):
 					p.y = target
 			else:
 				p.standing_on = -1
@@ -2241,7 +2950,7 @@ func _check_fall(p: Player) -> void:
 	for q in players:
 		if q != p and q.on_ground and q.y <= level.height * TILE:
 			partner = q
-	if partner and not _box_hits_tile(partner.x, partner.y - p.h - 1.0, p.w, p.h):
+	if partner and not _box_blocked(partner.x, partner.y - p.h - 1.0, p.w, p.h):
 		p.x = partner.x + (partner.w - p.w) / 2
 		p.y = partner.y - p.h - 1.0
 	else:
@@ -2254,6 +2963,9 @@ func _check_fall(p: Player) -> void:
 	p.on_ground = false
 	p.standing_on = -1
 	p.pull_n = 0
+	p.ring_pull = -1
+	p.on_rope = -1
+	p.grip_rope = -1
 	p.launched = false
 	p.seesaw_flight = false
 	p.seesaw_bonus_ready = false
@@ -2279,6 +2991,11 @@ func _place_at_spawn(p: Player) -> void:
 	p.prev_y = p.y
 
 
+## Прямокутник перетинає тверді тайли чи платформу ліфта.
+func _box_blocked(x: float, y: float, w: float, h: float) -> bool:
+	return _box_hits_tile(x, y, w, h) or _box_hits_lift(x, y, w, h)
+
+
 func _box_hits_tile(x: float, y: float, w: float, h: float) -> bool:
 	for ty in range(floori(y / TILE), floori((y + h - 0.001) / TILE) + 1):
 		for tx in range(floori(x / TILE), floori((x + w - 0.001) / TILE) + 1):
@@ -2288,6 +3005,7 @@ func _box_hits_tile(x: float, y: float, w: float, h: float) -> bool:
 
 
 func _move_x(p: Body, dx: float) -> void:
+	var x0 := p.x
 	p.x += dx
 	var top := floori(p.y / TILE)
 	var bottom := floori((p.y + p.h - 0.001) / TILE)
@@ -2303,9 +3021,12 @@ func _move_x(p: Body, dx: float) -> void:
 			p.x = (col + 1) * TILE
 			p.vx = 0.0
 			p.launched = false
+	if not lift_offset.is_empty():
+		_lift_clip_x(p, x0, dx)
 
 
 func _move_y(p: Body, dy: float) -> void:
+	var y0 := p.y
 	p.y += dy
 	var left := floori(p.x / TILE)
 	var right := floori((p.x + p.w - 0.001) / TILE)
@@ -2320,6 +3041,8 @@ func _move_y(p: Body, dy: float) -> void:
 		if _blocked(p, left, right, row, row):
 			p.y = (row + 1) * TILE
 			p.vy = 0.0
+	if not lift_offset.is_empty():
+		_lift_clip_y(p, y0, dy)
 
 
 ## Афіша — один аркуш: розривається вся зв'язна ділянка паперу (обхід у ширину, детермінований).

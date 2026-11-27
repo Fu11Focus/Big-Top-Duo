@@ -26,6 +26,7 @@ const ARMS_FREE := &"free"   # руки рухаються з тілом
 const ARMS_AIM := &"aim"     # тримає легкого над головою й цілиться
 const ARMS_BELL := &"bell"   # несе гирю перед собою
 const ARMS_CARRY := &"carry" # легкий стоїть на голові: руки трохи вгору, страхує
+const ARMS_ROPE := &"rope"   # тримає канат (v2): руки вперед до каната, відхилився назад, ноги впираються
 
 ## Висота тулуба в одиницях симуляції — задає масштаб усього рига (решта частин — у пропорції
 ## аркуша). 6.3 — силует трохи вищий за хітбокс 12×18 (≈20 од.): у профіль важкий вужчий
@@ -162,6 +163,8 @@ static func body_anim(p: Sim.Player) -> StringName:
 static func arms_anim(sim: Sim, p: Sim.Player) -> StringName:
 	if p.aiming:
 		return ARMS_AIM
+	if p.grip_rope != -1:
+		return ARMS_ROPE
 	if sim.bell.holder == p.id:
 		return ARMS_BELL
 	if sim.rider_of(p) != -1:
@@ -345,6 +348,18 @@ func target_pose(body: StringName, arms: StringName) -> Dictionary:
 			q.forearm_near = fwd(55.0)
 			q.upper_arm_far = fwd(150.0)
 			q.forearm_far = fwd(45.0)
+		ARMS_ROPE:
+			# Тягне канат на себе: тулуб назад, руки витягнуті вперед і трохи вниз, ноги впираються
+			q.torso = deg_to_rad(-14.0)
+			q.head = deg_to_rad(-4.0)
+			q.upper_arm_near = fwd(78.0)
+			q.forearm_near = fwd(8.0)
+			q.upper_arm_far = fwd(70.0)
+			q.forearm_far = fwd(12.0)
+			q.thigh_near = fwd(22.0)
+			q.shin_near = fwd(-6.0)
+			q.thigh_far = fwd(-16.0)
+			q.shin_far = fwd(-8.0)
 		ARMS_BELL:
 			q.upper_arm_near = fwd(30.0)
 			q.forearm_near = fwd(55.0)

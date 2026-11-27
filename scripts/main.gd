@@ -200,6 +200,35 @@ func _feedback(events: Array[Dictionary]) -> void:
 			"door_open":
 				input.rumble_slot(0, 0.12, 0.08)
 				input.rumble_slot(1, 0.12, 0.08)
+			"door_push":
+				if id >= 0:
+					input.rumble_slot(id, 0.35, 0.1) # двері (v2) виштовхнули з прорізу
+			"fragile_crack":
+				if id >= 0:
+					input.rumble_slot(id, 0.15, 0.06) # полиця (v2) тріснула під ногами, але тримає
+			"fragile_break":
+				input.rumble_slot(0, 0.5, 0.15) # полиця (v2) зламалась: відчувають обоє
+				input.rumble_slot(1, 0.5, 0.15)
+				_shake = maxf(_shake, 5.0)
+			"lift_start":
+				for r: int in e.riders:
+					input.rumble_slot(r, 0.15, 0.06) # ліфт (v2) рушив під ногами
+			"lift_stop":
+				for r: int in e.riders:
+					input.rumble_slot(r, 0.35 if e.blocked else 0.25, 0.08) # доїхав або вперся
+			"lift_push":
+				if id >= 0:
+					input.rumble_slot(id, 0.35, 0.1) # ліфт виштовхнув зі шляху
+			"rope_grip":
+				input.rumble_slot(id, 0.12, 0.05) # узявся за трос натягу (v2)
+			"rope_taut":
+				if id >= 0:
+					input.rumble_slot(id, 0.25, 0.08) # канат натягнувся в руках
+			"rope_slack":
+				for r: int in e.riders:
+					input.rumble_slot(r, 0.5, 0.15) # канат провис під ногами — падаєш
+				if id >= 0 and not (e.riders as Array).is_empty():
+					input.rumble_slot(id, 0.3, 0.1) # відпустив, поки напарник ішов
 			"crate_land":
 				if e.drop >= BELL_SHAKE_DROP:
 					_shake = maxf(_shake, 2.0)

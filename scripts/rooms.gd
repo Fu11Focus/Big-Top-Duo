@@ -2,7 +2,8 @@ class_name Rooms
 extends RefCounted
 ## Ручні кімнати-уроки етапу 3: кожна вчить одне комбо. Зібрати всі зірки (*),
 ## тоді вихід (E) відчиняється, і номер виконано, коли обидва герої стоять у виході.
-## Легенду символів див. у LevelData. Поле "latch" — літери плит «на один раз» (необов'язкове). На етапі 4 кімнати будуватиме генератор.
+## Легенду символів див. у LevelData. Поле "latch" — літери плит «на один раз» (необов'язкове).
+## Поле "rules" — набір правил механік: "v2" (ADR-0010); без поля — "v1". На етапі 4 кімнати будуватиме генератор.
 
 const LIST: Array[Dictionary] = [
 	{
@@ -356,7 +357,8 @@ static func count() -> int:
 
 
 static func load_room(index: int) -> LevelData:
-	return LevelData.parse(PackedStringArray(LIST[index].rows), LIST[index].get("latch", []))
+	return LevelData.parse(PackedStringArray(LIST[index].rows), LIST[index].get("latch", []),
+			LIST[index].get("rules", "v1"))
 
 
 ## Ключ перекладу назви кімнати (поле "title" — це вже ключ із locale/*.po).
