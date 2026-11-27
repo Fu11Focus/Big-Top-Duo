@@ -47,7 +47,7 @@ func _init() -> void:
 
 func _test_structure() -> void:
 	print("\n## Структура")
-	_check(room != -1 and Rooms.LIST[room].get("rules", "") == "v2", "кімната є в Rooms.LIST, правила v2")
+	_check(room != -1, "кімната є в Rooms.LIST")
 	var lvl := Rooms.load_room(room)
 	_check(lvl.errors.is_empty(), "розбір без помилок %s" % [lvl.errors])
 	_check(lvl.lifts.size() == 1 and lvl.lift_seg(0, 0).x0 == U_X0 and lvl.lift_seg(0, 0).len == 6

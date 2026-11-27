@@ -151,8 +151,8 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 		if not used_plates.has(pi):
 			unused += 1
 	for o in _objects(m):
-		# Замурована гиря невидима (LevelData.kettlebell_sealed): це «гирі немає», а не приманка
-		if not used_objs.has(o) and not (o == PuzzleModel.OBJ_BELL and m.level.kettlebell_sealed()):
+		# Замурована гиря невидима (V1Corpus.kettlebell_sealed): це «гирі немає», а не приманка
+		if not used_objs.has(o) and not (o == PuzzleModel.OBJ_BELL and V1Corpus.kettlebell_sealed(m.level, m.bell_cell)):
 			unused += 1
 	pm.D = float(unused) / maxf(1.0, float(used_plates.size() + used_objs.size()))
 	if with_branches:

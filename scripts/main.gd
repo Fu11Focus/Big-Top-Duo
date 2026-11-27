@@ -31,7 +31,7 @@ var room_index := 0
 var _next_room_in := -1.0 # відлік до наступної кімнати після виконання номера, с
 
 const NEXT_ROOM_DELAY := 2.0 # скільки секунд святкуємо виконаний номер
-const BELL_SHAKE_DROP := 16.0 # гиря, що впала з висоти тайла й більше, гупає: вібрація й трясіння
+const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
 const KICK_DECAY := 14.0       # як швидко поштовх камери повертається на місце (1/с; більше — коротший)
 
@@ -177,16 +177,6 @@ func _feedback(events: Array[Dictionary]) -> void:
 			"poster_broken":
 				input.rumble_slot(id, 0.3, 0.06)
 				_shake = maxf(_shake, 4.0)
-			"kettlebell_place", "kettlebell_pickup", "kettlebell_drop":
-				input.rumble_slot(id, 0.3, 0.08)
-			"kettlebell_blocked":
-				input.rumble_slot(id, 0.15, 0.05) # короткий слабкий «туп»: гиря не влізла
-			"kettlebell_land":
-				if e.drop >= BELL_SHAKE_DROP:
-					input.rumble_slot(Sim.HEAVY, 0.4, 0.1)
-					_shake = maxf(_shake, 3.0)
-			"kettlebell_return":
-				input.rumble_slot(Sim.HEAVY, 0.5, 0.15)
 			"dash_go": # легкий рушає з завмирання (на спуску — одразу)
 				input.rumble_slot(id, 0.4, 0.09) # короткий різкий «вжух»
 				_kick = Vector2(DASH_KICK * float(e.dir), 0.0)
@@ -230,12 +220,10 @@ func _feedback(events: Array[Dictionary]) -> void:
 				if id >= 0 and not (e.riders as Array).is_empty():
 					input.rumble_slot(id, 0.3, 0.1) # відпустив, поки напарник ішов
 			"crate_land":
-				if e.drop >= BELL_SHAKE_DROP:
+				if e.drop >= CRATE_SHAKE_DROP:
 					_shake = maxf(_shake, 2.0)
 			"whip":
 				input.rumble_slot(id, 0.4 if e.hit else 0.15, 0.08)
-				if e.target != -1:
-					input.rumble_slot(e.target, 0.6, 0.15)
 
 
 func _process(delta: float) -> void:

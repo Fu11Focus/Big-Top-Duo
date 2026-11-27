@@ -33,9 +33,9 @@ func _init() -> void:
 ## Консервативні розв'язки всіх кімнат: довжина, час, кроки (з підкиданнями дошкою).
 func _section_solve() -> void:
 	print("\n## Консервативний режим: усі кімнати")
-	for i in Rooms.count():
-		var s := _solve(_rows_i(i), Rooms.LIST[i].get("latch", []), CONS, 0)
-		print("  %-26s %s L=%d станів=%d %d мс\n      %s" % [Rooms.title_key(i), s.status, s.length, s.states.size(),
+	for i in V1Corpus.count():
+		var s := _solve(_rows_i(i), V1Corpus.latch(i), CONS, 0)
+		print("  %-26s %s L=%d станів=%d %d мс\n      %s" % [V1Corpus.title(i), s.status, s.length, s.states.size(),
 				s.msec, " | ".join(s.describe())])
 
 
@@ -99,7 +99,7 @@ func _section_cannonball_cap() -> void:
 
 func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int, body_hold := true,
 		bound := -1) -> PuzzleSolver:
-	var m := PuzzleModel.new(LevelData.parse(rows, latch), mode, true, ban)
+	var m := V1Corpus.model(rows, latch, mode, true, ban)
 	m.body_hold = body_hold
 	var s := PuzzleSolver.new(m)
 	s.max_states = LIMIT
@@ -109,14 +109,14 @@ func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int, body_hol
 
 
 func _index(title: String) -> int:
-	for i in Rooms.count():
-		if Rooms.title_key(i) == title:
+	for i in V1Corpus.count():
+		if V1Corpus.title(i) == title:
 			return i
 	return -1
 
 
 func _rows_i(i: int) -> PackedStringArray:
-	return PackedStringArray(Rooms.LIST[i].rows)
+	return V1Corpus.rows(i)
 
 
 func _rows(title: String) -> PackedStringArray:
@@ -124,7 +124,7 @@ func _rows(title: String) -> PackedStringArray:
 
 
 func _latch(title: String) -> Array:
-	return Rooms.LIST[_index(title)].get("latch", [])
+	return V1Corpus.latch(_index(title))
 
 
 func _set_cells(rows: PackedStringArray, cells: Array) -> PackedStringArray:

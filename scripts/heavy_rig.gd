@@ -24,9 +24,8 @@ const ANIM_FALL := &"fall"
 ## Анімації рук: поверх анімації тіла, коли руки чимось зайняті.
 const ARMS_FREE := &"free"   # руки рухаються з тілом
 const ARMS_AIM := &"aim"     # тримає легкого над головою й цілиться
-const ARMS_BELL := &"bell"   # несе гирю перед собою
 const ARMS_CARRY := &"carry" # легкий стоїть на голові: руки трохи вгору, страхує
-const ARMS_ROPE := &"rope"   # тримає канат (v2): руки вперед до каната, відхилився назад, ноги впираються
+const ARMS_ROPE := &"rope"   # тримає канат: руки вперед до каната, відхилився назад, ноги впираються
 
 ## Висота тулуба в одиницях симуляції — задає масштаб усього рига (решта частин — у пропорції
 ## аркуша). 6.3 — силует трохи вищий за хітбокс 12×18 (≈20 од.): у профіль важкий вужчий
@@ -165,8 +164,6 @@ static func arms_anim(sim: Sim, p: Sim.Player) -> StringName:
 		return ARMS_AIM
 	if p.grip_rope != -1:
 		return ARMS_ROPE
-	if sim.bell.holder == p.id:
-		return ARMS_BELL
 	if sim.rider_of(p) != -1:
 		return ARMS_CARRY
 	return ARMS_FREE
@@ -360,11 +357,6 @@ func target_pose(body: StringName, arms: StringName) -> Dictionary:
 			q.shin_near = fwd(-6.0)
 			q.thigh_far = fwd(-16.0)
 			q.shin_far = fwd(-8.0)
-		ARMS_BELL:
-			q.upper_arm_near = fwd(30.0)
-			q.forearm_near = fwd(55.0)
-			q.upper_arm_far = fwd(42.0)
-			q.forearm_far = fwd(50.0)
 	# Стопа тримається майже паралельно підлозі: гасить кути стегна й гомілки
 	for side: String in ["near", "far"]:
 		q["foot_" + side] = -(q["thigh_" + side] + q["shin_" + side]) * 0.85

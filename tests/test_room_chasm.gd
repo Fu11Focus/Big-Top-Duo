@@ -47,9 +47,8 @@ func _init() -> void:
 func _test_structure() -> void:
 	var i := _room()
 	_check(i == Rooms.count() - 1 or i >= 0, "«Провалля» є в Rooms.LIST")
-	_check(Rooms.LIST[i].get("rules", "") == "v2", "правила v2")
 	var lvl := Rooms.load_room(i)
-	_check(lvl.is_v2() and lvl.errors.is_empty(), "розбір без помилок: %s" % [lvl.errors])
+	_check(lvl.errors.is_empty(), "розбір без помилок: %s" % [lvl.errors])
 	_check(lvl.crate_cells.is_empty() and lvl.rings.is_empty() and lvl.lifts.is_empty(),
 			"без ящиків, кілець і ліфтів: ні ящик замість важкого, ні батіг (у v2 лише до кілець)")
 	var zones_k := false
@@ -74,7 +73,6 @@ func _test_structure() -> void:
 	var doors_ok: bool = lvl.doors.size() >= 1 and lvl.doors.all(func(d): return d.letter == 0)
 	_check(plate_ok and doors_ok, "одна плита a — у зоні виходу, двері A між камерою й виходом")
 	_check(lvl.exit_cells.all(func(c: Vector2i) -> bool: return c.x < DOOR_X), "вихід за дверима A")
-	_check(w.bell.holder == Sim.BELL_ABSENT, "гирі немає (v2)")
 	var closed := true
 	for x in lvl.width:
 		closed = closed and lvl.solid_at(x, lvl.height - 1) and lvl.solid_at(x, 0)

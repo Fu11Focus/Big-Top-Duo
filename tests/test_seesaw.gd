@@ -319,11 +319,11 @@ func _test_cue_not_while_aiming() -> void:
 
 ## Гиря й ящик, що падають на піднятий край, теж запалюють підказку — і вікно точне.
 func _test_cue_props() -> void:
-	for kind in ["гиря", "ящик"]:
+	for kind in ["ящик"]:
 		var make := func() -> Sim:
 			var w := _props_level()
 			_stand_on(w, w.players[Sim.LIGHT], LEFT)
-			var prop: Sim.Body = w.bell if kind == "гиря" else w.crates[0]
+			var prop: Sim.Body = w.crates[0]
 			var span := w.seesaw_edge_span(0, RIGHT)
 			prop.x = (span.x + span.y) / 2 - prop.w / 2
 			prop.y = w.seesaw_edge_top(0, RIGHT) - prop.h - 4.0 * T
@@ -345,10 +345,13 @@ func _test_cue_loaded_low_edge() -> void:
 	var w := _props_level()
 	var light := w.players[Sim.LIGHT]
 	var span := w.seesaw_edge_span(0, LEFT)
-	w.bell.x = span.x
-	w.bell.y = w.seesaw_edge_top(0, LEFT) - w.bell.h
-	w.bell.prev_x = w.bell.x
-	w.bell.prev_y = w.bell.y
+	var crate := w.crates[0]
+	crate.x = span.x
+	crate.y = w.seesaw_edge_top(0, LEFT) - crate.h
+	crate.prev_x = crate.x
+	crate.prev_y = crate.y
+	crate.vy = 0.0
+	crate.air_top_y = crate.y
 	light.x = span.y - light.w
 	light.y = w.seesaw_edge_top(0, LEFT) - light.h
 	light.vy = 0.0
@@ -364,7 +367,7 @@ func _test_cue_loaded_low_edge() -> void:
 		edge_ok = edge_ok and w.seesaw_cue_edge[light.id] == -1
 		lit = lit or w.seesaw_cue[light.id] > 0.0
 	_check(light.on_ground and not flipped and edge_ok and not lit,
-			"гиря на нижньому краю: дошка не перекидається, seesaw_cue_edge = -1, підказки немає")
+			"ящик на нижньому краю: дошка не перекидається, seesaw_cue_edge = -1, підказки немає")
 
 
 ## Низьке підкидання: важкий досягає верхньої точки й приземляється ще до кінця вікна «після».
@@ -672,19 +675,6 @@ func _test_room_needs_rhythm() -> void:
 		var top := _light_peak_jumping(w)
 		_check(top > ledge_top + 2, "піраміда (x=%d): легкий не дістає уступу (%.1f тайла, треба %.1f)" % [
 				cx, (floor_y - top) / T, (floor_y - ledge_top) / T])
-	# Піраміда з гирі: гиря біля уступу, важкий на ній, легкий на голові
-	w = Sim.new(Rooms.load_room(0))
-	_settle(w)
-	w.bell.holder = -1
-	w.bell.x = 10 * T + 8 - w.bell.w / 2
-	w.bell.y = floor_y - w.bell.h
-	w.bell.vy = 0.0
-	w.bell.air_top_y = w.bell.y
-	_stack_at(w, 10 * T + 8, floor_y - w.bell.h)
-	var on_bell := w.players[0].on_ground and absf(w.players[0].bottom() - (floor_y - w.bell.h)) < 0.5
-	var bell_top := _light_peak_jumping(w)
-	_check(on_bell and bell_top > ledge_top + 2, "піраміда з гирі: легкий не дістає уступу (%.1f тайла)" % (
-			(floor_y - bell_top) / T))
 	# Удар пузом з голови біля уступу
 	w = Sim.new(Rooms.load_room(0))
 	_stack_at(w, 10 * T + 8, floor_y)
@@ -694,41 +684,11 @@ func _test_room_needs_rhythm() -> void:
 
 
 ## Без дуету на дошці зірку не взяти жодною іншою дією з таблиці досяжності: стрибки, піраміди
-## (зокрема в стрибку й з гирі), удари пузом — перебором місця й моменту (tests/room_bypass.gd).
-## І одиночне підкидання гирею: важкий стрибає з піднятого краю й скидає гирю в найкращий момент.
+## (зокрема в стрибку), удари пузом — перебором місця й моменту (tests/room_bypass.gd).
 func _test_room_no_bypass() -> void:
 	var found: String = RB.light_star(0, 0, RB.LIGHT_KINDS)
 	_check(found == "", "кімната дошки: без розгойдування зірку не взяти %s" % (
 			"" if found == "" else "(обхід: %s)" % found))
-	var lvl := Rooms.load_room(0)
-	var ledge_top := (lvl.stars[0].y + 1) * T
-	var floor_y := 12 * T
-	var best := float(floor_y)
-	for drop_tick in range(0, 41):
-		for press in [-1, 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40]:
-			best = minf(best, _room_bell_toss(drop_tick, press))
-	_check(best > ledge_top + 2, "кімната дошки: гиря, скинута з піднятого краю, підкидає легкого лише на %.1f тайла (уступ %.0f)" % [
-			(floor_y - best) / T, (floor_y - ledge_top) / T])
-
-
-## Легкий на нижньому краю, важкий з гирею в руках на піднятому; важкий стрибає й на кроці drop_tick
-## скидає гирю. Легкий тисне стрибок з кроку press (-1 — не тисне). Найвища точка ніг легкого.
-func _room_bell_toss(drop_tick: int, press: int) -> float:
-	var w := Sim.new(Rooms.load_room(0))
-	_settle(w)
-	var heavy := w.players[0]
-	var light := w.players[1]
-	var low := w.seesaw_down[0]
-	_stand_on(w, light, low)
-	_stand_on(w, heavy, 1 - low)
-	var top := light.bottom()
-	for i in 200:
-		var h_in := {"move_x": 0.0, "move_y": 0.0, "jump": true, "bump": false, "action": false,
-				"ability": i == drop_tick}
-		var l_in := JUMP if press >= 0 and i >= press else IDLE
-		w.step([h_in, l_in])
-		top = minf(top, light.bottom())
-	return top
 
 
 func _test_determinism() -> void:
@@ -776,7 +736,7 @@ func _settle(w: Sim) -> void:
 		w.step([IDLE, IDLE])
 
 
-## Дошка, як у _board_level, плюс гиря й ящик на підлозі праворуч (для телепорту на дошку).
+## Дошка, як у _board_level, плюс ящик на підлозі праворуч (для телепорту на дошку).
 func _props_level() -> Sim:
 	return Sim.new(LevelData.parse([
 		"########################",
@@ -792,7 +752,7 @@ func _props_level() -> Sim:
 		"#......................#",
 		"#......................#",
 		"#......................#",
-		"#.1...SSSSS.....2..W.O.#",
+		"#.1...SSSSS.....2....O.#",
 		"########################",
 	]))
 
@@ -1090,7 +1050,7 @@ func _tiles(values: Array) -> Array:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles, w.star_taken,
+	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles, w.star_taken,
 			w.seesaw_down, w.world_state()])
 
 

@@ -21,7 +21,7 @@ func _init() -> void:
 	_test_pyramid_breaks()
 	_test_crate_breaks()
 	_test_broken_stays_restart_restores()
-	_test_plate_weight_v1_v2()
+	_test_plate_weight_stack()
 	_test_evict_all_or_nothing()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
@@ -45,8 +45,8 @@ func _shelf_rows() -> PackedStringArray:
 	return rows
 
 
-func _shelf(rules := "v2") -> Sim:
-	return Sim.new(LevelData.parse(_shelf_rows(), [], rules))
+func _shelf() -> Sim:
+	return Sim.new(LevelData.parse(_shelf_rows()))
 
 
 ## Рівна підлога (верх на рядку 12), плита в колонці 11, двері A в колонці 17, ящик у колонці 1.
@@ -71,15 +71,12 @@ func _plate_rows() -> PackedStringArray:
 # --- Розбір --------------------------------------------------------------
 
 func _test_parse() -> void:
-	var lvl := LevelData.parse(_shelf_rows(), [], "v2")
-	_check(lvl.errors.is_empty() and lvl.fragiles.size() == 1, "v2: ряд «=» — одна крихка полиця, без помилок")
+	var lvl := LevelData.parse(_shelf_rows())
+	_check(lvl.errors.is_empty() and lvl.fragiles.size() == 1, "ряд «=» — одна крихка полиця, без помилок")
 	var f: Dictionary = lvl.fragiles[0]
 	_check(f.row == SHELF_ROW and f.x0 == SHELF_X0 and f.len == SHELF_LEN, "полиця: рядок 12, колонки 10–14")
 	_check(lvl.solid_at(SHELF_X0, SHELF_ROW) and lvl.fragile_at(SHELF_X0 + 4, SHELF_ROW),
 			"ціла полиця тверда")
-	var v1 := LevelData.parse(_shelf_rows(), [], "v1")
-	_check(not v1.errors.is_empty() and v1.fragiles.is_empty() and not v1.solid_at(SHELF_X0, SHELF_ROW),
-			"v1: «=» — помилка розбору, полиці немає")
 
 
 # --- Поріг ваги ----------------------------------------------------------
@@ -174,37 +171,35 @@ func _test_broken_stays_restart_restores() -> void:
 
 # --- Вага крізь стос (плити) ----------------------------------------------
 
-func _test_plate_weight_v1_v2() -> void:
-	for rules: String in ["v1", "v2"]:
-		var stack := rules == "v2"
-		var w := Sim.new(LevelData.parse(_plate_rows(), [], rules))
-		_settle(w)
-		var heavy := w.players[Sim.HEAVY]
-		var light := w.players[Sim.LIGHT]
-		_put(w, heavy, 11 * T + 8)
-		_place(light, heavy.x + (heavy.w - light.w) / 2, heavy.y - 2.0)
-		_settle(w, 10)
-		var pw := w.plate_weight(0)
-		_check(light.standing_on == Sim.HEAVY and w.plate_down[0] and w.door_open[0]
-				and is_equal_approx(float(pw.weight), 3.0 if stack else 2.0) and pw.first == Sim.HEAVY,
-				"%s: піраміда на плиті — вага %s, плита натиснута" % [rules, "3 (крізь стос)" if stack else "2 (як було)"])
-		_put(w, heavy, 4 * T)
-		_settle(w, 30)
-		_put(w, light, 22 * T)
-		_check(not w.plate_down[0], "%s: усі зійшли — плиту відпущено" % rules)
-		var c := w.crates[0]
-		c.x = 11 * T
-		c.prev_x = c.x
-		_settle(w, 5)
-		_place(light, c.x + (c.w - light.w) / 2, c.y - 2.0)
-		_settle(w, 10)
-		pw = w.plate_weight(0)
-		_check(light.on_crate == 0 and w.plate_down[0]
-				and is_equal_approx(float(pw.weight), 3.0 if stack else 2.0) and pw.first == -1,
-				"%s: легкий на ящику на плиті — вага %s" % [rules, "3 (крізь стос)" if stack else "2 (як було)"])
-		_put(w, light, 22 * T)
-		pw = w.plate_weight(0)
-		_check(is_equal_approx(float(pw.weight), 2.0), "%s: ящик сам на плиті — 2" % rules)
+## Вага на плиті рахується крізь стос: піраміда на плиті — 3, легкий на ящику на плиті — 3, ящик сам — 2.
+func _test_plate_weight_stack() -> void:
+	var w := Sim.new(LevelData.parse(_plate_rows()))
+	_settle(w)
+	var heavy := w.players[Sim.HEAVY]
+	var light := w.players[Sim.LIGHT]
+	_put(w, heavy, 11 * T + 8)
+	_place(light, heavy.x + (heavy.w - light.w) / 2, heavy.y - 2.0)
+	_settle(w, 10)
+	var pw := w.plate_weight(0)
+	_check(light.standing_on == Sim.HEAVY and w.plate_down[0] and w.door_open[0]
+			and is_equal_approx(float(pw.weight), 3.0) and pw.first == Sim.HEAVY,
+			"піраміда на плиті — вага 3 (крізь стос), плита натиснута")
+	_put(w, heavy, 4 * T)
+	_settle(w, 30)
+	_put(w, light, 22 * T)
+	_check(not w.plate_down[0], "усі зійшли — плиту відпущено")
+	var c := w.crates[0]
+	c.x = 11 * T
+	c.prev_x = c.x
+	_settle(w, 5)
+	_place(light, c.x + (c.w - light.w) / 2, c.y - 2.0)
+	_settle(w, 10)
+	pw = w.plate_weight(0)
+	_check(light.on_crate == 0 and w.plate_down[0] and is_equal_approx(float(pw.weight), 3.0) and pw.first == -1,
+			"легкий на ящику на плиті — вага 3 (крізь стос)")
+	_put(w, light, 22 * T)
+	pw = w.plate_weight(0)
+	_check(is_equal_approx(float(pw.weight), 2.0), "ящик сам на плиті — 2")
 
 
 # --- «Виштовхни або не рухайся» ---------------------------------------------
@@ -225,7 +220,7 @@ func _test_evict_all_or_nothing() -> void:
 		"#..........#.................#",
 		"#..1.2.....#.................#",
 		"##############################",
-	]), [], "v2"))
+	])))
 	_settle(w)
 	var heavy := w.players[Sim.HEAVY]
 	var light := w.players[Sim.LIGHT]
@@ -265,7 +260,7 @@ func _det_level() -> Sim:
 		"#######===########====########",
 		"#######...########....########",
 		"##############################",
-	]), [], "v2"))
+	])))
 
 
 func _test_determinism() -> void:
@@ -332,7 +327,7 @@ func _walk_collect(w: Sim, p: Sim.Player, cx: float, ticks: int) -> Array:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles,
+	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles,
 			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
 
 

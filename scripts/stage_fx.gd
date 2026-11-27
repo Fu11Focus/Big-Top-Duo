@@ -162,10 +162,6 @@ func on_events(events: Array[Dictionary]) -> void:
 					_bump_lines(a, b)
 					_trails.append({"id": e.target, "time": BUMP_TRAIL_TIME, "next": 0.0,
 							"color": view.colors[e.target]})
-			"kettlebell_land":
-				if e.get("drop", 0.0) >= TILE:
-					var bell := sim.bell
-					_dust(Vector2(bell.x + bell.w / 2, bell.y + bell.h), 6, 0.8, bell.w)
 			"crate_land":
 				if e.get("drop", 0.0) >= CRATE_DUST_DROP:
 					var crate: Sim.Crate = sim.crates[e.index]

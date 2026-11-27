@@ -5,27 +5,25 @@ extends RefCounted
 ## паперова стіна-афіша праворуч (розбиває легкий, запущений ударом пузом).
 ## Символи: # — тверде, P — афіша, 1/2 — спавни, K — зона кидка напарника,
 ## S — підкидна дошка (ряд непарної довжини, базово SSSSS: посередині тверда опора, по боках краї;
-## під дошкою має бути підлога), * — зірка (ціль номера), E — вихід, W — гиря важкого лежить тут на старті
-## (без W гиря в руках важкого).
-## Об'єкти світу (P3): a–d — плита-кнопка (клітинка повітря над підлогою; натискає вага героя, гирі
-## чи ящика), A–D — двері (стовпчик тайлів, зачинені на старті; відчиняються, коли натиснуті ВСІ плити
-## тієї ж літери), O — ящик. Плити «на один раз» (фіксуються натиснутими назавжди) задає опис кімнати:
-## список літер latch у parse(), напр. ["b"] — усі плити b такі.
+## під дошкою має бути підлога), * — зірка (ціль номера), E — вихід, . — повітря.
+## Об'єкти світу (P3): a–d — плита-кнопка (клітинка повітря над підлогою; натискає вага героя чи ящика),
+## A–D — двері (стовпчик тайлів, зачинені на старті; відчиняються, коли натиснуті ВСІ плити тієї ж літери;
+## двері тримає лише плита, ADR-0010), O — ящик. Плити «на один раз» (фіксуються натиснутими назавжди)
+## задає опис кімнати: список літер latch у parse(), напр. ["b"] — усі плити b такі.
 ## Механіки v2 (ADR-0010, design/abilities.md «Правила v2»): e–h — важка плита літери a–d (e відчиняє
 ## двері A, f — B…): тисне лише вага від 2 (важкий, ящик; легкий сам — ні). @ — кільце для батога
-## (клітинка повітря; під ним має бути повітря, там легкий висне). Набір правил задає опис кімнати
-## (поле "rules": "v2" у Rooms.LIST, аргумент rules у parse()); без нього діють правила v1.
-## У v2 символ W — помилка (гирі немає), у v1 помилка — @ (батіг v1 кілець не знає).
-## = — крихка полиця (v2): тверда, доки вага на ній менша за Sim.FRAGILE_BREAK_WEIGHT; суцільний ряд «=»
-## у рядку — одна полиця, ламається вся й назавжди. У v1 = — помилка.
-## u / v — платформи ліфта-противаги (v2): суцільний ряд «u» у рядку — одна платформа, k-та платформа u
+## (клітинка повітря; під ним має бути повітря, там легкий висне).
+## Будь-який інший символ (зокрема W — гиря механік v1, якої більше немає) — помилка розбору (errors).
+## = — крихка полиця: тверда, доки вага на ній менша за Sim.FRAGILE_BREAK_WEIGHT; суцільний ряд «=»
+## у рядку — одна полиця, ламається вся й назавжди.
+## u / v — платформи ліфта-противаги: суцільний ряд «u» у рядку — одна платформа, k-та платформа u
 ## (у порядку читання) з'єднана мотузкою з k-ю платформою v. На карті платформа стоїть у положенні
 ## рівноваги й ходить на LIFT_REACH тайлів угору й униз. Шахта (усі клітинки, які платформа проходить)
-## має бути порожньою: без тайлів (стін, дверей, афіш, крихких полиць), плит, дошок, кілець і каната. У v1 — помилка.
-## ~ — канат (v2): суцільний ряд «~» у рядку — один канат, поверхня по верху клітинки (клітинка лишається
-## повітрям). T — зона натягу (v2): герой, що стоїть у ній ногами й тримає X, натягує канат. k-тий канат
+## має бути порожньою: без тайлів (стін, дверей, афіш, крихких полиць), плит, дошок, кілець і каната.
+## ~ — канат: суцільний ряд «~» у рядку — один канат, поверхня по верху клітинки (клітинка лишається
+## повітрям). T — зона натягу: герой, що стоїть у ній ногами й тримає X, натягує канат. k-тий канат
 ## (у порядку читання) пов'язаний з k-ю ділянкою зони T (прямокутник). Натягнутий важким канат тримає лише
-## легкого (Sim.ROPE_*). У v1 і ~, і T — помилка.
+## легкого (Sim.ROPE_*).
 ## На етапі 4 рівні будуватиме генератор.
 
 const TILE := 16
@@ -36,34 +34,31 @@ const SOLID := 1
 const POSTER := 2
 ## Зачинені двері: тверді, як стіна. Відчинені — порожня клітинка (стан дверей міняє лише Sim).
 const DOOR := 3
-## Крихка полиця (v2): тверда, доки не зламана. Зламана — порожня клітинка (стан полиці міняє лише Sim).
+## Крихка полиця: тверда, доки не зламана. Зламана — порожня клітинка (стан полиці міняє лише Sim).
 const FRAGILE := 4
 const FRAGILE_CHAR := "="
 ## Літери плит і дверей: індекс літери — «колір» зв'язку (плита a відчиняє двері A).
 const PLATE_CHARS := "abcd"
 const DOOR_CHARS := "ABCD"
-## Важкі плити (v2): та сама літера-«колір», що й у PLATE_CHARS, за тим самим індексом (e ↔ a).
+## Важкі плити: та сама літера-«колір», що й у PLATE_CHARS, за тим самим індексом (e ↔ a).
 const HEAVY_PLATE_CHARS := "efgh"
 const RING_CHAR := "@"
-## Ліфт-противага (v2): символи двох платформ однієї пари.
+## Ліфт-противага: символи двох платформ однієї пари.
 const LIFT_CHARS := "uv"
 ## На скільки тайлів платформа ліфта ходить угору й униз від свого місця на карті (там вона в рівновазі).
 ## Повний хід — 2 × LIFT_REACH = 4 тайли (design/mechanics-v2.md 4.1).
 const LIFT_REACH := 2
-## Канат із натягом (v2): символ каната й символ зони натягу.
+## Канат із натягом: символ каната й символ зони натягу.
 const ROPE_CHAR := "~"
 const TENSION_CHAR := "T"
 
-## Набори правил. v1 — поточні механіки (гиря, батіг тягне напарника й предмети, двері тримає
-## будь-що в прорізі). v2 — ADR-0010: гирі немає, батіг лише до кілець, двері тримає лише плита.
-const RULES_V1 := 1
-const RULES_V2 := 2
-const RULES_NAMES := {"v1": RULES_V1, "v2": RULES_V2}
+## Символи карти, які знає розбір; решта — помилка (невідомий символ).
+const KNOWN_CHARS := "#.P12KS*EOabcdefghABCD@=uv~T"
 
 ## Зони вмінь (design/abilities.md). Клітинки зон — повітря, герой «у зоні», коли стоїть у ній ногами.
 const ZONE_NONE := 0
 const ZONE_THROW := 2      # кидок напарника: важкий кидає легкого з голови по високій дузі (X)
-const ZONE_TENSION := 3    # натяг каната (v2): хто стоїть тут і тримає X, натягує свій канат
+const ZONE_TENSION := 3    # натяг каната: хто стоїть тут і тримає X, натягує свій канат
 const ZONE_CHARS := {"K": ZONE_THROW, TENSION_CHAR: ZONE_TENSION}
 
 const TEST_LEVEL: PackedStringArray = [
@@ -99,13 +94,9 @@ var exit_cells: Array[Vector2i] = []
 ## Підкидні дошки: [{ "row", "x0" (перша клітинка), "len", "pivot" (клітинка опори) }] у тайлах.
 ## Нахил дошки — стан симуляції (Sim.seesaw_down), тут лише розташування.
 var seesaws: Array[Dictionary] = []
-## Клітинка, де на старті лежить гиря важкого (W), або (-1, -1): тоді гиря в руках важкого.
-var kettlebell_cell := Vector2i(-1, -1)
-## Набір правил кімнати (RULES_V1 / RULES_V2). Частина рівня, тож і стану симуляції.
-var rules := RULES_V1
-## Кільця для батога (v2), клітинки в порядку читання рядків.
+## Кільця для батога, клітинки в порядку читання рядків.
 var rings: Array[Vector2i] = []
-## Помилки розбору карти (невідомий набір правил, W у v2, @ у v1). Порожньо — карта коректна.
+## Помилки розбору карти (невідомий символ, ліфт чи канат, що не складаються). Порожньо — карта коректна.
 var errors: PackedStringArray = []
 ## Плити-кнопки: [{ "cell": Vector2i, "letter": 0..3, "latch": bool, "heavy": bool }] у порядку
 ## читання рядків. heavy — важка плита (тисне лише вага від 2).
@@ -116,64 +107,48 @@ var plates: Array[Dictionary] = []
 var doors: Array[Dictionary] = []
 ## Клітинки, де на старті стоять ящики (O), у порядку читання рядків.
 var crate_cells: Array[Vector2i] = []
-## Крихкі полиці (v2): суцільні горизонтальні ряди «=»: [{ "row", "x0", "len" }] у тайлах, у порядку
+## Крихкі полиці: суцільні горизонтальні ряди «=»: [{ "row", "x0", "len" }] у тайлах, у порядку
 ## читання рядків. Зламаність — стан симуляції (Sim.fragile_broken і тайли FRAGILE/EMPTY).
 var fragiles: Array[Dictionary] = []
-## Ліфти-противаги (v2): [{ "u": { "row", "x0", "len" }, "v": { ... } }] у тайлах, у порядку читання
+## Ліфти-противаги: [{ "u": { "row", "x0", "len" }, "v": { ... } }] у тайлах, у порядку читання
 ## платформ u. row — рядок платформи в рівновазі (верх платформи — верх цієї клітинки). Положення ліфта —
 ## стан симуляції (Sim.lift_offset).
 var lifts: Array[Dictionary] = []
-## Канати (v2): суцільні горизонтальні ряди «~»: [{ "row", "x0", "len", "zone": Rect2i (ділянка зони T
+## Канати: суцільні горизонтальні ряди «~»: [{ "row", "x0", "len", "zone": Rect2i (ділянка зони T
 ## у тайлах), "anchor": 0 — зона ближче до лівого кінця, 1 — до правого }] у порядку читання рядків.
 ## Поверхня каната — верх клітинки row. Натяг — стан симуляції (Sim.rope_tension, Sim.rope_taut).
 var ropes: Array[Dictionary] = []
 
 
-static func parse(rows: PackedStringArray, latch: Array = [], rules_name := "v1") -> LevelData:
+static func parse(rows: PackedStringArray, latch: Array = []) -> LevelData:
 	var lvl := LevelData.new()
-	if RULES_NAMES.has(rules_name):
-		lvl.rules = RULES_NAMES[rules_name]
-	else:
-		lvl._error("unknown rules '%s', using v1" % rules_name)
 	lvl.height = rows.size()
 	lvl.width = rows[0].length()
 	lvl.tiles.resize(lvl.width * lvl.height)
 	lvl.zones.resize(lvl.width * lvl.height)
 	lvl.spawns.resize(2)
-	var v1_rope_reported := false # канат і зону T у v1-кімнаті повідомляємо один раз, а не на кожну клітинку
+	var unknown_reported := "" # невідомі символи повідомляємо по одному разу, а не на кожну клітинку
 	for ty in lvl.height:
 		for tx in lvl.width:
 			var ch := rows[ty][tx]
-			if ch == "#":
+			if not KNOWN_CHARS.contains(ch):
+				if not unknown_reported.contains(ch):
+					lvl._error("unknown symbol '%s' at (%d, %d)" % [ch, tx, ty])
+					unknown_reported += ch
+			elif ch == "#":
 				lvl.tiles[ty * lvl.width + tx] = SOLID
 			elif ch == "P":
 				lvl.tiles[ty * lvl.width + tx] = POSTER
 			elif ch == "1" or ch == "2":
 				lvl.spawns[int(ch) - 1] = Vector2(tx * TILE, ty * TILE) # лівий верхній кут тайла спавну
-			elif ch == TENSION_CHAR and lvl.rules != RULES_V2:
-				if not v1_rope_reported:
-					lvl._error("tension zone T at (%d, %d) in a v1 room: ropes are v2 only" % [tx, ty])
-					v1_rope_reported = true
 			elif ZONE_CHARS.has(ch):
 				lvl.zones[ty * lvl.width + tx] = ZONE_CHARS[ch]
-			elif ch == ROPE_CHAR:
-				if lvl.rules != RULES_V2 and not v1_rope_reported:
-					lvl._error("rope ~ at (%d, %d) in a v1 room: ropes are v2 only" % [tx, ty])
-					v1_rope_reported = true
 			elif ch == "*":
 				lvl.stars.append(Vector2i(tx, ty))
 			elif ch == "E":
 				lvl.exit_cells.append(Vector2i(tx, ty))
-			elif ch == "W":
-				if lvl.rules == RULES_V2:
-					lvl._error("kettlebell W at (%d, %d) in a v2 room: v2 has no kettlebell" % [tx, ty])
-				else:
-					lvl.kettlebell_cell = Vector2i(tx, ty)
 			elif ch == RING_CHAR:
-				if lvl.rules == RULES_V2:
-					lvl.rings.append(Vector2i(tx, ty))
-				else:
-					lvl._error("ring @ at (%d, %d) in a v1 room: rings are v2 only" % [tx, ty])
+				lvl.rings.append(Vector2i(tx, ty))
 			elif PLATE_CHARS.contains(ch) or HEAVY_PLATE_CHARS.contains(ch):
 				var heavy := HEAVY_PLATE_CHARS.contains(ch)
 				var letter := HEAVY_PLATE_CHARS.find(ch) if heavy else PLATE_CHARS.find(ch)
@@ -183,32 +158,20 @@ static func parse(rows: PackedStringArray, latch: Array = [], rules_name := "v1"
 				lvl.tiles[ty * lvl.width + tx] = DOOR
 			elif ch == "O":
 				lvl.crate_cells.append(Vector2i(tx, ty))
-			elif LIFT_CHARS.contains(ch):
-				if lvl.rules != RULES_V2:
-					lvl._error("lift platform %s at (%d, %d) in a v1 room: lifts are v2 only" % [ch, tx, ty])
 			elif ch == FRAGILE_CHAR:
-				if lvl.rules == RULES_V2:
-					lvl.tiles[ty * lvl.width + tx] = FRAGILE
-				else:
-					lvl._error("fragile shelf = at (%d, %d) in a v1 room: fragile shelves are v2 only" % [tx, ty])
+				lvl.tiles[ty * lvl.width + tx] = FRAGILE
 	lvl._build_zone_areas()
 	lvl._parse_doors(rows)
 	lvl._parse_seesaws(rows)
 	lvl._parse_fragiles()
-	if lvl.rules == RULES_V2:
-		lvl._parse_ropes(rows)
-		lvl._parse_lifts(rows)
+	lvl._parse_ropes(rows)
+	lvl._parse_lifts(rows)
 	return lvl
 
 
 func _error(msg: String) -> void:
 	errors.append(msg)
 	push_error("LevelData: " + msg)
-
-
-## Правила v2 (ADR-0010) діють у цій кімнаті.
-func is_v2() -> bool:
-	return rules == RULES_V2
 
 
 ## Дошки: суцільні ряди «S». Опора (середня клітинка) — тверда, краї — повітря:
@@ -436,21 +399,6 @@ func door_at(tx: int, ty: int) -> bool:
 	if tx < 0 or tx >= width or ty < 0 or ty >= height:
 		return false
 	return tiles[ty * width + tx] == DOOR
-
-
-## Гиря замурована: W оточений із 4 боків твердими тайлами (не дверима, що відчиняються, і не афішами,
-## що рвуться). Так записують кімнату «без гирі»: Sim без W дає гирю в руки важкому. Замуровану гирю
-## ніхто не дістане, тож рендер її не малює (видима недосяжна гиря — хибна приманка, плейтест 4,
-## docs/design/puzzles-p4b.md), а метрика P5 не рахує її приманкою.
-func kettlebell_sealed() -> bool:
-	var c := kettlebell_cell
-	if c.x < 0:
-		return false
-	for v: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		var n := c + v
-		if not solid_at(n.x, n.y) or door_at(n.x, n.y) or poster_at(n.x, n.y):
-			return false
-	return true
 
 
 ## Зачиняє (тверді тайли DOOR) чи відчиняє (порожні) двері з індексом i. Викликає лише Sim.

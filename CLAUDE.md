@@ -18,9 +18,9 @@
 - `scripts/sim.gd` (`Sim`): **детермінована** симуляція. Чиста логіка на `RefCounted`, без вузлів сцени.
 - `scripts/level_data.gd` (`LevelData`): тайлова сітка рівня, зони, зірки, вихід.
 - `scripts/rooms.gd` (`Rooms`): ручні кімнати-уроки (текстові карти).
-- `scripts/input_manager.gd` (`InputManager`): пристрої → слоти гравців → нейтральний ввід `{move_x, move_y, jump, bump, action, ability}`.
+- `scripts/input_manager.gd` (`InputManager`): пристрої → слоти гравців → нейтральний ввід `{move_x, move_y, jump, bump, action, ability}` (`ability` — батіг легкого до кілець `@`; Y важкого — резерв; є ще `aim_digital`, `dash`).
 - `scripts/world_view.gd` (`WorldView`): лише малює стан `Sim`.
-- `scripts/gen/` (`ReachTable`, `PuzzleModel`, `PuzzleSolver`, `PuzzleMetrics`): абстрактна модель кімнати, розв'язувач і метрика для генератора P5. Не викликається з `Sim` (`docs/design/generator-p5.md`).
+- `scripts/gen/` (`ReachTable`, `PuzzleModel`, `PuzzleSolver`, `PuzzleMetrics`, `V1Corpus`): абстрактна модель кімнати, розв'язувач і метрика для генератора P5; працює на замороженому корпусі кімнат v1 (`v1_corpus.gd`), гри він не стосується. Не викликається з `Sim` (`docs/design/generator-p5.md`).
 - `scripts/ui_tokens.gd` (`UiTokens`): токени дизайн-системи; з них `tools/build_theme.gd` збирає `assets/theme/duo_theme.tres` (руками не правити).
 - `scripts/settings.gd` (автозавантаження `Settings`): збережені налаштування, зараз мова.
 - `locale/*.po`: переклади (ключ → текст).

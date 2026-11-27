@@ -1,66 +1,42 @@
 extends RefCounted
-## Перебір обхідних шляхів у кімнатах-уроках: усі дії з таблиці досяжності (docs/design/reach.md),
-## окрім кидка, батога й підкидної дошки. Стос «гиря на ящику» пробуємо лише в кімнатах з ящиком. Дії легкого — також із ривком (RB) у будь-який крок польоту.
+## Перебір обхідних шляхів у кімнатах: дії героїв з таблиці досяжності (docs/design/reach.md),
+## окрім кидка й підкидної дошки. Дії легкого — також із ривком (RB) у будь-який крок польоту.
+## Дій «з ящика» (легкий чи піраміда на ящику, важкий з ящика) поки немає — крок 3 механік v2 (ADR-0010).
 ## Кожну дію пробуємо в багатьох точках біля цілі,
 ## з найкращим моментом натискання (перебором, як у tests/test_reach.gd) і двома способами кермування.
 ## Кімната вимагає задуманої дії, якщо жодна з цих спроб не дістає цілі.
 ##
 ## Не тест сам по собі (tools/test.sh запускає лише test_*.gd): його підключають test_zones,
-## test_seesaw і test_abilities через preload.
+## test_zones, test_seesaw, test_puzzles і test_room_cannonball_v2 через preload.
 
 const T := LevelData.TILE
 
 ## Дії легкого (ціль — зірка).
 enum {
-	LIGHT_JUMP,          # легкий сам
-	LIGHT_BELL,          # легкий з гирі
-	PYRAMID,             # легкий стрибає з голови важкого, що стоїть
-	PYRAMID_JUMP,        # піраміда в стрибку: важкий стрибає, легкий відштовхується в момент t
-	PYRAMID_BELL,        # піраміда на гирі
-	PYRAMID_JUMP_BELL,   # піраміда в стрибку з гирі
-	BUMP_GROUND,         # удар пузом, легкий на землі перед важким
-	BUMP_HEAD,           # удар пузом з голови
-	BUMP_HEAD_JUMP,      # удар пузом з голови в стрибку важкого (удар у момент t)
-	BUMP_HEAD_BELL,      # удар пузом з голови важкого на гирі
-	BUMP_HEAD_JUMP_BELL, # те саме в стрибку з гирі
-	LIGHT_STACK,         # легкий зі стосу «гиря на ящику» (потрібен ящик у кімнаті)
-	PYRAMID_STACK,       # піраміда на стосі: важкий на гирі на ящику, легкий з його голови
-	PYRAMID_JUMP_STACK,  # піраміда в стрибку зі стосу
+	LIGHT_JUMP,     # легкий сам
+	PYRAMID,        # легкий стрибає з голови важкого, що стоїть
+	PYRAMID_JUMP,   # піраміда в стрибку: важкий стрибає, легкий відштовхується в момент t
+	BUMP_GROUND,    # удар пузом, легкий на землі перед важким
+	BUMP_HEAD,      # удар пузом з голови
+	BUMP_HEAD_JUMP, # удар пузом з голови в стрибку важкого (удар у момент t)
 }
 
 ## Дії важкого (ціль — уступ).
 enum {
-	HEAVY_JUMP,            # важкий сам
-	HEAVY_BELL,            # важкий з гирі
-	HEAVY_ON_LIGHT,        # важкий стрибає з голови легкого
-	HEAVY_ON_LIGHT_JUMP,   # те саме, а легкий підстрибує під ним (важкий відштовхується в момент t)
-	HEAVY_ON_LIGHT_BELL,   # важкий з голови легкого, що стоїть на гирі
-	HEAVY_ON_LIGHT_JUMP_BELL,
-	HEAVY_STACK,           # важкий зі стосу «гиря на ящику» (потрібен ящик у кімнаті)
-	HEAVY_ON_LIGHT_STACK,  # важкий з голови легкого, що стоїть на стосі
+	HEAVY_JUMP,          # важкий сам
+	HEAVY_ON_LIGHT,      # важкий стрибає з голови легкого
+	HEAVY_ON_LIGHT_JUMP, # те саме, а легкий підстрибує під ним (важкий відштовхується в момент t)
 }
 
-const LIGHT_KINDS := [LIGHT_JUMP, LIGHT_BELL, PYRAMID, PYRAMID_JUMP, PYRAMID_BELL, PYRAMID_JUMP_BELL,
-		BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL,
-		LIGHT_STACK, PYRAMID_STACK, PYRAMID_JUMP_STACK]
-const NO_BELL_KINDS := [LIGHT_JUMP, PYRAMID, PYRAMID_JUMP, BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP]
-const HEAVY_KINDS := [HEAVY_JUMP, HEAVY_BELL, HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP, HEAVY_ON_LIGHT_BELL,
-		HEAVY_ON_LIGHT_JUMP_BELL, HEAVY_STACK, HEAVY_ON_LIGHT_STACK]
-## Дії зі стосу «гиря на ящику»: у кімнаті без ящика їх пропускаємо
-const STACK_KINDS := [LIGHT_STACK, PYRAMID_STACK, PYRAMID_JUMP_STACK]
-const HEAVY_STACK_KINDS := [HEAVY_STACK, HEAVY_ON_LIGHT_STACK]
+const LIGHT_KINDS := [LIGHT_JUMP, PYRAMID, PYRAMID_JUMP, BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP]
+const HEAVY_KINDS := [HEAVY_JUMP, HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP]
 
-const _BELL_KINDS := [LIGHT_BELL, PYRAMID_BELL, PYRAMID_JUMP_BELL, BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL]
-const _TIMED_KINDS := [PYRAMID_JUMP, PYRAMID_JUMP_BELL, BUMP_HEAD_JUMP, BUMP_HEAD_JUMP_BELL, PYRAMID_JUMP_STACK]
-const _HEAVY_BELL_KINDS := [HEAVY_BELL, HEAVY_ON_LIGHT_BELL, HEAVY_ON_LIGHT_JUMP_BELL]
-const _HEAVY_TIMED_KINDS := [HEAVY_ON_LIGHT_JUMP, HEAVY_ON_LIGHT_JUMP_BELL]
-const _KIND_NAMES := ["легкий сам", "легкий з гирі", "піраміда", "піраміда в стрибку", "піраміда на гирі",
-		"піраміда в стрибку з гирі", "удар пузом з землі", "удар пузом з голови",
-		"удар пузом з голови в стрибку", "удар пузом з голови на гирі", "удар пузом з голови в стрибку з гирі",
-		"легкий зі стосу", "піраміда на стосі", "піраміда в стрибку зі стосу"]
-const _HEAVY_KIND_NAMES := ["важкий сам", "важкий з гирі", "важкий з голови легкого",
-		"важкий з голови легкого в стрибку", "важкий з голови легкого на гирі",
-		"важкий з голови легкого в стрибку на гирі", "важкий зі стосу", "важкий з голови легкого на стосі"]
+const _BUMP_KINDS := [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP]
+const _TIMED_KINDS := [PYRAMID_JUMP, BUMP_HEAD_JUMP]
+const _HEAVY_TIMED_KINDS := [HEAVY_ON_LIGHT_JUMP]
+const _KIND_NAMES := ["легкий сам", "піраміда", "піраміда в стрибку", "удар пузом з землі", "удар пузом з голови",
+		"удар пузом з голови в стрибку"]
+const _HEAVY_KIND_NAMES := ["важкий сам", "важкий з голови легкого", "важкий з голови легкого в стрибку"]
 
 const RANGE := 8        # на скільки тайлів ліворуч і праворуч від цілі ставимо героїв
 const BUMP_RANGE := 14  # удар пузом летить далеко: його пробуємо ширше
@@ -81,10 +57,7 @@ static func light_star(room: int, star_i: int, kinds: Array) -> String:
 	var star_cx := (star.x + 0.5) * T
 	var star_bottom := (star.y + 1) * T
 	for kind: int in kinds:
-		if kind in STACK_KINDS and lvl.crate_cells.is_empty():
-			continue
-		var rng := BUMP_RANGE if kind in [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL,
-				BUMP_HEAD_JUMP_BELL] else RANGE
+		var rng := BUMP_RANGE if kind in _BUMP_KINDS else RANGE
 		var ts: Array = range(0, MAX_T + 1) if kind in _TIMED_KINDS else [0]
 		for k in range(-rng * 2, rng * 2 + 1):
 			var cx := star_cx + k * T / 2.0
@@ -105,10 +78,7 @@ static func light_star(room: int, star_i: int, kinds: Array) -> String:
 
 ## Перша вдала спроба важкого стати на поверхню на висоті top_y правіше за x_min, або "".
 static func heavy_ledge(room: int, top_y: float, x_min: float, kinds: Array) -> String:
-	var no_crate := Rooms.load_room(room).crate_cells.is_empty()
 	for kind: int in kinds:
-		if kind in HEAVY_STACK_KINDS and no_crate:
-			continue
 		var ts: Array = range(0, MAX_T + 1) if kind in _HEAVY_TIMED_KINDS else [0]
 		for k in range(1, RANGE * 2 + 1):
 			var cx := x_min - k * T / 2.0
@@ -136,16 +106,8 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 	if is_nan(ground):
 		return false
 	var stand := ground
-	if kind in _BELL_KINDS:
-		if not _put_bell(w, cx, ground):
-			return false
-		stand = w.bell.y
-	elif kind in STACK_KINDS:
-		if not _put_stack(w, cx, ground):
-			return false
-		stand = w.bell.y
 	match kind:
-		LIGHT_JUMP, LIGHT_BELL, LIGHT_STACK:
+		LIGHT_JUMP:
 			if not _place(w, light, cx, stand):
 				return false
 			_park(w, heavy, cx)
@@ -162,12 +124,11 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 			if not _place(w, light, cx, heavy.y - 0.5):
 				return false
 	_settle(w, 6)
-	if kind in [PYRAMID, PYRAMID_JUMP, PYRAMID_BELL, PYRAMID_JUMP_BELL, BUMP_HEAD, BUMP_HEAD_JUMP,
-			BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL, PYRAMID_STACK, PYRAMID_JUMP_STACK] and light.standing_on != heavy.id:
+	if kind in [PYRAMID, PYRAMID_JUMP, BUMP_HEAD, BUMP_HEAD_JUMP] and light.standing_on != heavy.id:
 		return false
 	heavy.facing = dir
-	var is_bump := kind in [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL]
-	var heavy_jumps := kind in [PYRAMID_JUMP, PYRAMID_JUMP_BELL, BUMP_HEAD_JUMP, BUMP_HEAD_JUMP_BELL, PYRAMID_JUMP_STACK]
+	var is_bump := kind in _BUMP_KINDS
+	var heavy_jumps := kind in [PYRAMID_JUMP, BUMP_HEAD_JUMP]
 	var gone := false # легкий уже відірвався (стрибнув або його запустили)
 	for i in 240:
 		var hin := _in()
@@ -216,16 +177,8 @@ static func _heavy_try(room: int, top_y: float, x_min: float, kind: int, cx: flo
 	if is_nan(ground):
 		return false
 	var stand := ground
-	if kind in _HEAVY_BELL_KINDS:
-		if not _put_bell(w, cx, ground):
-			return false
-		stand = w.bell.y
-	elif kind in HEAVY_STACK_KINDS:
-		if not _put_stack(w, cx, ground):
-			return false
-		stand = w.bell.y
 	match kind:
-		HEAVY_JUMP, HEAVY_BELL, HEAVY_STACK:
+		HEAVY_JUMP:
 			if not _place(w, heavy, cx, stand):
 				return false
 			_park(w, light, cx)
@@ -236,8 +189,7 @@ static func _heavy_try(room: int, top_y: float, x_min: float, kind: int, cx: flo
 			if not _place(w, heavy, cx, light.y - 0.5):
 				return false
 	_settle(w, 6)
-	if kind in [HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP, HEAVY_ON_LIGHT_BELL, HEAVY_ON_LIGHT_JUMP_BELL, HEAVY_ON_LIGHT_STACK] \
-			and heavy.standing_on != light.id:
+	if kind in [HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP] and heavy.standing_on != light.id:
 		return false
 	var light_jumps := kind in _HEAVY_TIMED_KINDS
 	for i in 240:
@@ -276,45 +228,6 @@ static func _ground(w: Sim, cx: float) -> float:
 	while row > 0 and w.level.solid_at(col, row):
 		row -= 1
 	return (row + 1) * T
-
-
-## Кладе гирю центром у cx на висоту ground. false — не влазить.
-static func _put_bell(w: Sim, cx: float, ground: float) -> bool:
-	var b := w.bell
-	b.holder = -1
-	b.pull_n = 0
-	b.x = cx - b.w / 2
-	b.y = ground - b.h
-	b.vx = 0.0
-	b.vy = 0.0
-	b.prev_x = b.x
-	b.prev_y = b.y
-	b.air_top_y = b.y
-	b.on_ground = false
-	b.standing_on = -1
-	return not w._box_hits_tile(b.x, b.y, b.w, b.h)
-
-
-## Стос «гиря на ящику»: перший ящик кімнати центром у cx на висоту ground, гиря на ньому
-## (у грі важкий стрибає над ящиком і скидає гирю з-під ніг). false — не влазить або ящика немає.
-static func _put_stack(w: Sim, cx: float, ground: float) -> bool:
-	if w.crates.is_empty():
-		return false
-	var c := w.crates[0]
-	c.pull_n = 0
-	c.x = cx - c.w / 2
-	c.y = ground - c.h
-	c.vx = 0.0
-	c.vy = 0.0
-	c.prev_x = c.x
-	c.prev_y = c.y
-	c.air_top_y = c.y
-	c.on_ground = false
-	c.standing_on = -1
-	c.on_crate = -1
-	if w._box_hits_tile(c.x, c.y, c.w, c.h):
-		return false
-	return _put_bell(w, cx, c.y)
 
 
 ## Ставить героя центром у cx ногами на bottom. false — там тверде.

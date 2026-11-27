@@ -2,7 +2,7 @@ class_name ReachTable
 extends RefCounted
 ## Таблиця досяжності для абстрактної моделі головоломок (P5, docs/design/generator-p5.md).
 ## VALUES — дослівна копія EXPECT з tests/test_reach.gd (виміри з Sim); test_reach.gd звіряє,
-## що копія не розійшлася з оригіналом. Тут же — як з цих чисел виходять уступи двох режимів
+## що копія не розійшлася з оригіналом. V1_VALUES — заморожені виміри механік v1 для моделі v1. Тут же — як з цих чисел виходять уступи двох режимів
 ## і теги виконання (robust / tight / precision).
 ##
 ## Режими:
@@ -32,7 +32,6 @@ const VALUES := {
 	"light.run_dist": 3.9, # було 4.8 / 4 / 5
 	"light.gap_stand": 3,
 	"light.gap_run": 4,
-	"heavy_bell_hands.height": 2.3,
 	# 3–5. Стоси
 	"heavy_carry.height": 1.4,
 	"heavy_carry.ledge": 1,
@@ -40,20 +39,10 @@ const VALUES := {
 	"pyramid.height": 4.6,
 	"pyramid.ledge": 4,
 	# З голови напарника в повітрі поштовх слабший (Sim.AIR_PUSH_MULT, BUMP_AIR_MULT): «в стрибку»
-	# трохи вище, ніж стоячи, але уступ 5 (з гирі — 6) не бере
+	# трохи вище, ніж стоячи, але уступ 5 не бере
 	"pyramid_jump.height": 4.8,
 	"pyramid_jump.ledge": 4,
-	"light_bell.height": 4.3,
-	"light_bell.ledge": 4,
-	"heavy_bell.height": 3.2,
-	"heavy_bell.ledge": 3,
-	"heavy_carry_bell.height": 2.3,
-	"heavy_carry_bell.ledge": 2,
-	"pyramid_bell.height": 5.4,
-	"pyramid_bell.ledge": 5,
-	"pyramid_jump_bell.height": 5.7,
-	"pyramid_jump_bell.ledge": 5,
-	# Ящик (P3) — опора рівно в тайл (гиря 14/16 тайла), тож усе з ящика трохи вище, ніж з гирі
+	# Ящик (P3) — опора рівно в тайл
 	"light_crate.height": 4.4,
 	"light_crate.ledge": 4,
 	"heavy_crate.height": 3.3,
@@ -64,24 +53,11 @@ const VALUES := {
 	"pyramid_crate.ledge": 5,
 	"pyramid_jump_crate.height": 5.8,
 	"pyramid_jump_crate.ledge": 5,
-	# Стос «гиря на ящику» (важкий скидає гирю в стрибку над ящиком): опора 30/16 ≈ 1.9 тайла.
-	# Піраміда на стосі бере уступ 6 — територію кидка й дошки; батіг на важкого на стосі — теж 6
-	"stack.heavy.height": 4.2,
-	"stack.heavy.ledge": 4,
-	"stack.light.height": 5.3,
-	"stack.light.ledge": 5,
-	"stack.pyramid.height": 6.4,
-	"stack.pyramid.ledge": 6,
-	"stack.pyramid_jump.height": 6.7,
-	"stack.pyramid_jump.ledge": 6,
-	"stack.whip.ledge": 6,
 	# 6. Удар пузом
 	"bump.ground.height": 3.4,
 	"bump.ground.dist": 11.7,
 	"bump.head.height": 4.6,
 	"bump.head.dist": 12.7,
-	"bump.head_bell.height": 5.4,
-	"bump.head_bell.dist": 13.3,
 	"bump.head_jump.height": 4.8,
 	"bump.ground.gap": 11,
 	"bump.head.gap": 12,
@@ -89,7 +65,6 @@ const VALUES := {
 	"bump.head.ledge": 4,
 	# 7. Прицільний кидок
 	"throw.up.height": 8.2,
-	"throw.up_bell.height": 9.1,
 	"throw.default.dist": 14.9,
 	"throw.default_passive.dist": 14.6,
 	"throw.up_passive.height": 8.2,
@@ -98,17 +73,6 @@ const VALUES := {
 	"throw.ledge_at_2": 8,
 	"throw.ledge_at_4": 8,
 	"throw.ledge_at_6": 7,
-	# 8. Батіг
-	"whip.reach_x": 3.9, # було 4.0: удар з руки, дальність від центру легкого (цілі кроки від руки)
-	"whip.reach_up": 3.8,
-	"whip.reach_diag": 2.6, # було 2.7: те саме
-	"whip.ledge_stand": 4,
-	"whip.ledge_jump": 4, # було 7: напарника в польоті батіг не тягне, тож як стоячи
-	"whip.ledge_bell": 5,
-	"whip.gap": 3,
-	"whip.gap_edge": 5, # P4: обоє звисають над прірвою, скільки стоять (легкий до 8.5, важкий до 11.5 од.)
-	"whip.ledge_carry": 4, # P4: важкий з гирею в руках — як без неї
-	"whip.ledge_crate": 4, # P4: ящик з підлоги на уступ (у польоті ящик теж ловиться)
 	# 9. Пасивні правила
 	"tunnel.light_1": true,
 	"tunnel.heavy_1": false,
@@ -128,8 +92,6 @@ const VALUES := {
 	"seesaw.heavy_drop_32.light_timed": 5.8,
 	"seesaw.heavy_drop_50.light": 8.5,
 	"seesaw.heavy_drop_50.light_timed": 9.1,
-	"seesaw.bell_drop.light": 5.4,
-	"seesaw.bell_drop.light_timed": 6.0,
 	"seesaw.crate_drop_70.light": 12.1, # P4, «Противага»: ящик з помосту h 7 на піднятий край
 	"seesaw.crate_drop_70.light_timed": 12.7,
 	"seesaw.duo.light": [5.0, 6.4, 7.6, 8.8, 10.0, 11.2, 12.5, 13.7, 14.9, 16.1, 16.4, 16.4, 16.4, 16.4, 16.4, 16.4],
@@ -167,6 +129,52 @@ const VALUES := {
 	"dash.throw.best.dist": 16.0, # ривок на спуску без завмирання: +0.3 тайла до кидка без ривка
 }
 
+## Виміри механік v1, яких у грі більше немає (гиря, стос «гиря на ящику», батіг по напарнику й предметах,
+## ADR-0010). Заморожені: модель PuzzleModel поки знає лише механіки v1 і розв'язує корпус V1Corpus. Sim їх
+## більше не міряє (tests/test_reach.gd), тож це не копія EXPECT. Прибрати разом з моделлю v1 (крок 2 P5).
+const V1_VALUES := {
+	"heavy_bell_hands.height": 2.3,
+	"light_bell.height": 4.3,
+	"light_bell.ledge": 4,
+	"heavy_bell.height": 3.2,
+	"heavy_bell.ledge": 3,
+	"heavy_carry_bell.height": 2.3,
+	"heavy_carry_bell.ledge": 2,
+	"pyramid_bell.height": 5.4,
+	"pyramid_bell.ledge": 5,
+	"pyramid_jump_bell.height": 5.7,
+	"pyramid_jump_bell.ledge": 5,
+	"stack.heavy.height": 4.2,
+	"stack.heavy.ledge": 4,
+	"stack.light.height": 5.3,
+	"stack.light.ledge": 5,
+	"stack.pyramid.height": 6.4,
+	"stack.pyramid.ledge": 6,
+	"stack.pyramid_jump.height": 6.7,
+	"stack.pyramid_jump.ledge": 6,
+	"stack.whip.ledge": 6,
+	"bump.head_bell.height": 5.4,
+	"bump.head_bell.dist": 13.3,
+	"throw.up_bell.height": 9.1,
+	"whip.reach_x": 3.9, # було 4.0: удар з руки, дальність від центру легкого (цілі кроки від руки)
+	"whip.reach_up": 3.8,
+	"whip.reach_diag": 2.6, # було 2.7: те саме
+	"whip.ledge_stand": 4,
+	"whip.ledge_jump": 4, # було 7: напарника в польоті батіг не тягне, тож як стоячи
+	"whip.ledge_bell": 5,
+	"whip.gap": 3,
+	"whip.gap_edge": 5, # P4: обоє звисають над прірвою, скільки стоять (легкий до 8.5, важкий до 11.5 од.)
+	"whip.ledge_carry": 4, # P4: важкий з гирею в руках — як без неї
+	"whip.ledge_crate": 4, # P4: ящик з підлоги на уступ (у польоті ящик теж ловиться)
+	"seesaw.bell_drop.light": 5.4,
+	"seesaw.bell_drop.light_timed": 6.0,
+}
+
+
+## Число з таблиці: виміряне (VALUES) або заморожене v1 (V1_VALUES).
+static func value(key: String) -> Variant:
+	return VALUES[key] if VALUES.has(key) else V1_VALUES[key]
+
 # --- Числа поза EXPECT ---------------------------------------------------------
 # Виміряні сценаріями в tests/test_puzzles.gd (не в EXPECT) або оцінки моделі. Кожне — з поясненням.
 
@@ -194,40 +202,40 @@ const ROCK_CYCLES_PER_STEP := 4
 static func ledge(names: Array, permissive: bool) -> int:
 	var best := 0
 	for n: String in names:
-		var v := floori(float(VALUES[n + ".height"]) + PERMISSIVE_TOL) if permissive else int(VALUES[n + ".ledge"])
+		var v := floori(float(value(n + ".height")) + PERMISSIVE_TOL) if permissive else int(value(n + ".ledge"))
 		best = maxi(best, v)
 	return best
 
 
 ## Тег виконання дії за запасом висоти над виміряним уступом.
 static func tag(name: String) -> int:
-	var margin := float(VALUES[name + ".height"]) - float(VALUES[name + ".ledge"])
+	var margin := float(value(name + ".height")) - float(value(name + ".ledge"))
 	return TAG_ROBUST if margin >= ROBUST_MARGIN else TAG_TIGHT
 
 
 ## Скільки клітинок по горизонталі (центр до центру) дістає батіг: дальність від центру легкого
 ## до краю цілі + пів клітинки цілі.
 static func whip_cells(permissive: bool) -> int:
-	return floori(float(VALUES["whip.reach_x"]) + 0.5 + (PERMISSIVE_TOL if permissive else 0.0))
+	return floori(float(value("whip.reach_x")) + 0.5 + (PERMISSIVE_TOL if permissive else 0.0))
 
 
 ## Найвищий підйом (клітинок) кидком на відстань dx клітинок від важкого: throw.ledge_at_2/4/6,
 ## далі спадає до нуля на дальності throw.default.dist.
 static func throw_rise(dx: int) -> int:
 	if dx <= 4:
-		return int(VALUES["throw.ledge_at_4"])
+		return int(value("throw.ledge_at_4"))
 	if dx <= 6:
-		return int(VALUES["throw.ledge_at_6"])
-	var far := floori(float(VALUES["throw.default.dist"]))
+		return int(value("throw.ledge_at_6"))
+	var far := floori(float(value("throw.default.dist")))
 	if dx >= far:
 		return 0
-	return floori(float(VALUES["throw.ledge_at_6"]) * float(far - dx) / float(far - 6))
+	return floori(float(value("throw.ledge_at_6")) * float(far - dx) / float(far - 6))
 
 
 ## Висота підкидання (тайли) після падіння предмета вагою 2 з fall тайлів на піднятий край.
 static func crate_drop_height(fall: float, launched_light: bool) -> float:
 	if launched_light:
-		return float(VALUES["seesaw.crate_drop_70.light"]) * fall / CRATE_DROP_REF
+		return float(value("seesaw.crate_drop_70.light")) * fall / CRATE_DROP_REF
 	return CRATE_DROP7_HEAVY * fall / CRATE_DROP_REF
 
 
@@ -238,7 +246,7 @@ static func hero_drop_height(fall: float, dropper_heavy: bool) -> float:
 
 ## Розгойдування в дуеті: перший цикл (з 1), на якому герой злітає щонайменше на rise тайлів; 0 — ніколи.
 static func rock_cycles(rise: float, light: bool) -> int:
-	var values: Array = VALUES["seesaw.duo.light" if light else "seesaw.duo.heavy"]
+	var values: Array = value("seesaw.duo.light" if light else "seesaw.duo.heavy")
 	for k in values.size():
 		if float(values[k]) >= rise:
 			return k + 1

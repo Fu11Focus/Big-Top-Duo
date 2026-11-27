@@ -51,9 +51,9 @@ func _init() -> void:
 ## люка й шахтою v — стіна; підвал досяжний лише шахтою u; комин, камера, дах, лаз, завіса й зірка — як у v1.
 func _test_structure() -> void:
 	var lvl := _level()
-	_check(lvl.errors.is_empty() and lvl.rules == LevelData.RULES_V2, "кімната v2 без помилок розбору %s" % str(lvl.errors))
-	_check(lvl.rings.is_empty() and lvl.ropes.is_empty() and lvl.fragiles.is_empty() and lvl.kettlebell_cell == Vector2i(-1, -1),
-			"кілець, каната, крихких полиць і гирі немає: батіг і Y важкого тут нічого не роблять")
+	_check(lvl.errors.is_empty(), "кімната без помилок розбору %s" % str(lvl.errors))
+	_check(lvl.rings.is_empty() and lvl.ropes.is_empty() and lvl.fragiles.is_empty(),
+			"кілець, каната й крихких полиць немає: батіг тут нічого не робить")
 	var board: Dictionary = lvl.seesaws[0]
 	_check(lvl.seesaws.size() == 1 and int(board.x0) == CHIMNEY and int(board.len) == 5 and int(board.row) == FLOOR - 1,
 			"дошка в колонках 10–14 на підлозі підвалу")
@@ -413,10 +413,10 @@ func _test_heavy_no_way_in() -> void:
 	_check(found == "", "важкий без дошки в камеру не потрапляє %s" % ("" if found == "" else "(обхід: %s)" % found))
 
 
-## Зірка лише кидком: перебір room_bypass з підлоги камери (усі дії без гирі, з ривком) і стрибки з ривком з
+## Зірка лише кидком: перебір room_bypass з підлоги камери (усі дії, з ривком) і стрибки з ривком з
 ## даху й лазу — завіса не пускає.
 func _test_star_needs_throw() -> void:
-	var found: String = RB.light_star(_room(), 0, RB.NO_BELL_KINDS)
+	var found: String = RB.light_star(_room(), 0, RB.LIGHT_KINDS)
 	_check(found == "", "без кидка з камери зірку не дістати %s" % ("" if found == "" else "(обхід: %s)" % found))
 	var star_hit := ""
 	for x in [9.5, 10.5, 11.5, 12.5, 13.5, 14.5]:

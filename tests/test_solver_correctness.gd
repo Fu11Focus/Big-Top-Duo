@@ -88,7 +88,7 @@ func _test_fixture_canon() -> void:
 		var b := _solve(PackedStringArray(CANON_MIRROR), [], mode, 0)
 		_check(b.status == PuzzleSolver.STATUS_SOLVED and b.length == 0, "важкий уже біля виходу (%s): L=0 (%s L=%d)" % [
 				name, b.status, b.length])
-		var m := PuzzleModel.new(LevelData.parse(PackedStringArray(CANON_MIRROR), []), mode)
+		var m := V1Corpus.model(PackedStringArray(CANON_MIRROR), [], mode)
 		_check(m.cx[m.start_state[PuzzleModel.HEAVY]] >= 8, "дзеркало (%s): старт важкого праворуч від ящиків (x=%d)" % [
 				name, m.cx[m.start_state[PuzzleModel.HEAVY]]])
 
@@ -100,7 +100,7 @@ func _test_fixture_step_taken() -> void:
 	_check(s.status == PuzzleSolver.STATUS_SOLVED and s.length == 2, "консервативно: L=2 (ящик до полиці, ящик під стовп): %s L=%d %s" % [
 			s.status, s.length, " | ".join(s.describe())])
 	# На рівні наступників: ящик біля полиці, важкий унизу — є хід важкого на полицю
-	var m := PuzzleModel.new(LevelData.parse(PackedStringArray(STEP_TAKEN), []), CONS, true, STEP_BANS)
+	var m := V1Corpus.model(PackedStringArray(STEP_TAKEN), [], CONS, true, STEP_BANS)
 	var st := m.start_state.duplicate()
 	st[PuzzleModel.S_CRATES] = 8 * m.W + 11
 	st[PuzzleModel.HEAVY] = 8 * m.W + 9
@@ -121,7 +121,7 @@ func _test_fixture_step_taken() -> void:
 func _test_fixture_drop_cache() -> void:
 	print("\n## Фікстура: кеш падіння на дошку")
 	var rows := PackedStringArray(DROP_ROOM)
-	var m := PuzzleModel.new(LevelData.parse(rows, []), CONS)
+	var m := V1Corpus.model(rows, [], CONS)
 	var shelf := 4 * m.W + 8
 	var st_a := m.start_state.duplicate()
 	st_a[PuzzleModel.LIGHT] = shelf
@@ -130,7 +130,7 @@ func _test_fixture_drop_cache() -> void:
 	var r := m.single(shelf)
 	var a: Array = m._max_drop(st_a, PuzzleModel.LIGHT, r, 0, 0, m.open_for(st_a, PuzzleModel.LIGHT), m._drop_world(st_a))
 	var b: Array = m._max_drop(st_b, PuzzleModel.LIGHT, r, 0, 0, m.open_for(st_b, PuzzleModel.LIGHT), m._drop_world(st_b))
-	var fresh := PuzzleModel.new(LevelData.parse(rows, []), CONS)
+	var fresh := V1Corpus.model(rows, [], CONS)
 	var rf := fresh.single(shelf)
 	var bf: Array = fresh._max_drop(st_b, PuzzleModel.LIGHT, rf, 0, 0, fresh.open_for(st_b, PuzzleModel.LIGHT),
 			fresh._drop_world(st_b))
@@ -145,15 +145,15 @@ func _test_fixture_drop_cache() -> void:
 func _test_astar_equals_dijkstra() -> void:
 	print("\n## A* = Дейкстра")
 	var cases: Array = []
-	for i in Rooms.count():
-		if not P4B.has(Rooms.title_key(i)) and not _rules_v2(i):
-			cases.append([Rooms.title_key(i), PackedStringArray(Rooms.LIST[i].rows), Rooms.LIST[i].get("latch", []), 0])
+	for i in V1Corpus.count():
+		if not P4B.has(V1Corpus.title(i)):
+			cases.append([V1Corpus.title(i), V1Corpus.rows(i), V1Corpus.latch(i), 0])
 	cases.append(["CANON_MIRROR", PackedStringArray(CANON_MIRROR), [], 0])
 	cases.append(["STEP_TAKEN", PackedStringArray(STEP_TAKEN), [], STEP_BANS])
 	for c: Array in cases:
 		for mode: int in [CONS, PERM]:
 			var a := _solve(c[1], c[2], mode, c[3])
-			var m := PuzzleModel.new(LevelData.parse(c[1], c[2]), mode, true, c[3])
+			var m := V1Corpus.model(c[1], c[2], mode, true, c[3])
 			var d := PuzzleSolver.new(m)
 			d.max_states = LIMIT
 			d.solve(true, false)
@@ -172,12 +172,12 @@ func _test_warm_cache_determinism() -> void:
 	for title: String in ["room.seesaw.title", "room.plate.title", "room.swap.title", "room.ticket.title",
 			"room.counterweight.title", "room.trust.title", "room.two_trips.title"]:
 		var i := _index(title)
-		var rows := PackedStringArray(Rooms.LIST[i].rows)
-		var latch: Array = Rooms.LIST[i].get("latch", [])
+		var rows := V1Corpus.rows(i)
+		var latch: Array = V1Corpus.latch(i)
 		for mode: int in [CONS, PERM]:
 			if mode == PERM and P4B.has(title):
 				continue   # дозвільно на P4b — секунди на кожен прогін
-			var m := PuzzleModel.new(LevelData.parse(rows, latch), mode)
+			var m := V1Corpus.model(rows, latch, mode)
 			var a := PuzzleSolver.new(m)
 			a.max_states = LIMIT
 			a.solve()
@@ -213,15 +213,13 @@ func _test_warm_cache_determinism() -> void:
 func _test_permissive_not_longer() -> void:
 	print("\n## Дозвільний не довший за консервативний")
 	var slow := OS.get_environment("DUO_SLOW_TESTS") == "1"
-	for i in Rooms.count():
-		var title := Rooms.title_key(i)
+	for i in V1Corpus.count():
+		var title := V1Corpus.title(i)
 		if title == "room.cannonball.title" and not slow:
 			print("  %s — пропущено (DUO_SLOW_TESTS=1, щоб перевірити)" % title)
 			continue
-		if _rules_v2(i):
-			continue
-		var rows := PackedStringArray(Rooms.LIST[i].rows)
-		var latch: Array = Rooms.LIST[i].get("latch", [])
+		var rows := V1Corpus.rows(i)
+		var latch: Array = V1Corpus.latch(i)
 		var c := _solve(rows, latch, CONS, 0)
 		var p := _solve(rows, latch, PERM, 0)
 		_check(c.status == PuzzleSolver.STATUS_SOLVED and p.status == PuzzleSolver.STATUS_SOLVED and p.length <= c.length,
@@ -230,13 +228,8 @@ func _test_permissive_not_longer() -> void:
 
 # --- Допоміжне ------------------------------------------------------------------
 
-## Кімната з правилами v2 (ADR-0010): розв'язувач P5 механік v2 не знає, тож її пропускаємо.
-func _rules_v2(i: int) -> bool:
-	return Rooms.LIST[i].get("rules", "v1") == "v2"
-
-
 func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int) -> PuzzleSolver:
-	var m := PuzzleModel.new(LevelData.parse(rows, latch), mode, true, ban)
+	var m := V1Corpus.model(rows, latch, mode, true, ban)
 	var s := PuzzleSolver.new(m)
 	s.max_states = LIMIT
 	s.solve()
@@ -244,8 +237,8 @@ func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int) -> Puzzl
 
 
 func _index(title: String) -> int:
-	for i in Rooms.count():
-		if Rooms.title_key(i) == title:
+	for i in V1Corpus.count():
+		if V1Corpus.title(i) == title:
 			return i
 	return -1
 

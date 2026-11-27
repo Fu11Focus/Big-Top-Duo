@@ -156,6 +156,8 @@ var allow_precision := true
 var banned := 0
 
 var level: LevelData
+## Клітинка гирі на старті (W корпусу v1), (-1, -1) — у руках важкого. LevelData гирі не знає.
+var bell_cell := Vector2i(-1, -1)
 var W := 0
 var H := 0
 var N := 0
@@ -287,8 +289,10 @@ const SETTLE_BRANCHES_MAX := 64
 const SETTLE_STEPS_MAX := 24
 
 
-func _init(lvl: LevelData, mode_: int, allow_precision_ := true, banned_ := 0) -> void:
+## bell_cell_ — клітинка гирі на старті (символ W корпусу v1, V1Corpus.model), (-1, -1) — гиря в руках важкого.
+func _init(lvl: LevelData, mode_: int, allow_precision_ := true, banned_ := 0, bell_cell_ := Vector2i(-1, -1)) -> void:
 	level = lvl
+	bell_cell = bell_cell_
 	mode = mode_
 	permissive = mode_ == MODE_PERMISSIVE
 	allow_precision = allow_precision_
@@ -299,10 +303,10 @@ func _init(lvl: LevelData, mode_: int, allow_precision_ := true, banned_ := 0) -
 	ledge_bump_ground = ReachTable.ledge(["bump.ground"], permissive)
 	ledge_bump_head = ReachTable.ledge(["bump.head", "bump.head_jump"] if permissive else ["bump.head"], permissive)
 	whip_dx = ReachTable.whip_cells(permissive)
-	whip_ledge = int(ReachTable.VALUES["whip.ledge_stand"])
+	whip_ledge = int(ReachTable.value("whip.ledge_stand"))
 	dash = ReachTable.DASH_CELLS if permissive else 0
-	bump_ground_dist = floori(float(ReachTable.VALUES["bump.ground.dist"]))
-	bump_head_dist = floori(float(ReachTable.VALUES["bump.head.dist"]))
+	bump_ground_dist = floori(float(ReachTable.value("bump.ground.dist")))
+	bump_head_dist = floori(float(ReachTable.value("bump.head.dist")))
 	for rise in range(0, 12):
 		var best := 0
 		for dx in range(0, 16):
@@ -1382,7 +1386,7 @@ func _rel_launch(b: int, c: int) -> void:
 	var tol := ReachTable.PERMISSIVE_TOL if permissive else 0.0
 	_launch_steer = ReachTable.LAUNCH_STEER_LIGHT if b == LIGHT else ReachTable.LAUNCH_STEER_HEAVY
 	var seen := PackedInt32Array()
-	var duo: Array = ReachTable.VALUES["seesaw.duo.light" if b == LIGHT else "seesaw.duo.heavy"]
+	var duo: Array = ReachTable.value("seesaw.duo.light" if b == LIGHT else "seesaw.duo.heavy")
 	var h := ReachTable.hero_drop_height(float(col), b == LIGHT)
 	var n := 0
 	for tier in range(1, 5):
@@ -2009,7 +2013,7 @@ func _build_start() -> void:
 		var s: Vector2 = level.spawns[b]
 		st[b] = int(s.y / LevelData.TILE) * W + int(s.x / LevelData.TILE)
 		spawn_cell[b] = st[b]
-	var kb := level.kettlebell_cell
+	var kb := bell_cell
 	st[S_BELL] = kb.y * W + kb.x if kb.x >= 0 else BELL_HELD
 	for i in n_crates:
 		st[S_CRATES + i] = crate_home[i]
@@ -3709,7 +3713,7 @@ func _succ_rock(st: PackedInt32Array, combos: Array, out: Array) -> void:
 					var s1 := st.duplicate()
 					s1[flier] = c
 					s1[other] = oc
-					var values: Array = ReachTable.VALUES["seesaw.duo.light" if flier == LIGHT else "seesaw.duo.heavy"]
+					var values: Array = ReachTable.value("seesaw.duo.light" if flier == LIGHT else "seesaw.duo.heavy")
 					var tol := ReachTable.PERMISSIVE_TOL if permissive else 0.0
 					var best_cost := {}
 					var order := PackedInt32Array()

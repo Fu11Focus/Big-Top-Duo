@@ -59,14 +59,12 @@ const COLOR_CUE := Color.WHITE
 const EDGE_FLASH_LIFE := 0.35  # спалах краю дошки після влучання в ритм, секунди
 const EDGE_MISS_LIFE := 0.5    # тьмяне згасання краю після промаху, секунди
 const COLOR_MISS := Color(UiTokens.INK_300, 0.8)
-## Гиря важкого й батіг легкого (ADR-0007). Тимчасові фігури, поки немає арту.
-const COLOR_BELL := Color("7a7396")
-const COLOR_BELL_SHINE := Color("d9d3f2")
+## Батіг легкого (ADR-0007). Тимчасові фігури, поки немає арту.
 const COLOR_WHIP := Color("f2e3c6")
 const WHIP_FX_LIFE := 0.18     # скільки секунд видно хльост батога
 const WHIP_AIM_DASH := 3.0     # приціл батога: довжина риски пунктиру, в одиницях (проміжок такий самий)
 const WHIP_AIM_ALPHA := 0.7    # приціл батога: прозорість пунктиру
-const WHIP_TARGET_PAD := 2.5   # рамка підсвітки цілі, у яку влучить батіг: відступ від тіла, в одиницях
+const WHIP_TARGET_PAD := 2.5   # рамка підсвітки кільця, у яке влучить батіг: відступ від кільця, в одиницях
 ## Ривок легкого (RB): шлейф силуетів і швидкісні риски позаду.
 const DASH_GHOST_LIFE := 0.26  # скільки секунд тане кожен силует шлейфу
 const DASH_GHOST_ALPHA := 0.45 # прозорість свіжого силуету шлейфу (далі тане до нуля)
@@ -85,17 +83,17 @@ const PLATE_PAD_UP := 3.0       # висота подушки плити, кол
 const PLATE_PAD_DOWN := 1.0     # і коли натиснуто
 const PLATE_PRESS_SPEED := 18.0 # як швидко плита опускається й піднімається в рендері (більше — різкіше)
 const DOOR_ANIM_SPEED := 5.0    # як швидко ґрати дверей ховаються вгору чи опускаються (частка за секунду)
-## Важка плита (v2): ширший сталевий постамент із заклепками й дві лампочки («вага 2»).
+## Важка плита: ширший сталевий постамент із заклепками й дві лампочки («вага 2»).
 const COLOR_HEAVY_PLATE := Color("5b5470")      # сталь постаменту
 const COLOR_HEAVY_PLATE_RIVET := Color("a59fc0") # заклепки
-## Кільце для батога (v2): металеве кільце на кронштейні, що світиться, коли на нього цілиться батіг.
+## Кільце для батога: металеве кільце на кронштейні, що світиться, коли на нього цілиться батіг.
 const COLOR_RING := Color("e8c26a")
 const RING_RADIUS := 3.2     # радіус кільця, в одиницях
 const RING_THICK := 1.1      # товщина кільця
 const RING_GLOW := 2.0       # сяйво кільця під прицілом і в мить підтягування
 const COLOR_CRATE := Color("8a5230")      # дерево ящика
 const COLOR_CRATE_DARK := Color("5e3420") # щілини між дошками
-## Крихка полиця (v2): старі вицвілі дошки на ажурних кроквах — видно, що вона ненадійна.
+## Крихка полиця: старі вицвілі дошки на ажурних кроквах — видно, що вона ненадійна.
 const COLOR_FRAGILE := Color("b4946a")       # вицвіле дерево дощок
 const COLOR_FRAGILE_DARK := Color("4a3426")  # щілини, крокви, тріщини
 const COLOR_FRAGILE_STRAIN := Color("ff6a3d") # тріщини світяться, поки на полиці вага
@@ -105,7 +103,7 @@ const FRAGILE_SHAKE_SPEED := 45.0 # частота тремтіння (рад/с
 const FRAGILE_STRAIN_GLOW := 1.8  # яскравість тріщин під вагою (HDR)
 const FRAGILE_CHIPS := 2          # скільки трісок відлітає, коли на полиці вперше з'являються тріщини
 const FRAGILE_DEBRIS := 5         # скільки уламків на кожен тайл зламаної полиці
-## Ліфт-противага (v2): сталева платформа на вуздечці, мотузка через два блоки під стелею.
+## Ліфт-противага: сталева платформа на вуздечці, мотузка через два блоки під стелею.
 const COLOR_LIFT := Color("6d6a86")       # сталь платформи
 const COLOR_LIFT_DARK := Color("3c3950")  # низ платформи, напрямні шахти
 const COLOR_LIFT_ROPE := Color("c9a66b")  # мотузка
@@ -115,7 +113,7 @@ const LIFT_BRIDLE_H := 6.0    # висота вуздечки (трикутни�
 const LIFT_PIP_GLOW := 1.8    # вогники ваги світяться (HDR)
 const LIFT_JOLT := 1.2        # на скільки одиниць платформа смикається, рушаючи й стаючи (лише рендер)
 const LIFT_JOLT_DECAY := 12.0 # як швидко гасне смикання (1/с)
-## Канат із натягом (v2): лише рендер, на Sim не впливає.
+## Канат із натягом: лише рендер, на Sim не впливає.
 const COLOR_ROPE := Color("dcc08a")       # пенька каната
 const COLOR_ROPE_DARK := Color("5c4632")  # стовпчики кріплення, блок, бухта на підлозі
 const ROPE_THICK := 1.1        # товщина каната, в одиницях
@@ -150,9 +148,6 @@ var _seesaw_tilt: Array[float] = []
 var _flashes: Array[Dictionary] = []
 ## Спалахи й згасання краю дошки: { board, side, hit, life }. Суто візуальні.
 var _edge_fx: Array[Dictionary] = []
-## Squash & stretch гирі (приземлилась — сплющилась).
-var _bell_squash := Vector2.ONE
-var _bell_squash_vel := Vector2.ZERO
 ## Об'єкти світу в рендері: глибина натискання плит (0..1), відкритість дверей (0..1),
 ## squash ящиків. Тягнуться до стану Sim, на нього не впливають.
 var _plate_anim: Array[float] = []
@@ -172,8 +167,6 @@ var _dash_lines: Array[Dictionary] = []
 ## Риг важкого (null — малюємо тимчасову фігурку) і шар поверх героїв.
 var _heavy_rig: HeavyRig
 var _front: FrontLayer
-## Клітинка замурованої гирі (LevelData.kettlebell_sealed; -1, -1 — немає): малюємо її як стіну, гирю не малюємо.
-var _sealed_bell := Vector2i(-1, -1)
 
 
 ## Шар поверх героїв: малює те, що має перекривати риг важкого (WorldView малює під ним).
@@ -205,8 +198,6 @@ func reset() -> void:
 	_whips.clear()
 	_dash_ghosts.clear()
 	_dash_lines.clear()
-	_bell_squash = Vector2.ONE
-	_bell_squash_vel = Vector2.ZERO
 	_seesaw_tilt.clear()
 	for d in sim.seesaw_down:
 		_seesaw_tilt.append(float(d))
@@ -234,8 +225,6 @@ func reset() -> void:
 		_rope_twang.append(0.0)
 	if _heavy_rig != null:
 		_heavy_rig.reset()
-	# Замурована гиря = кімната без гирі, Sim вимагає W: малюємо нішу стіною, гирю не малюємо
-	_sealed_bell = sim.level.kettlebell_cell if sim.level.kettlebell_sealed() else Vector2i(-1, -1)
 
 
 ## Видимий на екрані прямокутник у локальних координатах вузла (для WorldView і фону — в
@@ -271,9 +260,7 @@ func on_events(events: Array[Dictionary]) -> void:
 			"jump":
 				_squash[id] = Vector2(0.75, 1.3)
 			"seesaw":
-				if e.get("kettlebell", false):
-					_bell_squash = Vector2(1.4, 0.65)
-				elif e.get("crate", -1) != -1:
+				if e.get("crate", -1) != -1:
 					_crate_squash[e.crate] = Vector2(1.3, 0.7)
 				else:
 					_squash[id] = Vector2(1.45, 0.6) # той, хто впав, присідає разом із краєм
@@ -312,28 +299,9 @@ func on_events(events: Array[Dictionary]) -> void:
 			"fragile_break":
 				for tx in range(int(e.x0), int(e.x0) + int(e.len)):
 					_spawn_debris(tx, int(e.row), [COLOR_FRAGILE, COLOR_FRAGILE_DARK], FRAGILE_DEBRIS, true)
-			"kettlebell_place", "kettlebell_drop":
-				_squash[id] = Vector2(1.2, 0.85)
-				_bell_squash = Vector2(0.85, 1.2)
-			"kettlebell_blocked":
-				# «Туп»: гиря в руках сплющується об перешкоду, важкий смикається — покласти не вийшло
-				_bell_squash = Vector2(1.3, 0.7)
-				_squash[id] = Vector2(1.1, 0.9)
-			"kettlebell_pickup":
-				_squash[id] = Vector2(1.3, 0.75) # присів, піднімаючи
-				_bell_squash = Vector2(0.8, 1.25)
-			"kettlebell_land":
-				var kb := clampf(float(e.speed) / 400.0, 0.2, 1.0)
-				_bell_squash = Vector2(1.0 + 0.4 * kb, 1.0 - 0.35 * kb)
-			"kettlebell_return":
-				_bell_squash = Vector2(0.6, 1.4)
 			"whip":
 				_squash[id] = Vector2(1.25, 0.85)
 				_whips.append({"from": e.from, "to": e.to, "hit": e.hit, "life": WHIP_FX_LIFE, "id": id})
-				if e.target != -1:
-					_squash[e.target] = Vector2(0.7, 1.4)
-				elif e.kettlebell:
-					_bell_squash = Vector2(0.75, 1.3)
 			"lift_start":
 				_lift_jolt[e.index] = -LIFT_JOLT * float(e.dir)
 			"lift_stop":
@@ -416,9 +384,6 @@ func _process(delta: float) -> void:
 	for fx in _edge_fx:
 		fx.life -= delta
 	_edge_fx = _edge_fx.filter(func(fx): return fx.life > 0.0)
-	var bell_force := (Vector2.ONE - _bell_squash) * 320.0 - _bell_squash_vel * 18.0
-	_bell_squash_vel += bell_force * delta
-	_bell_squash += _bell_squash_vel * delta
 	for wh in _whips:
 		wh.life -= delta
 	_whips = _whips.filter(func(wh): return wh.life > 0.0)
@@ -479,19 +444,13 @@ func _draw() -> void:
 	_draw_exit()
 	_draw_stars()
 	_draw_crates()
-	if sim.bell.holder == -1 and _sealed_bell.x < 0:
-		_draw_bell()
 	_draw_dash_fx()
 	var rp := _rig_player()
-	if rp != null and sim.bell.holder >= 0:
-		_draw_bell() # з ригом гиря в руках позаду нього: ближня рука лягає на гирю спереду
 	for p in sim.players:
 		if p == rp:
 			_draw_shadow(p) # саме тіло — вузол HeavyRig поверх цього шару
 		else:
 			_draw_player(p)
-	if rp == null and sim.bell.holder >= 0:
-		_draw_bell() # у руках — поверх фігурки важкого
 
 
 ## Поверх героїв (викликає FrontLayer): батіг, приціл, підказки, спалахи, клапті афіш.
@@ -527,16 +486,14 @@ func _draw_tiles() -> void:
 
 	for ty in range(y0, y1 + 1):
 		for tx in range(x0, x1 + 1):
-			var sealed := Vector2i(tx, ty) == _sealed_bell
-			if not (sealed or level.solid_at(tx, ty)) or _is_pivot(tx, ty) or level.door_at(tx, ty) \
+			if not level.solid_at(tx, ty) or _is_pivot(tx, ty) or level.door_at(tx, ty) \
 					or level.fragile_at(tx, ty):
 				continue
 			var pos := Vector2(tx * TILE, ty * TILE)
 			if level.poster_at(tx, ty):
 				_draw_poster(pos, ty)
 				continue
-			var above_sealed := Vector2i(tx, ty - 1) == _sealed_bell
-			var exposed_top := not (above_sealed or level.solid_at(tx, ty - 1)) or level.poster_at(tx, ty - 1) \
+			var exposed_top := not level.solid_at(tx, ty - 1) or level.poster_at(tx, ty - 1) \
 					or _is_pivot(tx, ty - 1) or level.door_at(tx, ty - 1) or level.fragile_at(tx, ty - 1)
 			draw_rect(Rect2(pos, Vector2(TILE, TILE)), COLOR_TILE if exposed_top else COLOR_TILE_DARK)
 			if exposed_top:
@@ -544,7 +501,7 @@ func _draw_tiles() -> void:
 				draw_rect(Rect2(pos + Vector2(0, 1.0), Vector2(TILE, 1.5)), Color(COLOR_EDGE, 0.25))
 
 
-## Крихкі полиці (v2): цілі — вицвілий настил на ажурних кроквах зі щілинами між короткими дошками
+## Крихкі полиці: цілі — вицвілий настил на ажурних кроквах зі щілинами між короткими дошками
 ## (крихкість видно одразу). Хтось уже стояв — тріщини; поки на полиці вага — тріщини світяться,
 ## настил тремтить. Зламана не малюється (уламки — _debris).
 func _draw_fragiles() -> void:
@@ -575,7 +532,7 @@ func _draw_fragiles() -> void:
 				_draw_crack(deck, tx, c)
 
 
-## Ліфти-противаги (v2): напрямні шахти (видно хід і межі), сталеві платформи на вуздечках, мотузка
+## Ліфти-противаги: напрямні шахти (видно хід і межі), сталеві платформи на вуздечках, мотузка
 ## вгору до блоків під стелею й поміж блоками. Блоки крутяться разом із рухом. На платформі —
 ## вогники ваги (скільки на ній зараз: 1 легкий, 2 важкий чи ящик, 3 піраміда).
 func _draw_lifts() -> void:
@@ -650,7 +607,7 @@ func _rope_sag_target(i: int) -> float:
 	return 1.0 if sim.rope_tension[i] == 0.0 else ROPE_SAG_HALF
 
 
-## Канати (v2): стовпчики кріплення на кінцях, канат між ними (натягнутий — рівний, прогинається під
+## Канати: стовпчики кріплення на кінцях, канат між ними (натягнутий — рівний, прогинається під
 ## легким; провислий — дугою донизу, видно здалеку, що по ньому не пройти). Від кінця з боку зони натягу —
 ## блок і трос: до рук того, хто тримає, або вільним кінцем до бухти на підлозі зони.
 func _draw_ropes() -> void:
@@ -851,7 +808,7 @@ func _draw_plates() -> void:
 			_draw_latch_lock(Vector2(x0 + w - 2.0, pad.position.y - 2.5), c, sim.plate_latched[i])
 
 
-## Кільця для батога (v2): кронштейн до найближчої стелі над кільцем (якщо вона поруч) і кільце.
+## Кільця для батога: кронштейн до найближчої стелі над кільцем (якщо вона поруч) і кільце.
 ## Під прицілом батога кільце світиться й пульсує.
 func _draw_rings() -> void:
 	var aimed := {}
@@ -876,7 +833,7 @@ func _draw_rings() -> void:
 		draw_arc(center, RING_RADIUS, PI * 1.1, PI * 1.6, 8, Color(1, 1, 1, 0.6), 0.5, true)
 
 
-## Мотузка батога від легкого до кільця, поки він летить до нього (v2).
+## Мотузка батога від легкого до кільця, поки він летить до нього.
 func _draw_ring_ropes(ci: CanvasItem) -> void:
 	for p in sim.players:
 		if p.ring_pull == -1:
@@ -1073,7 +1030,7 @@ func _draw_throw_preview(ci: CanvasItem, p: Sim.Player) -> void:
 
 
 ## Приціл батога: пунктир від легкого до місця удару (обривається на стіні), що «біжить» уперед.
-## Ціль, у яку влучить, — у пульсуючій рамці кольору зірки, на кінці лінії — кільце.
+## Кільце, у яке влучить, — у пульсуючій рамці кольору зірки; повз — крапка на кінці лінії.
 func _draw_whip_preview(ci: CanvasItem, p: Sim.Player) -> void:
 	var pv := sim.whip_preview(p)
 	if pv.is_empty():
@@ -1089,24 +1046,13 @@ func _draw_whip_preview(ci: CanvasItem, p: Sim.Player) -> void:
 		var b := from + dir * minf(u + WHIP_AIM_DASH, line_len)
 		ci.draw_line(a, b, Color(COLOR_WHIP, WHIP_AIM_ALPHA * (1.0 - 0.5 * u / maxf(line_len, 1.0))), 1.0, true)
 		u += step
-	var target: Sim.Body = pv.target
-	if int(pv.get("ring", -1)) != -1:
-		# Влучить у кільце (v2): кільце світиться в _draw_rings, тут — рамка навколо нього
+	if int(pv.ring) != -1:
+		# Влучить у кільце: кільце світиться в _draw_rings, тут — рамка навколо нього
 		var rc := sim.ring_center(int(pv.ring))
 		var rpulse := 0.5 + 0.5 * sin(_time * 10.0)
 		ci.draw_arc(rc, RING_RADIUS + WHIP_TARGET_PAD + rpulse * 0.8, 0.0, TAU, 20, Color(COLOR_STAR, 0.6 + 0.4 * rpulse), 1.0, true)
 		return
-	if target == null:
-		ci.draw_circle(to, 1.2, Color(COLOR_WHIP, WHIP_AIM_ALPHA), true, -1.0, true)
-		return
-	var pos := Vector2(target.x, target.y)
-	if target is Sim.Player:
-		pos = interpolated_pos(target as Sim.Player)
-	var pulse := 0.5 + 0.5 * sin(_time * 10.0)
-	var pad := WHIP_TARGET_PAD + pulse * 0.8
-	var rect := Rect2(pos - Vector2(pad, pad), Vector2(target.w, target.h) + Vector2(pad, pad) * 2.0)
-	ci.draw_rect(rect, Color(COLOR_STAR, 0.6 + 0.4 * pulse), false, 1.0, true)
-	ci.draw_arc(to, 2.5, 0.0, TAU, 16, Color(COLOR_STAR, 0.9), 1.0, true)
+	ci.draw_circle(to, 1.2, Color(COLOR_WHIP, WHIP_AIM_ALPHA), true, -1.0, true)
 
 
 ## Кулька-підказка над героєм з кнопкою, яку можна натиснути.
@@ -1256,32 +1202,7 @@ func _draw_dash_fx() -> void:
 			draw_line(Vector2(start, y), Vector2(start - dir * length, y), Color(COLOR_DASH_LINE, 0.75 * k), 0.9, true)
 
 
-## Гиря: кругле тіло з ручкою зверху й відблиском. Позиція інтерполюється, як у героїв.
-func _draw_bell() -> void:
-	var b := sim.bell
-	var t := Engine.get_physics_interpolation_fraction()
-	var pos := Vector2(lerpf(b.prev_x, b.x, t), lerpf(b.prev_y, b.y, t))
-	var s := _bell_squash
-	var base := pos + Vector2(b.w / 2, b.h) # низ по центру
-	var r := b.w * 0.5
-	draw_set_transform(base, 0.0, s)
-	if b.holder == -1:
-		# Тінь
-		draw_set_transform(base, 0.0, Vector2(s.x, 0.3))
-		draw_circle(Vector2.ZERO, r * 0.9, Color(0, 0, 0, 0.35), true, -1.0, true)
-		draw_set_transform(base, 0.0, s)
-	var body_c := Vector2(0, -r * 0.82)
-	# Ручка: товста дуга над тілом
-	draw_arc(Vector2(0, -r * 1.45), r * 0.5, PI * 1.05, PI * 1.95, 16, COLOR_BELL.darkened(0.25), 2.4, true)
-	draw_arc(Vector2(0, -r * 1.45), r * 0.5, PI * 1.05, PI * 1.95, 16, Color(COLOR_BELL_SHINE, 0.5), 0.6, true)
-	draw_circle(body_c, r * 0.82, COLOR_BELL, true, -1.0, true)
-	draw_rect(Rect2(-r * 0.55, -r * 0.18, r * 1.1, r * 0.18), COLOR_BELL) # пласке дно
-	draw_circle(body_c + Vector2(-r * 0.3, -r * 0.3), r * 0.22, Color(COLOR_BELL_SHINE, 0.7), true, -1.0, true)
-	draw_arc(body_c, r * 0.82, 0.0, TAU, 24, COLOR_BELL.darkened(0.45), 0.7, true)
-	draw_set_transform(Vector2.ZERO)
-
-
-## Хльост батога: хвиляста лінія від легкого до цілі (або на всю дальність), що швидко гасне.
+## Хльост батога: хвиляста лінія від легкого до кільця (або на всю дальність), що швидко гасне.
 ## Влучання — яскравий спалах на кінці.
 func _draw_whips(ci: CanvasItem) -> void:
 	for wh in _whips:

@@ -60,7 +60,7 @@ func _rows(extra := {}) -> PackedStringArray:
 
 
 func _rope(extra := {}) -> Sim:
-	var w := Sim.new(LevelData.parse(_rows(extra), [], "v2"))
+	var w := Sim.new(LevelData.parse(_rows(extra)))
 	_settle(w, 10)
 	return w
 
@@ -78,23 +78,19 @@ func _test_parse() -> void:
 	for r in _rows():
 		if r.length() != 40:
 			_check(false, "рядок тестової карти має 40 символів: %s" % r)
-	var lvl := LevelData.parse(_rows(), [], "v2")
-	_check(lvl.errors.is_empty() and lvl.ropes.size() == 1, "v2: один канат, одна зона T, без помилок")
+	var lvl := LevelData.parse(_rows())
+	_check(lvl.errors.is_empty() and lvl.ropes.size() == 1, "один канат, одна зона T, без помилок")
 	var r: Dictionary = lvl.ropes[0] if lvl.ropes.size() > 0 else {}
 	_check(r.get("row") == ROPE_ROW and r.get("x0") == ROPE_X0 and r.get("len") == ROPE_LEN
 			and r.get("zone") == Rect2i(2, 9, 3, 1) and r.get("anchor") == 0,
 			"канат: рядок 10, колонки 9–22, зона T (2, 9) 3×1, кріплення з лівого кінця")
 	_check(not lvl.solid_at(ROPE_X0, ROPE_ROW) and lvl.zone_at(3, 9) == LevelData.ZONE_TENSION,
 			"клітинка каната — повітря (канат рахує Sim), T — зона натягу")
-	var v1 := LevelData.parse(_rows({9: "#....1.2" + ".".repeat(31) + "#"}), [], "v1")
-	_check(not v1.errors.is_empty() and v1.ropes.is_empty(), "v1: канат ~ — помилка розбору, каната немає")
-	var v1t := LevelData.parse(_rows({10: "#" + "#".repeat(39)}), [], "v1")
-	_check(not v1t.errors.is_empty() and v1t.zone_at(3, 9) == LevelData.ZONE_NONE, "v1: зона T — помилка, зони немає")
-	var no_zone := LevelData.parse(_rows({9: "#....1.2" + ".".repeat(31) + "#"}), [], "v2")
+	var no_zone := LevelData.parse(_rows({9: "#....1.2" + ".".repeat(31) + "#"}))
 	_check(not no_zone.errors.is_empty() and no_zone.ropes.is_empty(), "канат без зони T — помилка, каната немає")
-	var no_rope := LevelData.parse(_rows({10: "#" + "#".repeat(39)}), [], "v2")
+	var no_rope := LevelData.parse(_rows({10: "#" + "#".repeat(39)}))
 	_check(not no_rope.errors.is_empty() and no_rope.ropes.is_empty(), "зона T без каната — помилка")
-	var two := LevelData.parse(_rows({3: "#..~~~~.........................TT.....#"}), [], "v2")
+	var two := LevelData.parse(_rows({3: "#..~~~~.........................TT.....#"}))
 	_check(two.errors.is_empty() and two.ropes.size() == 2 and two.ropes[0].row == 3
 			and two.ropes[0].zone == Rect2i(32, 3, 2, 1) and two.ropes[1].row == ROPE_ROW
 			and two.ropes[1].zone == Rect2i(2, 9, 3, 1) and two.ropes[0].anchor == 1,
@@ -440,7 +436,7 @@ func _test_lift_shaft() -> void:
 		5: "#...........uu............vv...........#",
 		7: "#.........~~~~~~~~.....................#",
 		10: "#" + "#".repeat(39),
-	}), [], "v2")
+	}))
 	_check(bad.lifts.is_empty() and Array(bad.errors).any(func(e: String) -> bool: return e.contains("rope in shaft")),
 			"канат у шахті ліфта — помилка розбору, ліфта немає")
 

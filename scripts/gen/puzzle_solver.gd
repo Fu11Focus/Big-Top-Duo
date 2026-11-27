@@ -255,10 +255,10 @@ func describe(to_id := -1) -> PackedStringArray:
 	return out
 
 
-## Зручна обгортка: розв'язати кімнату з карти.
+## Зручна обгортка: розв'язати кімнату з карти (карта корпусу v1, з W — V1Corpus.model).
 static func solve_rows(rows: PackedStringArray, latch: Array, mode: int, precision := true, ban := 0,
 		limit := MAX_STATES) -> PuzzleSolver:
-	var m := PuzzleModel.new(LevelData.parse(rows, latch), mode, precision, ban)
+	var m := V1Corpus.model(rows, latch, mode, precision, ban)
 	var s := PuzzleSolver.new(m)
 	s.max_states = limit
 	s.solve()

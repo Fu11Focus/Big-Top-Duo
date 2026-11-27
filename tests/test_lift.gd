@@ -65,7 +65,7 @@ func _rows(extra := {}) -> PackedStringArray:
 
 
 func _lift(extra := {}) -> Sim:
-	var w := Sim.new(LevelData.parse(_rows(extra), [], "v2"))
+	var w := Sim.new(LevelData.parse(_rows(extra)))
 	_settle(w, 10)
 	return w
 
@@ -73,20 +73,18 @@ func _lift(extra := {}) -> Sim:
 # --- Розбір --------------------------------------------------------------
 
 func _test_parse() -> void:
-	var lvl := LevelData.parse(_rows(), [], "v2")
-	_check(lvl.errors.is_empty() and lvl.lifts.size() == 1, "v2: пара u/v — один ліфт, без помилок")
+	var lvl := LevelData.parse(_rows())
+	_check(lvl.errors.is_empty() and lvl.lifts.size() == 1, "пара u/v — один ліфт, без помилок")
 	var u := lvl.lift_seg(0, 0)
 	var v := lvl.lift_seg(0, 1)
 	_check(u.row == ROW and u.x0 == U_X0 and u.len == 2 and v.row == ROW and v.x0 == V_X0 and v.len == 2,
 			"платформи: рядок 11, u — колонки 5–6, v — 14–15")
 	_check(not lvl.solid_at(U_X0, ROW), "клітинка платформи на карті — не тайл (платформу рахує Sim)")
-	var v1 := LevelData.parse(_rows(), [], "v1")
-	_check(not v1.errors.is_empty() and v1.lifts.is_empty(), "v1: u/v — помилка розбору, ліфта немає")
-	var two := LevelData.parse(_rows({4: "#..uu..................vv....#"}), [], "v2")
+	var two := LevelData.parse(_rows({4: "#..uu..................vv....#"}))
 	_check(two.errors.is_empty() and two.lifts.size() == 2 and two.lift_seg(0, 0).row == 4
 			and two.lift_seg(0, 1).x0 == 23 and two.lift_seg(1, 0).x0 == U_X0 and two.lift_seg(1, 1).x0 == V_X0,
 			"два ліфти: k-та u в парі з k-ю v у порядку читання")
-	var odd := LevelData.parse(_rows({4: "#..u.........................#"}), [], "v2")
+	var odd := LevelData.parse(_rows({4: "#..u.........................#"}))
 	_check(not odd.errors.is_empty(), "зайва u без пари — помилка")
 	var cases := {
 		"тайл у шахті": {13: "#..1.2KKKKKK.......#........O#", 12: "#.............#..............#"},
@@ -96,7 +94,7 @@ func _test_parse() -> void:
 		"шахти впритул": {11: "#....uuvv....................#"},
 	}
 	for name: String in cases:
-		var bad := LevelData.parse(_rows(cases[name]), [], "v2")
+		var bad := LevelData.parse(_rows(cases[name]))
 		_check(not bad.errors.is_empty() and bad.lifts.is_empty(), "%s — помилка розбору, ліфта немає" % name)
 
 
@@ -511,7 +509,7 @@ func _det_level() -> Sim:
 		"######..#######..####..##..###",
 		"######..#######..####..##..###",
 		"##############################",
-	]), [], "v2"))
+	])))
 
 
 func _test_determinism() -> void:
@@ -583,7 +581,7 @@ func _place(p: Sim.Body, x: float, bottom: float) -> void:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles,
+	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles,
 			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
 
 

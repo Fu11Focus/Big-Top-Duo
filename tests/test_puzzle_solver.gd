@@ -1,6 +1,7 @@
 extends SceneTree
 ## Абстрактна модель і розв'язувач P5, ітерація 1 (docs/design/generator-p5.md): чи відтворює модель
-## розв'язність, довжини, ключові кроки й відомі обходи ручних кімнат (уроки + P4 + P4b).
+## розв'язність, довжини, ключові кроки й відомі обходи ручних кімнат v1 (уроки + P4 + P4b). Кімнати — із
+## замороженого корпусу V1Corpus (scripts/gen/v1_corpus.gd): гра їх більше не має, модель поки знає лише механіки v1.
 ## Важкі доведення на кімнатах P4b (хвилини) — у tools/gen_report.gd, не тут:
 ## godot --headless --path . --script res://tools/gen_report.gd
 
@@ -9,7 +10,7 @@ const PERM := PuzzleModel.MODE_PERMISSIVE
 const P4: Array[String] = ["room.swap.title", "room.ticket.title", "room.counterweight.title", "room.trust.title"]
 const P4B: Array[String] = ["room.two_trips.title", "room.cannonball.title"]
 ## «Два рейси» v1 (до 2026-11-27): шлюз D із 4 брам, гиря в руках. Історична фікстура: на ній модель знаходить
-## обхід «естафета в прорізі + гиря-сходинка» (підтверджено в Sim), на v2 (Rooms.LIST) — ні.
+## обхід «естафета в прорізі + гиря-сходинка» (підтверджено в Sim), на «Двох рейсах» v2 (корпус V1Corpus) — ні.
 const TT_V1: Array[String] = [
 	"##################################################",
 	"#.................####################...........#",
@@ -58,6 +59,7 @@ func _init() -> void:
 	_test_fixture_stack()
 	_test_fixture_teleport()
 	_test_fixture_crate_over_hole()
+	_test_corpus_sealed_bell()
 	_test_permissive_not_shorter()
 	_test_metrics()
 	_test_heuristic()
@@ -68,15 +70,12 @@ func _init() -> void:
 
 # --- Розв'язність ---------------------------------------------------------------
 
-## Усі кімнати Rooms.LIST розв'язні в консервативному режимі (задумані дії, уступи з EXPECT; кидок, ритм
+## Усі кімнати корпусу v1 (V1Corpus, заморожений до кроку 2 розв'язувача, ADR-0010) розв'язні в консервативному режимі (задумані дії, уступи з EXPECT; кидок, ритм
 ## і удар пузом по афіші — precision, дозволені), у межах бюджету часу.
 func _test_all_conservative() -> void:
 	print("\n## Консервативний режим: усі кімнати")
-	for i in Rooms.count():
-		var title := Rooms.title_key(i)
-		if _rules_v2(i):
-			print("  %-26s пропущено: правила v2, розв'язувач їх не знає" % title)
-			continue
+	for i in V1Corpus.count():
+		var title := V1Corpus.title(i)
 		var s := _solve_room(i, CONS)
 		_cons[title] = s
 		var budget := TIME_P4B_MS if P4B.has(title) else TIME_MS
@@ -147,7 +146,7 @@ func _test_fixture_two_gates() -> void:
 	var two := _set_cells(rows, [[22, 12, "."], [22, 13, "."], [22, 14, "."], [22, 15, "."],
 			[24, 12, "."], [24, 13, "."], [24, 14, "."], [24, 15, "."]])
 	for variant: Array in [[two, true, "2 брами"], [rows, false, "4 брами (фінал)"]]:
-		var m := PuzzleModel.new(LevelData.parse(PackedStringArray(variant[0]), ["b"]), PERM)
+		var m := V1Corpus.model(PackedStringArray(variant[0]), ["b"], PERM)
 		var st := m.start_state.duplicate()
 		st[PuzzleModel.S_BELL] = 15 * m.W + 13   # гиря на d
 		st[PuzzleModel.S_CRATES] = 15 * m.W + 16  # ящик перед шлюзом
@@ -229,7 +228,7 @@ func _test_fixture_crate_over_hole() -> void:
 	for variant: Array in [[rows, Vector2i(8, 4), "за отвором підлога — переїжджає"],
 			[walled, Vector2i(7, 7), "за отвором стіна — падає"]]:
 		for mode: int in [CONS, PERM]:
-			var m := PuzzleModel.new(LevelData.parse(PackedStringArray(variant[0]), []), mode)
+			var m := V1Corpus.model(PackedStringArray(variant[0]), [], mode)
 			var dests: Array[Vector2i] = []
 			for sc: Array in m.successors(m.start_state):
 				if PuzzleModel.act_kind(sc[2]) == PuzzleModel.A_PUSH:
@@ -238,6 +237,28 @@ func _test_fixture_crate_over_hole() -> void:
 			var want: Vector2i = variant[1]
 			_check(dests.has(want) and not dests.has(Vector2i(7, 7) if want != Vector2i(7, 7) else Vector2i(8, 4)),
 					"%s (%s): ящик → %s" % [variant[2], "дозвільно" if mode == PERM else "консервативно", str(dests)])
+
+
+## Замурована гиря корпусу v1 (V1Corpus.kettlebell_sealed) = кімната без гирі, метрика не рахує її приманкою: лише W,
+## оточений з 4 боків твердими тайлами, а не дверима чи афішею. Без W (гиря в руках) і з вільною W — не замурована.
+## У корпусі так записано «Два рейси» й «Квиток».
+func _test_corpus_sealed_bell() -> void:
+	print("\n## Корпус v1: замурована гиря")
+	var cases := [
+		[["#######", "###...#", "##W####", "###12.#", "#######"], true, "W у суцільній масі"],
+		[["#######", "#.....#", "#.W...#", "#.12..#", "#######"], false, "W на підлозі"],
+		[["#######", "###...#", "##WA###", "###12.#", "#######"], false, "поруч двері"],
+		[["#######", "###...#", "##WP###", "###12.#", "#######"], false, "поруч афіша"],
+		[["#######", "###...#", "#######", "###12.#", "#######"], false, "без W (гиря в руках)"],
+	]
+	for c: Array in cases:
+		var rows := PackedStringArray(c[0])
+		var m := V1Corpus.model(rows, [], CONS)
+		_check(V1Corpus.kettlebell_sealed(m.level, m.bell_cell) == c[1], "замурована гиря: %s — %s" % [c[2], c[1]])
+	for title: String in ["room.two_trips.title", "room.ticket.title"]:
+		var i := V1Corpus.index(title)
+		var m := V1Corpus.model(V1Corpus.rows(i), V1Corpus.latch(i), CONS)
+		_check(V1Corpus.kettlebell_sealed(m.level, m.bell_cell), "%s: гиря замурована" % title)
 
 
 # --- Дозвільний режим ------------------------------------------------------------
@@ -267,10 +288,8 @@ func _test_permissive_not_shorter() -> void:
 func _test_metrics() -> void:
 	print("\n## Метрика")
 	var ms := {}
-	for i in Rooms.count():
-		var title := Rooms.title_key(i)
-		if _rules_v2(i):
-			continue
+	for i in V1Corpus.count():
+		var title := V1Corpus.title(i)
 		var s: PuzzleSolver = _cons[title]
 		var m := PuzzleMetrics.compute(s)
 		ms[title] = m
@@ -299,10 +318,8 @@ func _test_metrics() -> void:
 ## перенесень предметів, дверей і підйому ящика над дошкою, docs/design/generator-p5.md).
 func _test_heuristic() -> void:
 	print("\n## Евристика")
-	for i in Rooms.count():
-		var title := Rooms.title_key(i)
-		if _rules_v2(i):
-			continue
+	for i in V1Corpus.count():
+		var title := V1Corpus.title(i)
 		var s: PuzzleSolver = _cons[title]
 		var g := 0
 		var ok := true
@@ -327,19 +344,13 @@ func _test_determinism() -> void:
 
 # --- Допоміжне ------------------------------------------------------------------
 
-## Кімната з правилами v2 (ADR-0010): розв'язувач P5 механік v2 (ліфт, канат, крихка полиця) не знає, тож її
-## не розв'язуємо й не міряємо — обходи v2-кімнат перевіряють сценарні тести (tests/test_room_*.gd).
-func _rules_v2(i: int) -> bool:
-	return Rooms.LIST[i].get("rules", "v1") == "v2"
-
-
 func _solve_room(i: int, mode: int) -> PuzzleSolver:
-	return _solve(PackedStringArray(Rooms.LIST[i].rows), Rooms.LIST[i].get("latch", []), mode, true, 0)
+	return _solve(V1Corpus.rows(i), V1Corpus.latch(i), mode, true, 0)
 
 
 func _solve(rows: PackedStringArray, latch: Array, mode: int, precision: bool, ban: int, body_hold := true,
 		bound := -1) -> PuzzleSolver:
-	var m := PuzzleModel.new(LevelData.parse(rows, latch), mode, precision, ban)
+	var m := V1Corpus.model(rows, latch, mode, precision, ban)
 	m.body_hold = body_hold
 	var s := PuzzleSolver.new(m)
 	s.max_states = LIMIT
@@ -349,18 +360,18 @@ func _solve(rows: PackedStringArray, latch: Array, mode: int, precision: bool, b
 
 
 func _index(title: String) -> int:
-	for i in Rooms.count():
-		if Rooms.title_key(i) == title:
+	for i in V1Corpus.count():
+		if V1Corpus.title(i) == title:
 			return i
 	return -1
 
 
 func _rows(title: String) -> PackedStringArray:
-	return PackedStringArray(Rooms.LIST[_index(title)].rows)
+	return V1Corpus.rows(_index(title))
 
 
 func _latch(title: String) -> Array:
-	return Rooms.LIST[_index(title)].get("latch", [])
+	return V1Corpus.latch(_index(title))
 
 
 func _set_cells(rows: PackedStringArray, cells: Array) -> PackedStringArray:
