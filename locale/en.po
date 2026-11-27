@@ -112,5 +112,14 @@ msgstr "Two Trips"
 msgid "room.cannonball.title"
 msgstr "Cannonball"
 
+msgid "room.lift_strongman.title"
+msgstr "Strongman's Lift"
+
+msgid "room.chasm.title"
+msgstr "The Chasm"
+
+msgid "room.cannonball_v2.title"
+msgstr "Cannonball II"
+
 msgid "room.sandbox.title"
 msgstr "Sandbox"

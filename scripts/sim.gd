@@ -291,6 +291,8 @@ class Player extends Body:
 	var ring_pull := -1          # v2: батіг підтягує легкого до цього кільця (індекс level.rings), або -1
 	var grip_rope := -1          # v2: тримає X у зоні T цього каната (індекс level.ropes), або -1
 	var on_rope := -1            # v2: стоїть на цьому канаті (індекс level.ropes), або -1
+	var lift_stand := -1         # v2: наприкінці кроку їде на платформі (ліфт * 2 + бік: 0 — u, 1 — v), або -1
+	var lift_air := -1           # v2: зістрибнув із цієї платформи й летить над нею — досі важить на ній, або -1
 
 	## Чи летить ривком саме зараз (для рендеру).
 	func dashing() -> bool:
@@ -309,7 +311,7 @@ class Player extends Body:
 				prev_ability, whip_cd, whip_aiming, whip_aim, whip_hold, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
 				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate, ring_pull,
-				grip_rope, on_rope]
+				grip_rope, on_rope, lift_stand, lift_air]
 
 
 var level: LevelData
@@ -2389,9 +2391,40 @@ func _rests_on_lift(b: Body, i: int, side: int) -> bool:
 	return absf(b.bottom() - r.position.y) <= 0.5 and b.x < r.end.x - 0.01 and b.x + b.w > r.position.x + 0.01
 
 
-## Вага на платформі (крізь стос): рахуються ті, хто стоїть на ній ногами.
+## Вага на платформі (крізь стос): рахуються ті, хто стоїть на ній ногами, і ті, хто з неї зістрибнув і ще
+## летить над нею (lift_air, разом зі своїм стосом). Інакше важкий, підстрибуючи на місці, «накачував» би ліфт:
+## у польоті платформа порожня й їде вгору, на приземленні осідає лише на мить.
 func lift_weight(i: int, side: int) -> Dictionary:
-	return weight_on(func(b: Body) -> bool: return b.on_ground and _rests_on_lift(b, i, side), true)
+	var res := weight_on(func(b: Body) -> bool: return b.on_ground and _rests_on_lift(b, i, side), true)
+	var code := i * 2 + side
+	for p in players:
+		if p.lift_air == code:
+			res.weight = float(res.weight) + _stack_weight(p, 0)
+			if int(res.first) == -2:
+				res.first = p.id
+	return res
+
+
+## Хто з платформи стрибнув (знявся в повітря сам): важить на ній, поки летить над нею. Перестає, щойно
+## приземлився (будь-де, зокрема назад на платформу — тоді рахується як той, хто стоїть), вийшов за ширину
+## платформи, опинився нижче її верху, або його кинули, збили ударом пузом (launched), схопили чи тягне
+## батіг: тоді його несе чужа сила, а не власний стрибок. Оновлюється перед підрахунком ваги кроку.
+func _update_lift_riders() -> void:
+	for p in players:
+		if p.on_ground or p.launched or p.held_by != -1 or p.pulled():
+			p.lift_air = -1
+		elif p.lift_stand != -1:
+			p.lift_air = p.lift_stand
+		if p.lift_air != -1:
+			var r := lift_rect(p.lift_air / 2, p.lift_air % 2)
+			if p.x >= r.end.x - 0.01 or p.x + p.w <= r.position.x + 0.01 or p.bottom() > r.position.y + 0.5:
+				p.lift_air = -1
+		p.lift_stand = -1
+	for i in lift_offset.size():
+		for side in 2:
+			for b in _lift_load_bodies(i, side):
+				if b is Player and (b as Player).on_ground:
+					(b as Player).lift_stand = i * 2 + side
 
 
 ## Хто стоїть на тілі b (стос): герої, що стоять на ньому чи кого він тримає для кидка, ящики на ньому.
@@ -2434,6 +2467,7 @@ func _lift_load_bodies(i: int, side: int) -> Array[Body]:
 ## зсувається на крок, везучи тих, хто на ньому. Важча u — u вниз, важча v — v вниз, рівно — до рівноваги.
 func _update_lifts() -> void:
 	var step_len := LIFT_SPEED * STEP
+	_update_lift_riders()
 	for i in lift_offset.size():
 		var wu := lift_weight(i, 0)
 		var wv := lift_weight(i, 1)
@@ -2966,6 +3000,8 @@ func _check_fall(p: Player) -> void:
 	p.ring_pull = -1
 	p.on_rope = -1
 	p.grip_rope = -1
+	p.lift_stand = -1
+	p.lift_air = -1
 	p.launched = false
 	p.seesaw_flight = false
 	p.seesaw_bonus_ready = false

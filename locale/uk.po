@@ -112,5 +112,14 @@ msgstr "Два рейси"
 msgid "room.cannonball.title"
 msgstr "Гарматне ядро"
 
+msgid "room.lift_strongman.title"
+msgstr "Ліфт для силача"
+
+msgid "room.chasm.title"
+msgstr "Провалля"
+
+msgid "room.cannonball_v2.title"
+msgstr "Гарматне ядро II"
+
 msgid "room.sandbox.title"
 msgstr "Пісочниця"

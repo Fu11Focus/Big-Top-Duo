@@ -28,6 +28,10 @@ func _init() -> void:
 	_test_pyramid_rides()
 	_test_pyramid_jump_moving()
 	_test_jump_from_lift()
+	_test_no_pump_crate()
+	_test_no_pump_light()
+	_test_no_pump_hop_from_top()
+	_test_air_weight_ends()
 	_test_bump_onto_lift()
 	_test_throw_onto_lift()
 	_test_evict_under()
@@ -236,6 +240,110 @@ func _test_jump_from_lift() -> void:
 	_run(w, 120)
 	_check(_on(w, heavy, 0) and w.lift_offset[0] == -R and _no_overlaps(w),
 			"приземлився назад на u (вона доїхала вгору), ніхто не в стіні")
+
+
+# --- Накачування стрибками (обхід «Ліфта для силача», виправлено) ----------------------------
+
+## Важкий стрибає на місці, тримаючи стрибок і стрибаючи знову щойно приземлився. Повертає найвищу точку ніг (y).
+func _hop(w: Sim, p: Sim.Player, steps: int, move_x := 0.0) -> float:
+	var top := p.bottom()
+	for i in steps:
+		var inp := [IDLE, IDLE]
+		inp[p.id] = {"move_x": move_x, "jump": p.on_ground or p.vy < 0.0}
+		w.step(inp)
+		top = minf(top, p.bottom())
+	return top
+
+
+## Обхід 1: ящик на v, важкий на u (рівновага) підстрибує. Раніше в польоті u ставала порожньою й їхала вгору,
+## і за ≈1.5 с важкий «накачував» її до верху (а звідти — на уступ на 2 тайли вище). Тепер той, хто зістрибнув,
+## важить на u, поки летить над нею: 2 = 2 весь час, ліфт стоїть.
+func _test_no_pump_crate() -> void:
+	var w := _lift()
+	var heavy := w.players[Sim.HEAVY]
+	_place(heavy, U_X0 * T + 10, TOP)
+	_place(w.crates[0], V_X0 * T + 2, TOP)
+	_run(w, 30)
+	var lowest := 0.0
+	var top := heavy.bottom()
+	for k in 10:
+		top = minf(top, _hop(w, heavy, 30))
+		lowest = minf(lowest, w.lift_offset[0])
+	_check(lowest > -1.0 and w.lift_offset[0] == 0.0,
+			"ящик на v, важкий підстрибує на u 300 кроків: u не піднялась (найвище %.1f од.)" % -lowest)
+	_check(top > TOP - R - 2.0 * T, "ноги важкого не дістали висоти уступу на 2 над верхом u (%.2f тайла над рівновагою)"
+			% ((TOP - top) / T))
+
+
+## Обхід 2: на v сам легкий (1), важкий на u (2) унизу підстрибує. Раніше в польоті u (0 < 1) їхала вгору —
+## легкого вистачало як противаги. Тепер u лишається внизу.
+func _test_no_pump_light() -> void:
+	var w := _lift()
+	var heavy := w.players[Sim.HEAVY]
+	_place(heavy, U_X0 * T + 10, TOP)
+	_place(w.players[Sim.LIGHT], V_X0 * T + 10, TOP)
+	_run(w, STEPS_HALF + 10)
+	var highest := R
+	for k in 10:
+		_hop(w, heavy, 30)
+		highest = minf(highest, w.lift_offset[0])
+	_check(highest == R, "легкий сам на v, важкий підстрибує на u: u увесь час унизу")
+
+
+## Обхід 3: u вгорі порожня (ящик на v), важкий стає на неї й скаче. Раніше між короткими приземленнями
+## u поверталась угору, і важкий перескакував широку платформу, не даючи їй осісти. Тепер у польоті він
+## важить: 2 = 2, u їде до рівноваги, хоч як скач.
+func _test_no_pump_hop_from_top() -> void:
+	var w := _lift()
+	var heavy := w.players[Sim.HEAVY]
+	_place(w.crates[0], V_X0 * T + 2, TOP)
+	_run(w, STEPS_HALF + 10)
+	_check(w.lift_offset[0] == -R, "ящик на v: порожня u вгорі")
+	_place(heavy, U_X0 * T + 2, TOP - R)
+	_run(w, 2)
+	_hop(w, heavy, STEPS_HALF + 30)
+	_run(w, 40)
+	_check(w.lift_offset[0] == 0.0 and _on(w, heavy, 0),
+			"важкий скакав на u: вона осіла до рівноваги (2 = 2), важкий на ній")
+
+
+## Вага в польоті закінчується: приземлився деінде — u порожня; вийшов за ширину платформи — теж; кинутий чи
+## збитий ударом пузом не важить (його несе чужа сила).
+func _test_air_weight_ends() -> void:
+	var w := _lift()
+	var heavy := w.players[Sim.HEAVY]
+	_place(heavy, U_X0 * T + 10, TOP)
+	_place(w.crates[0], V_X0 * T + 2, TOP)
+	_run(w, 30)
+	var jump := IDLE.duplicate()
+	jump.jump = true
+	w.step([jump, IDLE])
+	w.step([jump, IDLE])
+	_check(heavy.lift_air == 0 and w.lift_move[0] == 0, "важкий підстрибнув над u: важить на ній (lift_air), ліфт стоїть")
+	var away := {"move_x": 1.0, "jump": true}
+	for i in 60:
+		w.step([away, IDLE])
+		if heavy.x > (U_X0 + 2) * T:
+			break
+	_check(heavy.lift_air == -1, "відлетів за ширину платформи — більше не важить")
+	_run(w, STEPS_HALF + 20)
+	_check(w.lift_offset[0] == -R and heavy.on_ground, "приземлився на підлогу: u порожня, ящик тягне v униз")
+	# Удар пузом: легкий на u поруч із важким, удар — легкий летить і на u вже не важить
+	var b := _lift()
+	var h := b.players[Sim.HEAVY]
+	var l := b.players[Sim.LIGHT]
+	_place(h, U_X0 * T + 1, TOP)
+	_place(l, U_X0 * T + 1 + h.w + 1, TOP)
+	_place(b.crates[0], V_X0 * T + 2, TOP)
+	_run(b, 40)
+	_check(is_equal_approx(b.lift_load[0], 3.0), "важкий і легкий на u: вага 3")
+	var bump := IDLE.duplicate()
+	bump.bump = true
+	b.step([{"move_x": 0.05}, IDLE])
+	b.step([bump, IDLE])
+	b.step([IDLE, IDLE])
+	_check(l.launched and l.lift_air == -1 and is_equal_approx(b.lift_load[0], 2.0),
+			"легкий, збитий ударом пузом, на u не важить: вага 2")
 
 
 ## Удар пузом закидає легкого на v (позицію підібрано пробами).

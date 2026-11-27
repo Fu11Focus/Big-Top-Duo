@@ -146,7 +146,7 @@ func _test_astar_equals_dijkstra() -> void:
 	print("\n## A* = Дейкстра")
 	var cases: Array = []
 	for i in Rooms.count():
-		if not P4B.has(Rooms.title_key(i)):
+		if not P4B.has(Rooms.title_key(i)) and not _rules_v2(i):
 			cases.append([Rooms.title_key(i), PackedStringArray(Rooms.LIST[i].rows), Rooms.LIST[i].get("latch", []), 0])
 	cases.append(["CANON_MIRROR", PackedStringArray(CANON_MIRROR), [], 0])
 	cases.append(["STEP_TAKEN", PackedStringArray(STEP_TAKEN), [], STEP_BANS])
@@ -218,6 +218,8 @@ func _test_permissive_not_longer() -> void:
 		if title == "room.cannonball.title" and not slow:
 			print("  %s — пропущено (DUO_SLOW_TESTS=1, щоб перевірити)" % title)
 			continue
+		if _rules_v2(i):
+			continue
 		var rows := PackedStringArray(Rooms.LIST[i].rows)
 		var latch: Array = Rooms.LIST[i].get("latch", [])
 		var c := _solve(rows, latch, CONS, 0)
@@ -227,6 +229,11 @@ func _test_permissive_not_longer() -> void:
 
 
 # --- Допоміжне ------------------------------------------------------------------
+
+## Кімната з правилами v2 (ADR-0010): розв'язувач P5 механік v2 не знає, тож її пропускаємо.
+func _rules_v2(i: int) -> bool:
+	return Rooms.LIST[i].get("rules", "v1") == "v2"
+
 
 func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int) -> PuzzleSolver:
 	var m := PuzzleModel.new(LevelData.parse(rows, latch), mode, true, ban)

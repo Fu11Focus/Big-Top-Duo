@@ -74,6 +74,9 @@ func _test_all_conservative() -> void:
 	print("\n## Консервативний режим: усі кімнати")
 	for i in Rooms.count():
 		var title := Rooms.title_key(i)
+		if _rules_v2(i):
+			print("  %-26s пропущено: правила v2, розв'язувач їх не знає" % title)
+			continue
 		var s := _solve_room(i, CONS)
 		_cons[title] = s
 		var budget := TIME_P4B_MS if P4B.has(title) else TIME_MS
@@ -266,6 +269,8 @@ func _test_metrics() -> void:
 	var ms := {}
 	for i in Rooms.count():
 		var title := Rooms.title_key(i)
+		if _rules_v2(i):
+			continue
 		var s: PuzzleSolver = _cons[title]
 		var m := PuzzleMetrics.compute(s)
 		ms[title] = m
@@ -296,6 +301,8 @@ func _test_heuristic() -> void:
 	print("\n## Евристика")
 	for i in Rooms.count():
 		var title := Rooms.title_key(i)
+		if _rules_v2(i):
+			continue
 		var s: PuzzleSolver = _cons[title]
 		var g := 0
 		var ok := true
@@ -319,6 +326,12 @@ func _test_determinism() -> void:
 
 
 # --- Допоміжне ------------------------------------------------------------------
+
+## Кімната з правилами v2 (ADR-0010): розв'язувач P5 механік v2 (ліфт, канат, крихка полиця) не знає, тож її
+## не розв'язуємо й не міряємо — обходи v2-кімнат перевіряють сценарні тести (tests/test_room_*.gd).
+func _rules_v2(i: int) -> bool:
+	return Rooms.LIST[i].get("rules", "v1") == "v2"
+
 
 func _solve_room(i: int, mode: int) -> PuzzleSolver:
 	return _solve(PackedStringArray(Rooms.LIST[i].rows), Rooms.LIST[i].get("latch", []), mode, true, 0)

@@ -60,11 +60,18 @@ func _flat(rules := "v2", plate := "a", ring := false) -> Sim:
 
 func _test_switch_default_v1() -> void:
 	var all_v1 := true
+	var all_v2 := true
+	var n_v1 := 0
 	for i in Rooms.count():
 		var lvl := Rooms.load_room(i)
-		if lvl.rules != LevelData.RULES_V1 or not lvl.errors.is_empty():
-			all_v1 = false
-	_check(all_v1, "усі %d ручних кімнат без поля rules — правила v1, без помилок розбору" % Rooms.count())
+		var declared: String = Rooms.LIST[i].get("rules", "v1")
+		if declared == "v1":
+			n_v1 += 1
+			all_v1 = all_v1 and lvl.rules == LevelData.RULES_V1 and lvl.errors.is_empty()
+		else:
+			all_v2 = all_v2 and declared == "v2" and lvl.rules == LevelData.RULES_V2 and lvl.errors.is_empty()
+	_check(all_v1, "усі %d ручних кімнат без поля rules — правила v1, без помилок розбору" % n_v1)
+	_check(all_v2, "ручні кімнати з \"rules\": \"v2\" (%d) — правила v2, без помилок розбору" % (Rooms.count() - n_v1))
 	var w := _flat("v1")
 	_check(not w.level.is_v2() and w.bell.holder == Sim.HEAVY, "без rules (v1): гиря в руках важкого")
 	var d := Sim.new(LevelData.parse(_rows()))
