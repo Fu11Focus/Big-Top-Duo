@@ -108,7 +108,14 @@ func solve(stop_at_goal := true, use_h := true) -> String:
 	buckets[mini(h0, MAX_COST) if stop_at_goal else 0].append(s0)
 	var done := PackedByteArray()
 	var top := MAX_COST if cost_bound < 0 else mini(cost_bound, MAX_COST)
+	# Перша ціль, вставлена в кожну чергу f (порядок вставки). Звичайний A* розкрив би її першою з цілей
+	# черги f, тож відповідь та сама, але без розкриття решти станів черги перед нею.
+	var goal_in := PackedInt32Array()
+	goal_in.resize(MAX_COST + 1)
+	goal_in.fill(-1)
 	for f in top + 1:
+		if stop_at_goal and goal_in[f] >= 0 and dist[goal_in[f]] + hval[goal_in[f]] == f:
+			return _finish_goal(goal_in[f], t0)
 		var bi := 0
 		while bi < buckets[f].size():
 			var id := buckets[f][bi]
@@ -152,14 +159,31 @@ func solve(stop_at_goal := true, use_h := true) -> String:
 					continue
 				if hval[nid] >= PuzzleModel.H_INF:
 					continue
+				# Pathmax: межа нащадка не нижча за межу батька мінус ціна кроку (теж нижня межа), тож f не
+				# спадає вздовж шляху й стан не потрапить у вже пройдену чергу
+				if stop_at_goal and hval[nid] < hval[id] - int(sc[1]):
+					hval[nid] = hval[id] - int(sc[1])
 				var nf := c + (hval[nid] if stop_at_goal else 0)
 				if nf > top:
 					continue
 				if done.size() > nid:
 					done[nid] = 0
 				buckets[nf].append(nid)
+				if stop_at_goal and goal_in[nf] < 0 and hval[nid] == 0 and model.is_goal(sc[0]):
+					goal_in[nf] = nid
+					if nf == f:
+						return _finish_goal(nid, t0)
 	if cost_bound >= 0 and status == STATUS_UNSOLVABLE:
 		status = STATUS_NONE_WITHIN
+	msec = Time.get_ticks_msec() - t0
+	return status
+
+
+func _finish_goal(id: int, t0: int) -> String:
+	goal_ids.append(id)
+	goal_id = id
+	length = dist[id]
+	status = STATUS_SOLVED
 	msec = Time.get_ticks_msec() - t0
 	return status
 

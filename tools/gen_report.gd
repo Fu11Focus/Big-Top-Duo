@@ -1,6 +1,6 @@
 extends SceneTree
 ## Звіт абстрактної моделі P5 (docs/design/generator-p5.md): важкі прогони, що не вміщаються в tools/test.sh.
-## Ітерація 1 — ручні кімнати: розв'язки, «драбина» обходів «Двох рейсів», доведення «дозвільно не коротше»,
+## Ітерація 1 — ручні кімнати: розв'язки, ключовий крок «Двох рейсів», доведення «дозвільно не коротше»,
 ## «Гарматне ядро» в реконструйованій старій геометрії з ковпаком. Хвилини роботи.
 ##
 ## Запуск: godot --headless --path . --script res://tools/gen_report.gd -- [розділи]
@@ -39,22 +39,19 @@ func _section_solve() -> void:
 				s.msec, " | ".join(s.describe())])
 
 
-## «Два рейси»: що лишається, якщо по черзі забирати знайдені обходи прорізу C (усі — один клас:
-## ящик тримає шлюз на d, гиря їде в руках за двері C і стає сходинкою; перевірено в Sim, test_puzzles.gd).
+## «Два рейси» v2: задуманий розв'язок і перевірка «ага» — без батога з прорізу C не розв'язується в обох
+## режимах (v1 мала обхід «естафета + гиря-сходинка», фікстура в tests/test_puzzle_solver.gd).
 func _section_two_trips() -> void:
-	print("\n## «Два рейси»: драбина обходів прорізу C")
+	print("\n## «Два рейси» v2: ключовий крок")
 	var title := "room.two_trips.title"
 	var steps := [
-		[true, 0, "усе дозволено (естафета в прорізі)"],
-		[false, 0, "без естафети (body_hold)"],
-		[false, PuzzleModel.BAN_WHIP_HEAVY_DOORWAY, "…і без батога по важкому з прорізу"],
-		[false, PuzzleModel.BAN_WHIP_HEAVY_DOORWAY | PuzzleModel.BAN_OBJ_DOORWAY, "…і без гирі/ящика в прорізі C"],
-		[false, PuzzleModel.BAN_WHIP_HEAVY_DOORWAY | PuzzleModel.BAN_OBJ_DOORWAY | PuzzleModel.BAN_WHIP_DOORWAY,
-				"…і без батога з прорізу (задумане «ага»)"],
+		[CONS, 0, "консервативно, усе дозволено"],
+		[CONS, PuzzleModel.BAN_WHIP_DOORWAY, "консервативно, без батога з прорізу"],
+		[PERM, PuzzleModel.BAN_WHIP_DOORWAY, "дозвільно, без батога з прорізу"],
 	]
 	for st: Array in steps:
-		var s := _solve(_rows(title), _latch(title), CONS, st[1], st[0])
-		print("  %-44s %s L=%d %d мс\n      %s" % [st[2], s.status, s.length, s.msec, " | ".join(s.describe())])
+		var s := _solve(_rows(title), _latch(title), st[0], st[1])
+		print("  %-40s %s L=%d %d мс\n      %s" % [st[2], s.status, s.length, s.msec, " | ".join(s.describe())])
 
 
 ## Дозвільний пошук на P4b не знаходить коротшого за консервативний (A* з межею L − 1).
