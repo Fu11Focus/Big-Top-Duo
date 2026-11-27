@@ -38,6 +38,8 @@ func _init() -> void:
 	_test_tt_pull_heavy_loses_crate()
 	_test_tt_gate_wedge_blocked()
 	_test_tt_bypasses()
+	_test_tt_relay_bypass()
+	_test_tt_bell_doorway_bypass()
 	_test_cb_structure()
 	_test_cb_solvable()
 	_test_cb_launch_numbers()
@@ -958,6 +960,116 @@ func _test_tt_bypasses() -> void:
 	_check(found == "", "без ящика важкий на уступ h 5 не стає %s" % ("" if found == "" else "(обхід: %s)" % found))
 	var best := _light_ledge_best(idx, TT_LEDGE * T, TT_FACE * T, TT_FLOOR * T)
 	_check(best < 5.0, "без ящика легкий на уступ h 5 не стає (найвище %.2f)" % best)
+
+
+## Знахідка абстрактної моделі P5 (tests/test_puzzle_solver.gd): «естафета» в прорізі C. Ящик лишається на d
+## (шлюз відчинено назавжди), гиря їде в руках важкого. Легкий на c, важкий з ями стає в проріз і відходить
+## на той бік, лишаючись у прорізі краєм тіла (двері не зачиняються — правило 2). Легкий сходить з c,
+## перестрибує яму в проріз за важким, обоє йдуть праворуч; гиря — сходинка до уступу h 5 (pyramid_bell,
+## whip.ledge_bell). Батіг з прорізу не потрібен. Обхід відкритий: геометрію не міняли, рішення за
+## користувачем; коли кімнату виправлять, перевірку перевернути.
+func _test_tt_relay_bypass() -> void:
+	var w := Sim.new(Rooms.load_room(_room("room.two_trips.title")))
+	var heavy := w.players[0]
+	var light := w.players[1]
+	var crate := w.crates[0]
+	var c_door := _door_index(w.level, 2)
+	_settle(w)
+	var d: Vector2i = w.level.plates[_plate_index(w.level, 3)].cell
+	var c: Vector2i = w.level.plates[_plate_index(w.level, 2)].cell
+	# Ящик з люка на d; зірка
+	_run_to(w, heavy, crate.x - heavy.w / 2 - 1.0, 300)
+	_push_crate(w, heavy, crate, (d.x + 0.5) * T)
+	var b: Vector2i = w.level.plates[_plate_index(w.level, 1)].cell
+	_walk_to(w, light, (b.x + 0.5) * T, 300)
+	_walk_to(w, light, 1.5 * T, 300)
+	_run_to(w, light, 9.0 * T, 600)
+	_check(w.star_taken[0] and w.plate_down[_plate_index(w.level, 3)] and w.bell.holder == heavy.id,
+			"естафета: ящик на d тримає шлюз, зірку взято, гиря в руках важкого")
+	# Важкий з гирею — у яму, легкий — на c; важкий з ями в проріз і на той бік, краєм тіла в прорізі
+	_run_to(w, heavy, (TT_PIT + 0.5) * T, 900)
+	_run_to(w, light, (c.x + 0.5) * T, 900)
+	for i in 600:
+		if heavy.on_ground and heavy.x + heavy.w > TT_DOOR * T + 1.0 and absf(heavy.bottom() - TT_FLOOR * T) < 0.5:
+			break
+		var h_in := _walk(heavy, (TT_DOOR + 0.5) * T)
+		h_in.jump = (heavy.on_ground and absf(heavy.moved_x) < 0.05) or heavy.vy < 0.0
+		w.step([h_in, IDLE])
+	_walk_to(w, heavy, (TT_DOOR + 1) * T + heavy.w / 2 - 2.0, 200)
+	_run_to(w, light, (TT_PIT - 1) * T, 300)
+	_check(w.door_open[c_door] and heavy.x < (TT_DOOR + 1) * T and light.x + light.w < TT_PIT * T,
+			"естафета: легкий зійшов з c, двері C тримає край тіла важкого в прорізі")
+	_run_to(w, light, (TT_DOOR + 0.3) * T, 600)
+	for i in 300:
+		w.step([_walk(heavy, 41.5 * T), _walk(light, 40.0 * T)])
+	_settle(w, 10)
+	_check(not w.door_open[c_door] and light.x > (TT_DOOR + 1) * T and heavy.x > (TT_DOOR + 1) * T \
+			and w.bell.holder == heavy.id, "естафета: обоє з гирею за дверима C, двері зачинились, ящик на d")
+	# Гиря під уступ, піраміда на гирі, батіг на важкого
+	_walk_to(w, heavy, (TT_FACE - 1.5) * T, 300)
+	_face(w, heavy, 1)
+	w.step([{"ability": true}, IDLE])
+	_settle(w)
+	_walk_to(w, heavy, w.bell.x - 14.0, 300)
+	for i in 120:
+		if heavy.on_ground and heavy.bottom() < TT_FLOOR * T - 4.0:
+			break
+		w.step([{"move_x": 1.0, "jump": heavy.on_ground or heavy.vy < 0.0}, IDLE])
+	_walk_to(w, heavy, w.bell.x + w.bell.w / 2, 100)
+	_light_onto_head(w)
+	for i in 120:
+		var high := light.bottom() < TT_LEDGE * T - 1.0
+		w.step([IDLE, {"move_x": 1.0 if high else 0.0, "jump": true}])
+		if i > 5 and light.on_ground:
+			break
+	_settle(w, 10)
+	_walk_to(w, light, TT_FACE * T + light.w / 2 + 0.5, 300)
+	_settle(w, 30)
+	_aimed(w, -0.2, 1.0)
+	_settle(w, 60)
+	_walk_to(w, light, 47 * T + 4, 300)
+	_walk_to(w, heavy, 46 * T + 4, 300)
+	_settle(w, 10)
+	_check(w.completed and crate.x < TT_GATES[0] * T,
+			"ЗНАХІДКА P5: «Два рейси» пройдено естафетою в прорізі C, без батога з прорізу (обхід відкритий)")
+
+
+## Знахідка моделі P5, другий варіант того самого класу: гиря в прорізі C (правило 9: брама з гирею
+## пропускає обох). Ящик на d, легкий на c; важкий з гирею проходить двері й кладе гирю в проріз з того
+## боку; легкий сходить з c і переходить над гирею; важкий забирає гирю — двері зачиняються, обоє за ними.
+func _test_tt_bell_doorway_bypass() -> void:
+	var w := Sim.new(Rooms.load_room(_room("room.two_trips.title")))
+	var heavy := w.players[0]
+	var light := w.players[1]
+	var c_door := _door_index(w.level, 2)
+	_settle(w)
+	var c: Vector2i = w.level.plates[_plate_index(w.level, 2)].cell
+	var d: Vector2i = w.level.plates[_plate_index(w.level, 3)].cell
+	_place(w.crates[0], (d.x + 0.5) * T, TT_FLOOR * T)
+	_place(light, (c.x + 0.5) * T, TT_FLOOR * T)
+	_place(heavy, (TT_PIT + 0.5) * T, (TT_FLOOR + 2) * T)
+	_settle(w, 20)
+	for i in 600:
+		if heavy.on_ground and heavy.x > (TT_DOOR + 1.5) * T:
+			break
+		var h_in := _walk(heavy, (TT_DOOR + 2.5) * T)
+		h_in.jump = (heavy.on_ground and absf(heavy.moved_x) < 0.05) or heavy.vy < 0.0
+		w.step([h_in, IDLE])
+	_walk_to(w, heavy, (TT_DOOR + 1) * T + heavy.w / 2 + 1.0, 200)
+	_face(w, heavy, -1)
+	w.step([{"ability": true}, IDLE])
+	_settle(w)
+	var bell := w.bell
+	_check(bell.holder == -1 and bell.x < (TT_DOOR + 1) * T and bell.x + bell.w > TT_DOOR * T,
+			"гиря в прорізі C (важкий поклав її з того боку)")
+	_run_to(w, light, (TT_PIT - 1) * T, 300)
+	_run_to(w, light, (TT_DOOR + 4.5) * T, 900)
+	_check(light.x > (TT_DOOR + 1) * T and w.door_open[c_door], "легкий зійшов з c і пройшов над гирею в прорізі")
+	_face(w, heavy, -1)
+	w.step([{"ability": true}, IDLE])
+	_settle(w)
+	_check(bell.holder == heavy.id and not w.door_open[c_door] and heavy.x > (TT_DOOR + 1) * T,
+			"ЗНАХІДКА P5: важкий забрав гирю з прорізу — двері зачинились, обоє з гирею за ними (обхід відкритий)")
 
 
 # Ящик з люка, зірка, гиря на d, ящик крізь шлюз на c.

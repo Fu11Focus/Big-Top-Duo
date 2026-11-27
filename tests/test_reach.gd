@@ -185,8 +185,26 @@ func _init() -> void:
 	_group_passive()
 	_group_seesaw()
 	_group_dash()
+	_check_reach_table_copy()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
+
+
+## Абстрактна модель генератора P5 бере числа з ReachTable.VALUES — копії EXPECT. Копія має збігатися дослівно.
+func _check_reach_table_copy() -> void:
+	print("\n## Копія таблиці для генератора (scripts/gen/reach_table.gd)")
+	var bad := 0
+	for key: String in EXPECT:
+		if not ReachTable.VALUES.has(key) or str(ReachTable.VALUES[key]) != str(EXPECT[key]):
+			bad += 1
+			printerr("  ✗ ReachTable.VALUES[%s] не збігається з EXPECT" % key)
+	for key: String in ReachTable.VALUES:
+		if not EXPECT.has(key):
+			bad += 1
+			printerr("  ✗ ReachTable.VALUES має зайвий ключ %s" % key)
+	failures += bad
+	if bad == 0:
+		print("  ✓ ReachTable.VALUES == EXPECT (%d ключів)" % EXPECT.size())
 
 
 # --- Групи -----------------------------------------------------------------
