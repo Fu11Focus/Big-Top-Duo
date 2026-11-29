@@ -2,12 +2,14 @@ class_name PuzzleMetrics
 extends RefCounted
 ## Метрики складності розв'язку (docs/design/generator-p5.md, «Метрика складності»), пораховані на
 ## знайденому найкоротшому розв'язку абстрактної моделі:
-## L — значущі кроки (дії з ціною > 0; ціна розв'язку з довгим ритмом — cost); R — найбільше різних ролей
+## L — значущі кроки: скільки рішень гравцям треба придумати (див. _is_decision; ціна розв'язку в розв'язувачі — cost,
+## вона буває більшою: довгий ритм, хід ліфта); R — найбільше різних ролей
 ## одного предмета; N — скільки різних предметів працює в розв'язку; T — хибні гілки (незворотний крок,
 ## після якого цілі не досягти) і їхня глибина; V — частка хибних гілок із видимою причиною (плита «на один
 ## раз» чи люк); X — перехресні залежності через спільний предмет; C — дії вдвох (синхронні дії й рух,
-## можливий лише завдяки напарнику на плиті чи в прорізі); CA — злагодженість на відстані: синхронні дії,
-## де герої не тримають один одного (предмет чи герой падає на дошку й підкидає іншого, розгойдування);
+## можливий лише завдяки напарнику на плиті, на платформі ліфта чи на канаті); CA — злагодженість на відстані: синхронні
+## дії, де герої не тримають один одного (предмет чи герой падає на дошку й підкидає іншого, розгойдування), хват каната,
+## після якого легкий іде туди, куди без натягу не дійти, і рух, можливий лише завдяки вазі напарника на ліфті;
 ## D — невикористані плити й видимі предмети на один використаний.
 ## Бал і жорсткі умови «складної» кімнати відкалібровано на плейтестах 2–4 (таблиця в generator-p5.md).
 
@@ -17,6 +19,11 @@ const DEAD_LIMIT := 800
 const DEPTH_LIMIT := 400
 ## Глибина, вище якої вважаємо «дуже глибоко» (обрізаємо). Має бути більша за T_MAX_OK, щоб це помітити.
 const DEPTH_CAP := 6
+## Безкоштовний у розв'язувачі крок, який усе ж окреме рішення: він запускає подію механізму, яку гравці мусять
+## задумати (предмет крізь люк, підкидання дошкою, зламана полиця, хід ліфта). Напр., «Гарматне ядро II»: легкий
+## сходить з плити — люк скидає ядро на дошку, і та підкидає важкого. Стати на плиту — не рішення (план P5 v2: «звичайна
+## плита = 0»), навіть на плиту «на один раз».
+const DECISION_FLAGS := PuzzleModel.F_LAUNCH | PuzzleModel.F_HATCH | PuzzleModel.F_BREAK | PuzzleModel.F_LIFT
 
 ## Ваги балу. Кожна одиниця балу — приблизно «одна річ, яку гравцям треба придумати».
 ## Значущий крок: одна дія, яку треба знайти й виконати.
@@ -54,6 +61,9 @@ var V := 1.0
 var X := 0
 var C := 0
 var CA := 0
+## З них: хват каната, після якого легкий іде туди, куди без натягу не дійти; рух завдяки вазі напарника на ліфті.
+var CA_rope := 0
+var CA_lift := 0
 var D := 0.0
 var score := 0.0
 ## Чи кімната «складна» (усі жорсткі умови) і які умови не виконано (для звіту).
@@ -74,6 +84,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	var mech_sets := {}   # предмет → {механізм: true}
 	var used_objs := {}
 	var used_plates := {}
+	var grip_counted := false   # хват каната вже дав CA (рахуємо раз на хват)
 	for i in range(1, path.size()):
 		var p: PackedInt32Array = path[i - 1][0]
 		var s: PackedInt32Array = path[i][0]
@@ -81,10 +92,11 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 		var cost: int = path[i][2]
 		var kind := PuzzleModel.act_kind(a)
 		var flags := PuzzleModel.act_flags(a)
-		var obj := PuzzleModel.act_obj(a)
 		var aux := PuzzleModel.act_aux(a)
-		if cost > 0:
+		if _is_decision(cost, flags):
 			pm.L += 1
+		if kind == PuzzleModel.A_GRIP:
+			grip_counted = false
 		for pi in m.n_plates:
 			if m.pressed(s, -1) & (1 << pi):
 				used_plates[pi] = true
@@ -97,24 +109,26 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 			used_objs[o] = true
 			if to >= 0 and m.plate_at[to] >= 0:
 				_add(role_sets, mech_sets, o, "plate", "L%d" % m.plate_letter[m.plate_at[to]])
-			if to >= 0 and m.door_at[to] >= 0:
-				_add(role_sets, mech_sets, o, "holder", "L%d" % m.door_letter[m.door_at[to]])
+			# Механізми v2: противага на ліфті, ящик ламає полицю (важка плита — як плита, за літерою)
+			var lift := m.lift_under(s, to) if to >= 0 else -1
+			if lift >= 0:
+				_add(role_sets, mech_sets, o, "counterweight", "lift%d" % lift)
+			if flags & PuzzleModel.F_BREAK and kind == PuzzleModel.A_PUSH and PuzzleModel.act_obj(a) == o:
+				_add(role_sets, mech_sets, o, "breaker", "shelf")
 			if (flags & PuzzleModel.F_LAUNCH) and to >= 0 and m.edge_at[to] >= 0:
 				_add(role_sets, mech_sets, o, "ballast", "seesaw%d" % (m.edge_at[to] >> 1))
-			if kind == PuzzleModel.A_WHIP and obj == o:
-				_add(role_sets, mech_sets, o, "cargo", "")
 			for d in _doors_crossed(m, from, to):
 				_add(role_sets, mech_sets, o, "cargo", "L%d" % m.door_letter[d])
 			var unblock := _unblock_mech(m, path, i, from)
 			if unblock != "":
 				_add(role_sets, mech_sets, o, "unblock", unblock)
-		# Предмет як опора дії (піраміда, батіг по важкому, кидок)
-		if aux >= 0 and aux + m.W < m.N and kind in [PuzzleModel.A_PYRAMID, PuzzleModel.A_WHIP, PuzzleModel.A_THROW]:
+		# Предмет як опора дії (піраміда, кидок)
+		if aux >= 0 and aux + m.W < m.N and kind in [PuzzleModel.A_PYRAMID, PuzzleModel.A_THROW]:
 			for o in _objects(m):
 				if _pos(p, o) == aux + m.W or _pos(s, o) == aux + m.W:
 					_add(role_sets, mech_sets, o, "step", "climb")
 					used_objs[o] = true
-		# Вільний рух, можливий лише завдяки предмету (сходинка) або напарнику на плиті/в прорізі
+		# Вільний рух, можливий лише завдяки предмету (сходинка) або напарнику на плиті
 		if cost == 0 and (kind == PuzzleModel.A_MOVE or kind == PuzzleModel.A_STAR):
 			var b := PuzzleModel.act_actor(a)
 			var target := PuzzleModel.act_dest(a)
@@ -128,11 +142,27 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 					_add(role_sets, mech_sets, o, "step", "climb")
 					used_objs[o] = true
 			var partner := p[1 - b]
-			if partner >= 0 and (m.plate_at[partner] >= 0 or m.door_at[partner] >= 0):
+			if partner >= 0 and m.plate_at[partner] >= 0:
 				var q2 := p.duplicate()
 				q2[1 - b] = PuzzleModel.NONE
 				if not m.reach_in(q2, b, p[b], m.open_for(q2, b)).vis[target]:
 					pm.C += 1
+			# Канат: легкий іде туди, куди без натягу не дійти (раз на хват)
+			if b == PuzzleModel.LIGHT and p[PuzzleModel.S_ROPE] != 0 and not grip_counted:
+				var q3 := p.duplicate()
+				q3[PuzzleModel.S_ROPE] = 0
+				if not m.reach_in(q3, b, p[b], m.open_for(q3, b)).vis[target]:
+					grip_counted = true
+					pm.C += 1
+					pm.CA += 1
+					pm.CA_rope += 1
+		# Ліфт: рух (і хват, до якого герой дійшов сам), можливий лише завдяки вазі напарника на платформі
+		if kind in [PuzzleModel.A_MOVE, PuzzleModel.A_STAR, PuzzleModel.A_GRIP]:
+			var b2 := PuzzleModel.act_actor(a)
+			if s[b2] != p[b2] and _needs_partner_lift(m, p, b2, s[b2]):
+				pm.C += 1
+				pm.CA += 1
+				pm.CA_lift += 1
 		if flags & PuzzleModel.F_SYNC:
 			pm.C += 1
 			# Кидок і удар пузом — герої тримають один одного (комбо з уроку); решта синхронних дій —
@@ -151,8 +181,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 		if not used_plates.has(pi):
 			unused += 1
 	for o in _objects(m):
-		# Замурована гиря невидима (V1Corpus.kettlebell_sealed): це «гирі немає», а не приманка
-		if not used_objs.has(o) and not (o == PuzzleModel.OBJ_BELL and V1Corpus.kettlebell_sealed(m.level, m.bell_cell)):
+		if not used_objs.has(o):
 			unused += 1
 	pm.D = float(unused) / maxf(1.0, float(used_plates.size() + used_objs.size()))
 	if with_branches:
@@ -170,22 +199,40 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	return pm
 
 
+## Чи крок — окреме рішення гравців: дія (ціна > 0, хоч би якою вона була: довгий ритм чи дія, що зрушила ліфт, — одне
+## рішення) або безкоштовний крок із незворотною подією (DECISION_FLAGS).
+static func _is_decision(cost: int, flags: int) -> bool:
+	return cost > 0 or (flags & DECISION_FLAGS) != 0
+
+
+## Герой b дійшов до target лише завдяки вазі напарника на платформі ліфта: без напарника (ліфт заново осідає)
+## target недосяжна в жодній гілці осідання.
+static func _needs_partner_lift(m: PuzzleModel, p: PackedInt32Array, b: int, target: int) -> bool:
+	var partner := p[1 - b]
+	if partner < 0 or m.lift_under(p, partner) < 0:
+		return false
+	var q := p.duplicate()
+	q[1 - b] = PuzzleModel.NONE
+	for br: Array in m.settle_new(q, 0):
+		var q2: PackedInt32Array = br[0]
+		if q2[b] >= 0 and m.reach_in(q2, b, q2[b], m.open_for(q2, b)).vis[target]:
+			return false
+	return true
+
+
 static func _objects(m: PuzzleModel) -> PackedInt32Array:
-	var o := PackedInt32Array([PuzzleModel.OBJ_BELL])
+	var o := PackedInt32Array()
 	for i in m.n_crates:
 		o.append(PuzzleModel.OBJ_CRATE + i)
 	return o
 
 
 static func _pos(st: PackedInt32Array, o: int) -> int:
-	return st[PuzzleModel.S_BELL] if o == PuzzleModel.OBJ_BELL else st[PuzzleModel.S_CRATES + o - PuzzleModel.OBJ_CRATE]
+	return st[PuzzleModel.S_CRATES + o - PuzzleModel.OBJ_CRATE]
 
 
 static func _set_pos(st: PackedInt32Array, o: int, c: int) -> void:
-	if o == PuzzleModel.OBJ_BELL:
-		st[PuzzleModel.S_BELL] = c
-	else:
-		st[PuzzleModel.S_CRATES + o - PuzzleModel.OBJ_CRATE] = c
+	st[PuzzleModel.S_CRATES + o - PuzzleModel.OBJ_CRATE] = c
 
 
 static func _add(role_sets: Dictionary, mech_sets: Dictionary, o: int, role: String, mech: String) -> void:
@@ -216,7 +263,7 @@ static func _doors_crossed(m: PuzzleModel, from: int, to: int) -> PackedInt32Arr
 static func _unblock_mech(m: PuzzleModel, path: Array, i: int, from: int) -> String:
 	if from < 0:
 		return ""
-	if m.cy[from] + 1 < m.H and m.base[from + m.W] == LevelData.DOOR:
+	if m.cy[from] + 1 < m.H and m.door_at[from + m.W] >= 0:
 		var d := m.door_at[from + m.W]
 		for j in range(i, path.size()):
 			if m.open_global(path[j][0]) & (1 << d):

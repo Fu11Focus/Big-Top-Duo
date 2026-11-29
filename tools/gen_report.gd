@@ -1,135 +1,150 @@
 extends SceneTree
-## Звіт абстрактної моделі P5 (docs/design/generator-p5.md): важкі прогони, що не вміщаються в tools/test.sh.
-## Ітерація 1 — ручні кімнати: розв'язки, ключовий крок «Двох рейсів», доведення «дозвільно не коротше»,
-## «Гарматне ядро» в реконструйованій старій геометрії з ковпаком. Хвилини роботи.
+## Звіт абстрактної моделі P5 (docs/design/generator-p5.md, solver-v2-plan.md): прогони, що не вміщаються в
+## tools/test.sh. Кімнати — усі 11 з Rooms.LIST (уроки, P4, v2).
 ##
 ## Запуск: godot --headless --path . --script res://tools/gen_report.gd -- [розділи]
-## Розділи (через кому, за замовчуванням усі): solve, tt, perm, cap.
+## Розділи (через кому, за замовчуванням усі): solve, calib, keys, perm.
+## - solve — консервативні розв'язки: довжина, час, кроки, метрика;
+## - calib — таблиця калібрування метрики з оцінками плейтестів;
+## - keys — ключові дії кімнат v2: без них (BAN_*) кімната не розв'язується;
+## - perm — дозвільний режим (ривок, допуски, F_TIGHT) не знаходить коротшого: обходу немає.
 
 const CONS := PuzzleModel.MODE_CONSERVATIVE
 const PERM := PuzzleModel.MODE_PERMISSIVE
 ## Ліміт розкритих станів для доведень «не розв'язується» (більше — довше, але відповідь певніша).
 const LIMIT := 60000
 
+## Оцінки плейтестів (generator-p5.md, «Калібрування»; v2 — плейтест механік v2).
+const PLAYTEST := {
+	"room.seesaw.title": "легко",
+	"room.throw.title": "легко",
+	"room.poster.title": "легко",
+	"room.plate.title": "легко",
+	"room.two_plates.title": "легко",
+	"room.swap.title": "легко",
+	"room.ticket.title": "легко",
+	"room.counterweight.title": "легко",
+	"room.lift_strongman.title": "цікаво / середньо",
+	"room.chasm.title": "цікаво / середньо",
+	"room.cannonball_v2.title": "думав 3+ хв",
+}
+
+## Ключові дії кімнат v2: [назва кімнати, заборона, що забороняє].
+const KEYS := [
+	["room.lift_strongman.title", PuzzleModel.BAN_GRIP, "хват каната"],
+	["room.lift_strongman.title", PuzzleModel.BAN_LIFT, "хід ліфта (у задуманому розв'язку ліфт стоїть — очікувано розв'язна)"],
+	["room.chasm.title", PuzzleModel.BAN_BREAK, "ламання полиці"],
+	["room.chasm.title", PuzzleModel.BAN_GRIP, "хват каната"],
+	["room.chasm.title", PuzzleModel.BAN_SEESAW, "дошка"],
+	["room.cannonball_v2.title", PuzzleModel.BAN_LIFT, "хід ліфта"],
+	["room.cannonball_v2.title", PuzzleModel.BAN_THROW, "кидок"],
+	["room.cannonball_v2.title", PuzzleModel.BAN_SEESAW, "дошка"],
+]
+
+var _cons := {}   # індекс кімнати → консервативний розв'язок
+
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
-	var sections := PackedStringArray(["solve", "tt", "perm", "cap"])
+	var sections := PackedStringArray(["solve", "calib", "keys", "perm"])
 	if args.size() > 0:
 		sections = args[0].split(",")
 	var t0 := Time.get_ticks_msec()
 	if sections.has("solve"):
 		_section_solve()
-	if sections.has("tt"):
-		_section_two_trips()
+	if sections.has("calib"):
+		_section_calib()
+	if sections.has("keys"):
+		_section_keys()
 	if sections.has("perm"):
 		_section_permissive()
-	if sections.has("cap"):
-		_section_cannonball_cap()
 	print("\nГотово за %d с" % ((Time.get_ticks_msec() - t0) / 1000))
 	quit()
 
 
-## Консервативні розв'язки всіх кімнат: довжина, час, кроки (з підкиданнями дошкою).
+## Консервативні розв'язки всіх кімнат: довжина, час, кроки (з підкиданнями дошкою), метрика.
 func _section_solve() -> void:
 	print("\n## Консервативний режим: усі кімнати")
-	for i in V1Corpus.count():
-		var s := _solve(_rows_i(i), V1Corpus.latch(i), CONS, 0)
-		print("  %-26s %s L=%d станів=%d %d мс\n      %s" % [V1Corpus.title(i), s.status, s.length, s.states.size(),
-				s.msec, " | ".join(s.describe())])
+	for i in Rooms.count():
+		var title := Rooms.title_key(i)
+		var s := _cons_of(i)
+		print("  %-26s %s L=%d станів=%d %d мс\n      %s" % [title, s.status, s.length, s.states.size(), s.msec,
+				" | ".join(s.describe())])
+		if s.status == PuzzleSolver.STATUS_SOLVED:
+			var m := PuzzleMetrics.compute(s)
+			print("      ", m.summary())
+			for o: int in m.roles:
+				print("      предмет %d: ролі %s" % [o, m.roles[o]])
+			for w in m.warnings:
+				print("      увага: ", w)
 
 
-## «Два рейси» v2: задуманий розв'язок і перевірка «ага» — без батога з прорізу C не розв'язується в обох
-## режимах (v1 мала обхід «естафета + гиря-сходинка», фікстура в tests/test_puzzle_solver.gd).
-func _section_two_trips() -> void:
-	print("\n## «Два рейси» v2: ключовий крок")
-	var title := "room.two_trips.title"
-	var steps := [
-		[CONS, 0, "консервативно, усе дозволено"],
-		[CONS, PuzzleModel.BAN_WHIP_DOORWAY, "консервативно, без батога з прорізу"],
-		[PERM, PuzzleModel.BAN_WHIP_DOORWAY, "дозвільно, без батога з прорізу"],
-	]
-	for st: Array in steps:
-		var s := _solve(_rows(title), _latch(title), st[0], st[1])
-		print("  %-40s %s L=%d %d мс\n      %s" % [st[2], s.status, s.length, s.msec, " | ".join(s.describe())])
+## Таблиця калібрування: метрика проти оцінки плейтесту. Ціль (solver-v2-plan.md, розділ 4): кожна кімната v2 вища за
+## найскладніший урок / P4, «Гарматне ядро II» — найвище.
+func _section_calib() -> void:
+	print("\n## Калібрування метрики (11 кімнат)")
+	print("  %-26s %-8s %4s %4s %3s %3s %3s %3s %5s %-9s %s" % ["кімната", "статус", "ціна", "L", "X", "N", "C", "CA",
+			"бал", "складна", "плейтест"])
+	var easy_max := 0.0
+	var scores := {}
+	for i in Rooms.count():
+		var title := Rooms.title_key(i)
+		var s := _cons_of(i)
+		if s.status != PuzzleSolver.STATUS_SOLVED:
+			print("  %-26s %-8s" % [title, s.status])
+			continue
+		var m := PuzzleMetrics.compute(s)
+		scores[title] = m.score
+		if PLAYTEST.get(title, "") == "легко":
+			easy_max = maxf(easy_max, m.score)
+		print("  %-26s %-8s %4d %4d %3d %3d %3d %3d %5.1f %-9s %s" % [title, s.status, s.length, m.L, m.X, m.N, m.C,
+				m.CA, m.score, "так" if m.hard else "ні", PLAYTEST.get(title, "?")])
+	print("  найвищий бал уроків і P4: %.1f" % easy_max)
+	for title: String in scores:
+		if PLAYTEST.get(title, "") != "легко":
+			var v: float = scores[title]
+			print("  %-26s %.1f %s" % [title, v, "вище" if v > easy_max else ("врівень" if v == easy_max else "НИЖЧЕ")])
 
 
-## Дозвільний пошук на P4b не знаходить коротшого за консервативний (A* з межею L − 1).
+## Ключові дії кімнат v2: без дії (BAN_*) кімната не розв'язується.
+func _section_keys() -> void:
+	print("\n## Ключові дії кімнат v2 (консервативно)")
+	for k: Array in KEYS:
+		var i := _index(k[0])
+		var s := _solve(i, CONS, -1, k[1])
+		print("  %-26s без «%s»: %s (%d мс)" % [k[0], k[2], s.status, s.msec])
+
+
+## Дозвільний пошук не знаходить коротшого за консервативний (A* з межею L − 1): обходу немає.
 func _section_permissive() -> void:
-	print("\n## Дозвільний режим не коротший (P4b)")
-	for title: String in ["room.two_trips.title", "room.cannonball.title"]:
-		var c := _solve(_rows(title), _latch(title), CONS, 0)
-		var p := _solve(_rows(title), _latch(title), PERM, 0, true, c.length - 1)
-		print("  %-26s консервативно L=%d; дозвільно з межею %d: %s (%d мс)" % [title, c.length, c.length - 1,
-				p.status, p.msec])
+	print("\n## Дозвільний режим не коротший")
+	for i in Rooms.count():
+		var title := Rooms.title_key(i)
+		var c := _cons_of(i)
+		if c.status != PuzzleSolver.STATUS_SOLVED or c.length == 0:
+			continue
+		var p := _solve(i, PERM, c.length - 1)
+		print("  %-26s консервативно L=%d; дозвільно з межею %d: %s L=%d (%d мс) %s" % [title, c.length, c.length - 1,
+				p.status, p.length, p.msec, " | ".join(p.describe())])
 
 
-## «Гарматне ядро» у старій геометрії. Карти ескізу в git немає, тож реконструкція за описом
-## (puzzles-p4b.md, «Зібрано»): з фінальної карти прибрано масу над лазом і завісу (колонки 7–11, рядки 1–8) —
-## дах комина стає відкритим «ковпаком» h 11; варіант «відкрита шахта» прибирає ще й дах над люком (колонка 14, рядок 9).
-## Історичні обходи: (а) легкий з ковпака до зірки без кидка, (б) батіг важкого з вежі на ковпак і в камеру
-## без дошки, (в) легкий-баласт з ковпака в шахту люка. Модель має знаходити їх на старій карті й не знаходити
-## на фінальній.
-func _section_cannonball_cap() -> void:
-	print("\n## «Гарматне ядро»: стара геометрія з ковпаком (реконструкція)")
-	var rows := _rows("room.cannonball.title")
-	var cells := []
-	for y in range(1, 8):
-		for x in range(7, 12):
-			cells.append([x, y, "."])
-	cells.append([7, 8, "."])
-	var cap := _set_cells(rows, cells)
-	var cap_open := _set_cells(cap, [[14, 9, "."]])
-	for line in cap_open:
-		print("    ", line)
-	var ballast := PuzzleModel.BAN_CRATE_LAUNCH | PuzzleModel.BAN_ROCK | PuzzleModel.BAN_WHIP_HEAVY
-	var checks := [
-		["(а) зірка без кидка", PuzzleModel.BAN_THROW, cap],
-		["(б) важкий у камеру без дошки", PuzzleModel.BAN_SEESAW, cap],
-		["(в) лише легкий-баласт (без ящика-баласту, ритму, батога по важкому)", ballast, cap_open],
-	]
-	for c: Array in checks:
-		var old := _solve(c[2], [], PERM, c[1])
-		var fin := _solve(rows, [], PERM, c[1])
-		print("  %s\n      стара: %s L=%d %d мс  %s\n      фінал: %s L=%d %d мс  %s" % [c[0], old.status, old.length,
-				old.msec, " | ".join(old.describe()), fin.status, fin.length, fin.msec, " | ".join(fin.describe())])
+func _cons_of(i: int) -> PuzzleSolver:
+	if not _cons.has(i):
+		_cons[i] = _solve(i, CONS, -1)
+	return _cons[i]
 
 
-# --- Допоміжне ------------------------------------------------------------------
+func _index(title: String) -> int:
+	for i in Rooms.count():
+		if Rooms.title_key(i) == title:
+			return i
+	return -1
 
-func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int, body_hold := true,
-		bound := -1) -> PuzzleSolver:
-	var m := V1Corpus.model(rows, latch, mode, true, ban)
-	m.body_hold = body_hold
+
+func _solve(i: int, mode: int, bound: int, ban := 0) -> PuzzleSolver:
+	var m := PuzzleModel.new(Rooms.load_room(i), mode, true, ban)
 	var s := PuzzleSolver.new(m)
 	s.max_states = LIMIT
 	s.cost_bound = bound
 	s.solve()
 	return s
-
-
-func _index(title: String) -> int:
-	for i in V1Corpus.count():
-		if V1Corpus.title(i) == title:
-			return i
-	return -1
-
-
-func _rows_i(i: int) -> PackedStringArray:
-	return V1Corpus.rows(i)
-
-
-func _rows(title: String) -> PackedStringArray:
-	return _rows_i(_index(title))
-
-
-func _latch(title: String) -> Array:
-	return V1Corpus.latch(_index(title))
-
-
-func _set_cells(rows: PackedStringArray, cells: Array) -> PackedStringArray:
-	var out := rows.duplicate()
-	for c: Array in cells:
-		var line: String = out[c[1]]
-		out[c[1]] = line.substr(0, c[0]) + String(c[2]) + line.substr(c[0] + 1)
-	return out

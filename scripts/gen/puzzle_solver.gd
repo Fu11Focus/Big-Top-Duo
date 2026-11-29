@@ -234,7 +234,7 @@ func describe(to_id := -1) -> PackedStringArray:
 			continue
 		var cost: int = step[2]
 		var k := PuzzleModel.act_kind(a)
-		if cost == 0 and k != PuzzleModel.A_PUSH_THROUGH:
+		if cost == 0:
 			continue
 		var d := PuzzleModel.act_dest(a)
 		var obj := PuzzleModel.act_obj(a)
@@ -242,8 +242,7 @@ func describe(to_id := -1) -> PackedStringArray:
 		match obj:
 			0: what = "heavy"
 			1: what = "light"
-			2: what = "bell"
-			_: what = "crate%d" % (obj - 3) if obj >= 3 else ""
+			_: what = "crate%d" % (obj - PuzzleModel.OBJ_CRATE) if obj >= PuzzleModel.OBJ_CRATE else ""
 		var line := "%s(%s%s)→(%d,%d)%s" % [PuzzleModel.A_NAMES[k], ["H", "L"][PuzzleModel.act_actor(a)],
 				("," + what) if what != "" else "", model.cx[d] if d >= 0 else -1, model.cy[d] if d >= 0 else -1,
 				(" ×%d" % cost) if cost > 1 else ""]
@@ -255,10 +254,11 @@ func describe(to_id := -1) -> PackedStringArray:
 	return out
 
 
-## Зручна обгортка: розв'язати кімнату з карти (карта корпусу v1, з W — V1Corpus.model).
+## Зручна обгортка: розв'язати кімнату з карти (LevelData.parse; механіки, яких модель ще не вміє, —
+## PuzzleModel.uses_unsupported).
 static func solve_rows(rows: PackedStringArray, latch: Array, mode: int, precision := true, ban := 0,
 		limit := MAX_STATES) -> PuzzleSolver:
-	var m := V1Corpus.model(rows, latch, mode, precision, ban)
+	var m := PuzzleModel.new(LevelData.parse(rows, latch), mode, precision, ban)
 	var s := PuzzleSolver.new(m)
 	s.max_states = limit
 	s.solve()

@@ -2,7 +2,7 @@ class_name ReachTable
 extends RefCounted
 ## Таблиця досяжності для абстрактної моделі головоломок (P5, docs/design/generator-p5.md).
 ## VALUES — дослівна копія EXPECT з tests/test_reach.gd (виміри з Sim); test_reach.gd звіряє,
-## що копія не розійшлася з оригіналом. V1_VALUES — заморожені виміри механік v1 для моделі v1. Тут же — як з цих чисел виходять уступи двох режимів
+## що копія не розійшлася з оригіналом. Тут же — як з цих чисел виходять уступи двох режимів
 ## і теги виконання (robust / tight / precision).
 ##
 ## Режими:
@@ -129,51 +129,9 @@ const VALUES := {
 	"dash.throw.best.dist": 16.0, # ривок на спуску без завмирання: +0.3 тайла до кидка без ривка
 }
 
-## Виміри механік v1, яких у грі більше немає (гиря, стос «гиря на ящику», батіг по напарнику й предметах,
-## ADR-0010). Заморожені: модель PuzzleModel поки знає лише механіки v1 і розв'язує корпус V1Corpus. Sim їх
-## більше не міряє (tests/test_reach.gd), тож це не копія EXPECT. Прибрати разом з моделлю v1 (крок 2 P5).
-const V1_VALUES := {
-	"heavy_bell_hands.height": 2.3,
-	"light_bell.height": 4.3,
-	"light_bell.ledge": 4,
-	"heavy_bell.height": 3.2,
-	"heavy_bell.ledge": 3,
-	"heavy_carry_bell.height": 2.3,
-	"heavy_carry_bell.ledge": 2,
-	"pyramid_bell.height": 5.4,
-	"pyramid_bell.ledge": 5,
-	"pyramid_jump_bell.height": 5.7,
-	"pyramid_jump_bell.ledge": 5,
-	"stack.heavy.height": 4.2,
-	"stack.heavy.ledge": 4,
-	"stack.light.height": 5.3,
-	"stack.light.ledge": 5,
-	"stack.pyramid.height": 6.4,
-	"stack.pyramid.ledge": 6,
-	"stack.pyramid_jump.height": 6.7,
-	"stack.pyramid_jump.ledge": 6,
-	"stack.whip.ledge": 6,
-	"bump.head_bell.height": 5.4,
-	"bump.head_bell.dist": 13.3,
-	"throw.up_bell.height": 9.1,
-	"whip.reach_x": 3.9, # було 4.0: удар з руки, дальність від центру легкого (цілі кроки від руки)
-	"whip.reach_up": 3.8,
-	"whip.reach_diag": 2.6, # було 2.7: те саме
-	"whip.ledge_stand": 4,
-	"whip.ledge_jump": 4, # було 7: напарника в польоті батіг не тягне, тож як стоячи
-	"whip.ledge_bell": 5,
-	"whip.gap": 3,
-	"whip.gap_edge": 5, # P4: обоє звисають над прірвою, скільки стоять (легкий до 8.5, важкий до 11.5 од.)
-	"whip.ledge_carry": 4, # P4: важкий з гирею в руках — як без неї
-	"whip.ledge_crate": 4, # P4: ящик з підлоги на уступ (у польоті ящик теж ловиться)
-	"seesaw.bell_drop.light": 5.4,
-	"seesaw.bell_drop.light_timed": 6.0,
-}
-
-
-## Число з таблиці: виміряне (VALUES) або заморожене v1 (V1_VALUES).
+## Число з таблиці (VALUES).
 static func value(key: String) -> Variant:
-	return VALUES[key] if VALUES.has(key) else V1_VALUES[key]
+	return VALUES[key]
 
 # --- Числа поза EXPECT ---------------------------------------------------------
 # Виміряні сценаріями в tests/test_puzzles.gd (не в EXPECT) або оцінки моделі. Кожне — з поясненням.
@@ -211,12 +169,6 @@ static func ledge(names: Array, permissive: bool) -> int:
 static func tag(name: String) -> int:
 	var margin := float(value(name + ".height")) - float(value(name + ".ledge"))
 	return TAG_ROBUST if margin >= ROBUST_MARGIN else TAG_TIGHT
-
-
-## Скільки клітинок по горизонталі (центр до центру) дістає батіг: дальність від центру легкого
-## до краю цілі + пів клітинки цілі.
-static func whip_cells(permissive: bool) -> int:
-	return floori(float(value("whip.reach_x")) + 0.5 + (PERMISSIVE_TOL if permissive else 0.0))
 
 
 ## Найвищий підйом (клітинок) кидком на відстань dx клітинок від важкого: throw.ledge_at_2/4/6,

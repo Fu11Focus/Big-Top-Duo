@@ -1,65 +1,13 @@
 extends SceneTree
-## Коректність розв'язувача P5 (docs/design/generator-p5.md): A* дає ту саму довжину, що й Дейкстра; результат не
-## залежить від прогрітих кешів моделі; дозвільний режим не довший за консервативний; фікстури знахідок рев'ю
-## (телепорт крізь предмет у _canon, кеш висоти падіння на дошку, сходинка, яку потім забирають).
+## Коректність розв'язувача P5 (docs/design/generator-p5.md, solver-v2-plan.md): A* дає ту саму довжину, що й Дейкстра;
+## результат не залежить від прогрітих кешів моделі; дозвільний режим не довший за консервативний; фікстури знахідок
+## рев'ю (канонізація крізь предмет, кеш висоти падіння на дошку, сходинка, яку потім забирають); евристика на малих
+## фікстурах механік 2a і кімнатах «Провалля» й «Ліфт для силача» не більша за точну відстань (малі карти з ліфтом —
+## test_solver_lift.gd). Кімнати — усі Rooms.LIST; «Гарматне ядро II» (секунди) — лише з DUO_SLOW_TESTS=1.
 
+const F := preload("res://tests/solver_fixtures.gd")
 const CONS := PuzzleModel.MODE_CONSERVATIVE
 const PERM := PuzzleModel.MODE_PERMISSIVE
-## Кімнати P4b: повні дозвільні пошуки на них довгі (секунди й десятки секунд).
-const P4B: Array[String] = ["room.two_trips.title", "room.cannonball.title"]
-## Ліміт станів (як у test_puzzle_solver.gd).
-const LIMIT := 60000
-
-## Коридор заввишки 2, два ящики підряд: важкий їх не перелазить і не штовхає (упираються один в одного), легкий
-## перелазить. Без батога важкому до виходу не дійти; стара канонізація переносила його в «першу клітинку області»,
-## порахованої без предметів, — крізь ящики (L=0).
-const CANON_BLOCKED: Array[String] = [
-	"##############",
-	"#EE..........#",
-	"#EE...OO..12.#",
-	"##############",
-]
-## Дзеркально: важкий уже біля виходу, тож L=0. Стара канонізація забирала його за ящики (консервативно «не
-## розв'язується», дозвільно L=5).
-const CANON_MIRROR: Array[String] = [
-	"##############",
-	"#.........EE.#",
-	"#2....OO..1EE#",
-	"##############",
-]
-## Сходинка, яку потім забирають: важкий вилазить на полицю (висота 3) лише з ящика, а ящик потім потрібен легкому під
-## стовпом із плитою a (висота 4), поки важкий іде полицею крізь двері A. З полиці важкий зістрибує й без ящика, тож
-## стара модель вважала «важкий на полиці» тим самим станом, що й «важкий унизу», і губила його, щойно ящик забирали.
-const STEP_TAKEN: Array[String] = [
-	"####################",
-	"#.............#....#",
-	"#.............#....#",
-	"#.............#....#",
-	"#......a......A.EE.#",
-	"#......#......A.EE.#",
-	"#......#....########",
-	"#......#...........#",
-	"#......#..O....12..#",
-	"####################",
-]
-## Без обхідних шляхів, що не стосуються фікстури: піраміди (легкий на плиту з голови важкого), батога по важкому (на
-## полицю), гирі (друга сходинка).
-const STEP_BANS := PuzzleModel.BAN_PYRAMID | PuzzleModel.BAN_WHIP_HEAVY | PuzzleModel.BAN_BELL
-## Дошка й полиця над нею: легкий із полиці падає на край дошки; ящик на краю змінює, куди він упаде.
-const DROP_ROOM: Array[String] = [
-	"################",
-	"#..............#",
-	"#..............#",
-	"#..............#",
-	"#..............#",
-	"#.......####...#",
-	"#..............#",
-	"#..............#",
-	"#..............#",
-	"#..............#",
-	"#.1..SSSSS.2.O.#",
-	"################",
-]
 
 var failures := 0
 
@@ -69,6 +17,7 @@ func _init() -> void:
 	_test_fixture_step_taken()
 	_test_fixture_drop_cache()
 	_test_astar_equals_dijkstra()
+	_test_heuristic_admissible()
 	_test_warm_cache_determinism()
 	_test_permissive_not_longer()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
@@ -77,30 +26,31 @@ func _init() -> void:
 
 # --- Фікстури ----------------------------------------------------------------------
 
-## П. 1 рев'ю: канонізація не переносить героя крізь предмет.
+## Канонізація не переносить героя крізь предмет.
 func _test_fixture_canon() -> void:
 	print("\n## Фікстура: канонізація крізь предмет")
 	for mode: int in [CONS, PERM]:
 		var name := "дозвільно" if mode == PERM else "консервативно"
-		var a := _solve(PackedStringArray(CANON_BLOCKED), [], mode, PuzzleModel.BAN_WHIP)
+		var a := F.solve(F.rows(F.CANON_BLOCKED), mode)
 		_check(a.status == PuzzleSolver.STATUS_UNSOLVABLE, "ящики перегородили коридор (%s): не розв'язується (%s L=%d)" % [
 				name, a.status, a.length])
-		var b := _solve(PackedStringArray(CANON_MIRROR), [], mode, 0)
+		var b := F.solve(F.rows(F.CANON_MIRROR), mode)
 		_check(b.status == PuzzleSolver.STATUS_SOLVED and b.length == 0, "важкий уже біля виходу (%s): L=0 (%s L=%d)" % [
 				name, b.status, b.length])
-		var m := V1Corpus.model(PackedStringArray(CANON_MIRROR), [], mode)
+		var m := F.model(F.rows(F.CANON_MIRROR), mode)
 		_check(m.cx[m.start_state[PuzzleModel.HEAVY]] >= 8, "дзеркало (%s): старт важкого праворуч від ящиків (x=%d)" % [
 				name, m.cx[m.start_state[PuzzleModel.HEAVY]]])
 
 
-## П. 3 рев'ю: перехід на полицю, куди важкий виліз по ящику, — окремий стан, навіть коли назад можна й без ящика.
+## Перехід на полицю, куди важкий виліз по ящику, — окремий стан, навіть коли назад можна й без ящика.
 func _test_fixture_step_taken() -> void:
 	print("\n## Фікстура: сходинка, яку потім забирають")
-	var s := _solve(PackedStringArray(STEP_TAKEN), [], CONS, STEP_BANS)
+	var r := F.rows(F.STEP_TAKEN)
+	var s := F.solve(r, CONS, F.STEP_BANS, F.STEP_LATCH)
 	_check(s.status == PuzzleSolver.STATUS_SOLVED and s.length == 2, "консервативно: L=2 (ящик до полиці, ящик під стовп): %s L=%d %s" % [
 			s.status, s.length, " | ".join(s.describe())])
 	# На рівні наступників: ящик біля полиці, важкий унизу — є хід важкого на полицю
-	var m := V1Corpus.model(PackedStringArray(STEP_TAKEN), [], CONS, true, STEP_BANS)
+	var m := F.model(r, CONS, F.STEP_BANS, F.STEP_LATCH)
 	var st := m.start_state.duplicate()
 	st[PuzzleModel.S_CRATES] = 8 * m.W + 11
 	st[PuzzleModel.HEAVY] = 8 * m.W + 9
@@ -112,25 +62,25 @@ func _test_fixture_step_taken() -> void:
 			if m.cy[c] == 5:
 				up = true
 	_check(up, "з ящиком біля полиці важкий має окремий хід на полицю")
-	var p := _solve(PackedStringArray(STEP_TAKEN), [], PERM, STEP_BANS)
+	var p := F.solve(r, PERM, F.STEP_BANS, F.STEP_LATCH)
 	_check(p.status == PuzzleSolver.STATUS_SOLVED and p.length <= s.length, "дозвільно не довше: L=%d ≤ %d" % [p.length, s.length])
 
 
-## П. 2 рев'ю: висота падіння на дошку з досяжності single() (спільний об'єкт для всіх світів) рахується для свого
-## світу, а не береться з кешу іншого.
+## Висота падіння на дошку з досяжності single() (спільний об'єкт для всіх світів) рахується для свого світу, а не
+## береться з кешу іншого.
 func _test_fixture_drop_cache() -> void:
 	print("\n## Фікстура: кеш падіння на дошку")
-	var rows := PackedStringArray(DROP_ROOM)
-	var m := V1Corpus.model(rows, [], CONS)
+	var r := F.rows(F.DROP_ROOM)
+	var m := F.model(r, CONS)
 	var shelf := 4 * m.W + 8
 	var st_a := m.start_state.duplicate()
 	st_a[PuzzleModel.LIGHT] = shelf
 	var st_b := st_a.duplicate()
 	st_b[PuzzleModel.S_CRATES] = 10 * m.W + 6   # ящик на лівому краю дошки
-	var r := m.single(shelf)
-	var a: Array = m._max_drop(st_a, PuzzleModel.LIGHT, r, 0, 0, m.open_for(st_a, PuzzleModel.LIGHT), m._drop_world(st_a))
-	var b: Array = m._max_drop(st_b, PuzzleModel.LIGHT, r, 0, 0, m.open_for(st_b, PuzzleModel.LIGHT), m._drop_world(st_b))
-	var fresh := V1Corpus.model(rows, [], CONS)
+	var rr := m.single(shelf)
+	var a: Array = m._max_drop(st_a, PuzzleModel.LIGHT, rr, 0, 0, m.open_for(st_a, PuzzleModel.LIGHT), m._drop_world(st_a))
+	var b: Array = m._max_drop(st_b, PuzzleModel.LIGHT, rr, 0, 0, m.open_for(st_b, PuzzleModel.LIGHT), m._drop_world(st_b))
+	var fresh := F.model(r, CONS)
 	var rf := fresh.single(shelf)
 	var bf: Array = fresh._max_drop(st_b, PuzzleModel.LIGHT, rf, 0, 0, fresh.open_for(st_b, PuzzleModel.LIGHT),
 			fresh._drop_world(st_b))
@@ -141,49 +91,87 @@ func _test_fixture_drop_cache() -> void:
 # --- A* і Дейкстра -----------------------------------------------------------------
 
 ## Евристика — нижня межа, тож A* знаходить ту саму довжину, що й Дейкстра (пошук без евристики), в обох режимах.
-## Уроки, P4 і фікстури. P4b — у tools/gen_report.gd (Дейкстра там — десятки секунд).
+## Кімнати, які модель уміє, і фікстури.
 func _test_astar_equals_dijkstra() -> void:
 	print("\n## A* = Дейкстра")
 	var cases: Array = []
-	for i in V1Corpus.count():
-		if not P4B.has(V1Corpus.title(i)):
-			cases.append([V1Corpus.title(i), V1Corpus.rows(i), V1Corpus.latch(i), 0])
-	cases.append(["CANON_MIRROR", PackedStringArray(CANON_MIRROR), [], 0])
-	cases.append(["STEP_TAKEN", PackedStringArray(STEP_TAKEN), [], STEP_BANS])
+	for i in F.supported_rooms():
+		if F.is_slow(i) and not F.slow_tests():
+			continue   # «Гарматне ядро II» — секунди на прогін; малі карти з ліфтом — test_solver_lift.gd
+		cases.append([Rooms.title_key(i), PackedStringArray(Rooms.LIST[i].rows), Rooms.LIST[i].get("latch", []), 0])
+	cases.append(["CANON_MIRROR", F.rows(F.CANON_MIRROR), [], 0])
+	cases.append(["STEP_TAKEN", F.rows(F.STEP_TAKEN), F.STEP_LATCH, F.STEP_BANS])
+	cases.append(["HEAVY_GATE", F.rows(F.HEAVY_GATE), [], 0])
+	cases.append(["SHELF_ROOM", F.rows(F.SHELF_ROOM), [], 0])
+	cases.append(["ROPE_ROOM", F.rows(F.ROPE_ROOM), [], 0])
+	cases.append(["ROPE_TOSS", F.rows(F.ROPE_TOSS), [], 0])
+	cases.append(["RING_ROOM", F.rows(F.RING_ROOM), [], 0])
+	cases.append(["chasm_rope7", F.chasm_rope7(), [], 0])
+	cases.append(["chasm_crate", F.chasm_crate(), [], 0])
 	for c: Array in cases:
 		for mode: int in [CONS, PERM]:
-			var a := _solve(c[1], c[2], mode, c[3])
-			var m := V1Corpus.model(c[1], c[2], mode, true, c[3])
-			var d := PuzzleSolver.new(m)
-			d.max_states = LIMIT
+			var a := F.solve(c[1], mode, c[3], c[2])
+			var d := PuzzleSolver.new(F.model(c[1], mode, c[3], c[2]))
+			d.max_states = F.LIMIT
 			d.solve(true, false)
 			_check(a.status == d.status and a.length == d.length, "%s (%s): A* %s L=%d, Дейкстра %s L=%d (станів %d / %d)" % [
 					c[0], "дозвільно" if mode == PERM else "консервативно", a.status, a.length, d.status, d.length,
 					a.states.size(), d.states.size()])
 
 
+# --- Допустимість евристики ---------------------------------------------------------------
+
+## Скільки станів кожної фікстури перевіряємо (точна відстань — окремий пошук Дейкстри з кожного).
+const ADMISSIBLE_STATES := 60
+
+
+## На малих фікстурах механік 2a, «Проваллі» й «Ліфті для силача» евристика кожного досяжного стану (перші ADMISSIBLE_STATES за порядком обходу) не
+## більша за точну відстань до цілі (Дейкстра з цього стану): H_INF чи завелика межа відкинула б розв'язний стан.
+func _test_heuristic_admissible() -> void:
+	print("\n## Евристика ≤ точна відстань (фікстури 2a, «Провалля», «Ліфт для силача»)")
+	var cases := [["SHELF_ROOM", F.rows(F.SHELF_ROOM)], ["ROPE_ROOM", F.rows(F.ROPE_ROOM)],
+			["ROPE_TOSS", F.rows(F.ROPE_TOSS)], ["RING_ROOM", F.rows(F.RING_ROOM)],
+			["«Провалля»", PackedStringArray(Rooms.LIST[F.room_index("room.chasm.title")].rows)],
+			["chasm_crate", F.chasm_crate()],
+			["«Ліфт для силача»", PackedStringArray(Rooms.LIST[F.room_index("room.lift_strongman.title")].rows)]]
+	for c: Array in cases:
+		for mode: int in [CONS, PERM]:
+			var m := F.model(c[1], mode)
+			var g := PuzzleSolver.new(m)
+			g.max_states = 3000
+			g.solve(false, false)
+			var bad := 0
+			var n := mini(g.states.size(), ADMISSIBLE_STATES)
+			for i in n:
+				var x := PuzzleSolver.new(m)
+				x.max_states = F.LIMIT
+				x.start = g.states[i]
+				x.solve(true, false)
+				var h := m.heuristic(g.states[i])
+				if x.status == PuzzleSolver.STATUS_SOLVED and h > x.length:
+					bad += 1
+			_check(bad == 0, "%s (%s): %d станів, h > точної відстані — %d" % [c[0],
+					"дозвільно" if mode == PERM else "консервативно", n, bad])
+
+
 # --- Детермінізм із прогрітими кешами ----------------------------------------------------
 
-## Прогін, потім інші запити до тієї самої моделі (повний обхід, пошук з проміжних станів, перемикання body_hold туди й
-## назад), потім знову прогін: той самий шлях і та сама кількість станів. Уроки з дошкою й плитами, P4 і «Два рейси»
-## (консервативно).
+## Прогін, потім інші запити до тієї самої моделі (повний обхід, пошук з проміжних станів, скидання кешів), потім знову
+## прогін: той самий шлях і та сама кількість станів.
 func _test_warm_cache_determinism() -> void:
 	print("\n## Детермінізм із прогрітими кешами")
-	for title: String in ["room.seesaw.title", "room.plate.title", "room.swap.title", "room.ticket.title",
-			"room.counterweight.title", "room.trust.title", "room.two_trips.title"]:
-		var i := _index(title)
-		var rows := V1Corpus.rows(i)
-		var latch: Array = V1Corpus.latch(i)
+	for title: String in ["room.seesaw.title", "room.plate.title", "room.two_plates.title", "room.swap.title",
+			"room.ticket.title", "room.counterweight.title", "room.chasm.title", "room.lift_strongman.title"]:
+		var i := F.room_index(title)
+		var rows := PackedStringArray(Rooms.LIST[i].rows)
+		var latch: Array = Rooms.LIST[i].get("latch", [])
 		for mode: int in [CONS, PERM]:
-			if mode == PERM and P4B.has(title):
-				continue   # дозвільно на P4b — секунди на кожен прогін
-			var m := V1Corpus.model(rows, latch, mode)
+			var m := F.model(rows, mode, 0, latch)
 			var a := PuzzleSolver.new(m)
-			a.max_states = LIMIT
+			a.max_states = F.LIMIT
 			a.solve()
 			var path_a := a.describe()
 			var n_a := a.states.size()
-			# Інші запити: повний обхід, пошук з кожного стану розв'язку, без правила 6 і назад
 			var g := PuzzleSolver.new(m)
 			g.max_states = 3000
 			g.solve(false, false)
@@ -192,13 +180,12 @@ func _test_warm_cache_determinism() -> void:
 				x.max_states = 3000
 				x.start = step[0]
 				x.solve()
-			m.body_hold = false
+			m._clear_caches()
 			var y := PuzzleSolver.new(m)
 			y.max_states = 3000
 			y.solve()
-			m.body_hold = true
 			var b := PuzzleSolver.new(m)
-			b.max_states = LIMIT
+			b.max_states = F.LIMIT
 			b.solve()
 			_check(b.describe() == path_a and b.states.size() == n_a and b.length == a.length,
 					"%s (%s): прогріта модель — той самий розв'язок L=%d і станів %d (було L=%d, %d)" % [title,
@@ -209,38 +196,16 @@ func _test_warm_cache_determinism() -> void:
 # --- Дозвільний не довший ------------------------------------------------------------
 
 ## Дозвільний режим — надмножина консервативного (більші уступи, більше дій), тож його найкоротший розв'язок не довший.
-## «Гарматне ядро» дозвільно — ~20–30 с, тож лише з DUO_SLOW_TESTS=1 (інакше — tools/gen_report.gd).
 func _test_permissive_not_longer() -> void:
 	print("\n## Дозвільний не довший за консервативний")
-	var slow := OS.get_environment("DUO_SLOW_TESTS") == "1"
-	for i in V1Corpus.count():
-		var title := V1Corpus.title(i)
-		if title == "room.cannonball.title" and not slow:
-			print("  %s — пропущено (DUO_SLOW_TESTS=1, щоб перевірити)" % title)
-			continue
-		var rows := V1Corpus.rows(i)
-		var latch: Array = V1Corpus.latch(i)
-		var c := _solve(rows, latch, CONS, 0)
-		var p := _solve(rows, latch, PERM, 0)
+	for i in F.supported_rooms():
+		if F.is_slow(i) and not F.slow_tests():
+			continue   # дозвільний прогін «Гарматного ядра II» — DUO_SLOW_TESTS=1 або tools/gen_report.gd
+		var title := Rooms.title_key(i)
+		var c := F.solve_room(i, CONS)
+		var p := F.solve_room(i, PERM)
 		_check(c.status == PuzzleSolver.STATUS_SOLVED and p.status == PuzzleSolver.STATUS_SOLVED and p.length <= c.length,
 				"%s: дозвільно L=%d ≤ консервативно L=%d (%d + %d мс)" % [title, p.length, c.length, c.msec, p.msec])
-
-
-# --- Допоміжне ------------------------------------------------------------------
-
-func _solve(rows: PackedStringArray, latch: Array, mode: int, ban: int) -> PuzzleSolver:
-	var m := V1Corpus.model(rows, latch, mode, true, ban)
-	var s := PuzzleSolver.new(m)
-	s.max_states = LIMIT
-	s.solve()
-	return s
-
-
-func _index(title: String) -> int:
-	for i in V1Corpus.count():
-		if V1Corpus.title(i) == title:
-			return i
-	return -1
 
 
 func _check(ok: bool, what: String) -> void:
