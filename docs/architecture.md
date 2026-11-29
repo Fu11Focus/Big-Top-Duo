@@ -73,8 +73,10 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 - Корпус v1 (`V1Corpus`) прибрано, розв'язувач працює на `Rooms.LIST`.
 - `PuzzleSolver` (`puzzle_solver.gd`): A* за значущими кроками, статуси `solved`/`unsolvable`/`limit`/`none_within`.
 - `PuzzleMetrics` (`puzzle_metrics.gd`): метрика складності (L, R, T, V, X, C, D) і підсумковий бал.
+- `GenAtoms` (`atoms.gd`): бібліотека 7 атомів на 17 варіантів (rope, lift, shelf, heavy_plate, throw, pyramid, ring), `VERSION` = 2, шов `join`.
+- `RoomGenerator` (`room_generator.gd`): композитор `generate(seed, target)`; готові кімнати йдуть у пул (ADR-0011).
 - `tools/gen_report.gd`: важкі прогони (розв'язки, доведення «не коротше», обходи); окремо від `tools/test.sh`.
-- Тести: `tests/test_puzzle_solver.gd`, `tests/test_solver_lift.gd`; фікстури обходів — `tests/solver_fixtures.gd`.
+- Тести: `tests/test_puzzle_solver.gd`, `tests/test_solver_lift.gd`; фікстури обходів — `tests/solver_fixtures.gd`; `tests/test_gen_atoms.gd`, `tests/test_generator.gd`, хелпери Sim — `tests/sim_drive.gd`.
 
 ## Структура папок
 

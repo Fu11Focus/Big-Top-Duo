@@ -37,6 +37,8 @@ func _init() -> void:
 	_test_fixture_crate_breaks_shelf()
 	_test_fixture_teleport()
 	_test_fixture_crate_over_hole()
+	_test_fixture_crate_through_heavy_door()
+	_test_fixture_mount_through_door()
 	_test_permissive_not_shorter()
 	_test_metrics()
 	_test_heuristic()
@@ -386,6 +388,53 @@ func _test_fixture_crate_over_hole() -> void:
 			var want: Vector2i = variant[1]
 			_check(dests.has(want) and not dests.has(Vector2i(7, 7) if want != Vector2i(7, 7) else Vector2i(8, 4)),
 					"%s (%s): ящик → %s" % [variant[2], "дозвільно" if mode == PERM else "консервативно", str(dests)])
+
+
+## Ящик крізь двері важкої плити: двері, що зачинилися за важким, виштовхують ящик на дальній бік, важкий лишається перед
+## ними — з одним ящиком на дві важкі плити розв'язку немає. Коли ящиків два, — є (другий тримає e).
+func _test_fixture_crate_through_heavy_door() -> void:
+	print("\n## Фікстура: ящик крізь двері важкої плити")
+	var r := F.rows(F.CRATE_THROUGH_HEAVY_DOOR)
+	for mode: int in [CONS, PERM]:
+		var nm := "дозвільно" if mode == PERM else "консервативно"
+		var s := F.solve(r, mode)
+		_check(s.status == PuzzleSolver.STATUS_UNSOLVABLE, "%s: один ящик на дві важкі плити — не розв'язується (%s %s)" % [
+				nm, s.status, " | ".join(s.describe())])
+		var m := F.model(r, mode)
+		var st := m.start_state.duplicate()
+		st[PuzzleModel.S_HEAVY] = F.cell(m, 10, 3)
+		st[PuzzleModel.S_CRATES] = F.cell(m, 11, 3)
+		var dests: Array[String] = []
+		for sc: Array in m.successors(st):
+			if PuzzleModel.act_kind(sc[2]) == PuzzleModel.A_PUSH and PuzzleModel.act_actor(sc[2]) == PuzzleModel.HEAVY:
+				var s2: PackedInt32Array = sc[0]
+				dests.append("ящик (%d,%d) важкий (%d,%d)" % [m.cx[s2[PuzzleModel.S_CRATES]], m.cy[s2[PuzzleModel.S_CRATES]],
+						m.cx[s2[PuzzleModel.S_HEAVY]], m.cy[s2[PuzzleModel.S_HEAVY]]])
+		_check(dests.size() == 1 and dests[0].begins_with("ящик (13,3)") and m.cx[0] == 0 and _heavy_before_door(m, dests),
+				"%s: важкий з e штовхає ящик — двері виштовхують ящик за A, важкий перед A (%s)" % [nm, dests])
+		# Другий ящик ліворуч; над стартом стеля вища, щоб важкий перестрибував ящики
+		var two := F.set_cells(r, [[5, 3, "O"], [1, 1, "."], [2, 1, "."], [3, 1, "."], [4, 1, "."]])
+		var s2 := F.solve(two, mode)
+		_check(s2.status == PuzzleSolver.STATUS_SOLVED, "%s: з двома ящиками розв'язується (%s)" % [nm, " | ".join(s2.describe())])
+
+
+## Важкий після поштовху стоїть лівіше за двері A (x = 12): у рядку «ящик (..) важкий (x,y)».
+func _heavy_before_door(_m: PuzzleModel, dests: Array[String]) -> bool:
+	var tail := dests[0].get_slice("важкий (", 1)
+	return int(tail.get_slice(",", 0)) < 12
+
+
+## Піраміда крізь зачинені двері: без кільця (BAN_RING) не розв'язується в жодному режимі, з кільцем — розв'язується.
+func _test_fixture_mount_through_door() -> void:
+	print("\n## Фікстура: піраміда крізь зачинені двері")
+	var r := F.rows(F.MOUNT_THROUGH_DOOR)
+	for mode: int in [CONS, PERM]:
+		var nm := "дозвільно" if mode == PERM else "консервативно"
+		var s := F.solve(r, mode)
+		_check(s.status == PuzzleSolver.STATUS_SOLVED, "%s: з кільцем розв'язується (%s)" % [nm, s.status])
+		var sb := F.solve(r, mode, PuzzleModel.BAN_RING)
+		_check(sb.status == PuzzleSolver.STATUS_UNSOLVABLE, "%s: без кільця — ні, піраміди крізь двері немає (%s %s)" % [
+				nm, sb.status, " | ".join(sb.describe())])
 
 
 # --- Дозвільний режим ------------------------------------------------------------

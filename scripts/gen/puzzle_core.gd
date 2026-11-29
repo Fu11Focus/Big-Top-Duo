@@ -402,6 +402,17 @@ func _solid_static(x: int, y: int) -> bool:
 	return base[y * W + x] == LevelData.SOLID
 
 
+## Стіна на шляху того, хто лізе напарнику на голову (PuzzleModel._can_mount, PuzzleMech._mount_ok): тверде або
+## зачинені в open двері. Полиці й рядки ліфта — ні: вони горизонтальні, збоку не відгороджують.
+func _mount_wall(x: int, y: int, open: int) -> bool:
+	if _solid_static(x, y):
+		return true
+	if y >= H:
+		return false
+	var q := y * W + x
+	return base[q] == B_GATE and gate_kind[gate_at[q]] == GATE_DOOR and (open >> gate_at[q]) & 1 == 0
+
+
 func _build_floors() -> void:
 	for b in 2:
 		var ok := PackedByteArray()

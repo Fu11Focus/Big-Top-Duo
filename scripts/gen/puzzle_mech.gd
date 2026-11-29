@@ -293,7 +293,7 @@ func _succ_rope_toss(st: PackedInt32Array, rh: Reach, rl: Reach, out: Array) -> 
 						var l: int = res[0]
 						if l >= 0 and signi(cx[l] - cx[a]) == d:
 							_toss_add(found, res, a, k)
-				if _mount_ok(rl, g):
+				if _mount_ok(rl, g, open):
 					for res: Array in gen_concrete(K_BUMP_HEAD, LIGHT, ledge_bump_head - 1, cx[g], cy[g] - 1, open, torn,
 							objs, rope):
 						_toss_add(found, res, g, k)
@@ -303,7 +303,7 @@ func _succ_rope_toss(st: PackedInt32Array, rh: Reach, rl: Reach, out: Array) -> 
 					if x < 0 or x >= W:
 						continue
 					var q := g + d
-					if not zone_throw[q] or not rh.vis[q] or not floor_ok[HEAVY][q] or not _mount_ok(rl, q):
+					if not zone_throw[q] or not rh.vis[q] or not floor_ok[HEAVY][q] or not _mount_ok(rl, q, open):
 						continue
 					for res: Array in gen_concrete(K_THROW, LIGHT, ReachTable.throw_rise(0) - 1, cx[q], cy[q] - 1, open,
 							torn, objs, rope):
@@ -328,8 +328,8 @@ func _toss_add(found: PackedInt32Array, res: Array, base_cell: int, k: int) -> v
 
 
 ## Легкий (досяжність r) може стати на голову напарника в c: поруч (±2 клітинки, ±1 ряд) і без стіни між ними на висоті
-## голови (як PuzzleModel._can_mount для легкого).
-func _mount_ok(r: Reach, c: int) -> bool:
+## голови (як PuzzleModel._can_mount для легкого; зачинені в open двері — теж стіна).
+func _mount_ok(r: Reach, c: int, open: int) -> bool:
 	if r.vis[c]:
 		return true
 	var hy := cy[c] - 1
@@ -344,7 +344,7 @@ func _mount_ok(r: Reach, c: int) -> bool:
 			var xx := x
 			while xx != cx[c] and ok:
 				xx += s
-				if _solid_static(xx, hy):
+				if _mount_wall(xx, hy, open):
 					ok = false
 			if ok:
 				return true

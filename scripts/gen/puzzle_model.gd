@@ -67,6 +67,15 @@ func _clear_caches() -> void:
 	_build_relaxed_doors()
 
 
+## Міняє заборону дій (BAN_*) у вже побудованій моделі: генератор перевіряє кілька ключових дій на одній карті, а побудова
+## моделі великої кімнати — сотні мілісекунд. Заборона лише прибирає наступників (евристика лишається нижньою межею), тож
+## після скидання кешів і старту прогін той самий, що й на новій моделі з цією забороною.
+func set_banned(ban: int) -> void:
+	banned = ban
+	_clear_caches()
+	_build_start()
+
+
 func _build_start() -> void:
 	var st := PackedInt32Array()
 	st.resize(S_CRATES + n_crates)
@@ -293,6 +302,15 @@ func _succ_push(st: PackedInt32Array, m: int, r: Reach, out: Array) -> void:
 				s2[m] = cc
 				cc = nc
 				steps += 1
+				# Той, хто штовхає, зійшов з плити — її двері зачиняються й виштовхують усіх із прорізу (Sim:
+				# _clear_doorway): ящик у прорізі — на вільний бік (ближній зайнятий тим, хто штовхає, тож на дальній), а
+				# той, хто штовхає, у прорізі — назад. Поштовх на цьому кінчається: далі в зачинені двері не пройти. Без
+				# цього модель везла ящик крізь двері важкої плити разом із важким одним поштовхом.
+				var open2 := open_global(s2)
+				if _door_closed_at(nc, open2) or _door_closed_at(s2[m], open2):
+					_emit(out, s2, 1, A_PUSH, m, OBJ_CRATE + i, nc, 0)
+					last_rec = -2
+					break
 				var supported := _obj_supported(s2, nc, open_global(s2))
 				if not supported:
 					var nb := _hole_far_side(s2, nc, s)
@@ -310,6 +328,11 @@ func _succ_push(st: PackedInt32Array, m: int, r: Reach, out: Array) -> void:
 					break
 			if steps > 0 and last_rec != steps and last_rec != -2 and (spot[cc] or edge_at[cc] >= 0):
 				_emit(out, s2, 1, A_PUSH, m, OBJ_CRATE + i, cc, 0)
+
+
+## Клітинка c — проріз дверей, зачинених в open.
+func _door_closed_at(c: int, open: int) -> bool:
+	return door_at[c] >= 0 and base[c] == B_GATE and (open >> gate_at[c]) & 1 == 0
 
 
 ## Ящик у клітинці c без опори, штовхнутий у бік s: якщо це отвір завширшки 1, а за ним на тому самому рядку
@@ -344,8 +367,8 @@ func _unreached(r: Reach, body: int, st: PackedInt32Array) -> PackedInt32Array:
 
 
 ## Чи може напарник (тіло body) залізти на голову героя, що стоїть у c: поруч (±2 клітинки, ±1 ряд)
-## і без стіни між ними на висоті голови.
-func _can_mount(r: Reach, c: int, body: int) -> bool:
+## і без стіни між ними на висоті голови. Стіна — і зачинені двері (open — ворота світу, де герой стоїть у c).
+func _can_mount(r: Reach, c: int, body: int, open: int) -> bool:
 	if r.vis[c]:
 		return true
 	var hy := cy[c] - 1
@@ -360,7 +383,7 @@ func _can_mount(r: Reach, c: int, body: int) -> bool:
 			var xx := x
 			while xx != cx[c] and ok:
 				xx += s
-				if _solid_static(xx, hy) or (body == HEAVY and _solid_static(xx, hy - 1)):
+				if _mount_wall(xx, hy, open) or (body == HEAVY and _mount_wall(xx, hy - 1, open)):
 					ok = false
 			if ok:
 				return true
@@ -400,13 +423,13 @@ func _pair_landings(st: PackedInt32Array, kind: int, base_r: Reach, new_r: Reach
 		var static_base := floor_ok[base_body][a]
 		if static_base and not full and not mark[a]:
 			continue
-		if kind != K_BUMP_GROUND and not _can_mount(mount_r, a, fly_body):
-			continue
 		# Світ польоту: опора стоїть в a, той, хто злітає, — на ній (плит не тисне)
 		var sa := st.duplicate()
 		sa[base_body] = a
 		sa[fly_body] = NONE
 		var open := open_global(sa)
+		if kind != K_BUMP_GROUND and not _can_mount(mount_r, a, fly_body, open):
+			continue
 		if static_base and t.first[a] >= 0:
 			if (t.sdm[a] & ~open) != 0:
 				continue
