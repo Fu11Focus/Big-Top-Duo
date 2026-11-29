@@ -390,9 +390,27 @@ func _test_fixture_crate_over_hole() -> void:
 
 # --- Дозвільний режим ------------------------------------------------------------
 
-## На P4 дозвільний пошук не знаходить коротшого розв'язку (обходу немає).
+## На P4, «Кидку» й «Ліфті для силача» дозвільний пошук не знаходить коротшого розв'язку (обходу немає). «Кидок» і
+## «Силач» — закриті обходи, знайдені розв'язувачем і підтверджені в Sim (tests/test_zones.gd,
+## tests/test_room_lift_strongman.gd): легкий з лівої полиці ривком до правої платформи (другий кидок не потрібен) і
+## легкий з уступу ривком на острів (піраміда не потрібна).
 func _test_permissive_not_shorter() -> void:
-	print("\n## Дозвільний режим не коротший (P4)")
+	print("\n## Дозвільний режим не коротший (P4, «Кидок», «Силач»)")
+	var throw_title := "room.throw.title"
+	for mode: int in [CONS, PERM]:
+		var t := F.solve_room(F.room_index(throw_title), mode)
+		var throws := 0
+		for step: Array in t.path():
+			if step[1] != 0 and PuzzleModel.act_kind(step[1]) == PuzzleModel.A_THROW:
+				throws += 1
+		_check(t.status == PuzzleSolver.STATUS_SOLVED and t.length == 2 and throws == 2,
+				"«Кидок» (%s): L=%d, кидків %d — обидві зірки кидком (%s)" % ["дозвільно" if mode == PERM else
+				"консервативно", t.length, throws, " | ".join(t.describe())])
+	var lift_title := "room.lift_strongman.title"
+	var ls := F.solve_room(F.room_index(lift_title), PERM)
+	var lc: PuzzleSolver = _cons[lift_title]
+	_check(ls.status == PuzzleSolver.STATUS_SOLVED and ls.length >= lc.length,
+			"«Силач»: дозвільно L=%d ≥ %d (%d мс; %s)" % [ls.length, lc.length, ls.msec, " | ".join(ls.describe())])
 	for title: String in P4:
 		var s := F.solve_room(F.room_index(title), PERM)
 		var c: PuzzleSolver = _cons[title]
@@ -403,11 +421,11 @@ func _test_permissive_not_shorter() -> void:
 # --- Метрика --------------------------------------------------------------------
 
 ## Метрика на всіх 11 кімнатах. Таблиця калібрування (docs/design/generator-p5.md; оцінки плейтестів): уроки й P4 —
-## «легко», не складні, бал у [L, SCORE_MAX], L = ціна розв'язку (дій із ціною > 1 і подій без ціни в них немає).
-## Кімнати v2 — «цікаво / середньо», «Гарматне ядро II» — «думав 3+ хв»: воно складне й вище за всі інші. «Ліфт для
-## силача» й «Провалля» поки лише не нижчі за найскладніший урок / P4: їхня складність — у тому, хто що робить (вага,
-## натяг), а не в кількості рішень, і бал (кроки, переплетення, предмети, дії вдвох) цього не бачить. Строго «вище»
-## не підганяємо вагами — питання до автора (звіт підзадачі 3).
+## «легко», не складні, бал у [L, SCORE_MAX], L = ціна розв'язку (дій із ціною > 1 і подій без ціни в них немає), P = 0
+## (кидок, удар пузом, піраміда — дієслова одного героя, а не властивості). Кімнати v2 — «цікаво / середньо» (плейтест 5),
+## «Гарматне ядро II» — «думав 3+ хв»: воно складне й вище за всі інші. «Ліфт для силача» й «Провалля» строго вище за
+## найскладніший урок / P4: їхня складність — у тому, хто що робить (вага, натяг), і це бачить P (механізми з порогом
+## ваги: канат, полиця, ліфт).
 func _test_metrics() -> void:
 	print("\n## Метрика")
 	var ms := {}
@@ -423,8 +441,8 @@ func _test_metrics() -> void:
 			_check(m.L >= 1 and m.L <= s.length, "%s: L=%d (рішень) ≤ ціни розв'язку %d" % [title, m.L, s.length])
 			continue
 		easy_max = maxf(easy_max, m.score)
-		_check(m.L == s.length and m.score >= float(m.L) and m.score <= SCORE_MAX and not m.hard,
-				"%s: L=%d, бал %.1f у [L, %.0f], не складна" % [title, m.L, m.score, SCORE_MAX])
+		_check(m.L == s.length and m.score >= float(m.L) and m.score <= SCORE_MAX and not m.hard and m.P == 0,
+				"%s: L=%d, бал %.1f у [L, %.0f], не складна, P=0" % [title, m.L, m.score, SCORE_MAX])
 	var cb: PuzzleMetrics = ms.get("room.cannonball_v2.title")
 	_check(cb != null and cb.hard and cb.L == 5, "«Гарматне ядро II»: складна, L=5 (хід ліфта ціною 2 — одне рішення; " +
 			"легкий сходить з плити й скидає ядро на дошку — рішення без ціни)")
@@ -433,11 +451,14 @@ func _test_metrics() -> void:
 			_check(cb != null and cb.score > (ms[title] as PuzzleMetrics).score,
 					"«Гарматне ядро II» (%.1f) вище за %s (%.1f)" % [cb.score if cb else 0.0, title,
 					(ms[title] as PuzzleMetrics).score])
+	_check(cb != null and cb.props.has("lift0") and cb.props.has("heavy_plateA"),
+			"«Гарматне ядро II»: P — ліфт і важка плита (%s)" % [cb.props if cb else []])
+	var want_props := {"room.lift_strongman.title": ["lift0", "rope0"], "room.chasm.title": ["rope0", "shelf0"]}
 	for title: String in ["room.lift_strongman.title", "room.chasm.title"]:
 		var m: PuzzleMetrics = ms.get(title)
-		_check(m != null and m.score >= easy_max and m.CA >= 2,
-				"%s: бал %.1f не нижчий за уроки й P4 (%.1f), CA=%d" % [title, m.score if m else 0.0, easy_max,
-				m.CA if m else 0])
+		_check(m != null and m.score > easy_max and m.CA >= 2 and m.props == want_props[title],
+				"%s: бал %.1f вищий за уроки й P4 (%.1f), CA=%d, P — %s" % [title, m.score if m else 0.0, easy_max,
+				m.CA if m else 0, m.props if m else []])
 
 
 ## Евристика A* — нижня межа: на кожному стані знайденого розв'язку h ≤ решти ціни.

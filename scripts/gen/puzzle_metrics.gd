@@ -10,8 +10,10 @@ extends RefCounted
 ## можливий лише завдяки напарнику на плиті, на платформі ліфта чи на канаті); CA — злагодженість на відстані: синхронні
 ## дії, де герої не тримають один одного (предмет чи герой падає на дошку й підкидає іншого, розгойдування), хват каната,
 ## після якого легкий іде туди, куди без натягу не дійти, і рух, можливий лише завдяки вазі напарника на ліфті;
-## D — невикористані плити й видимі предмети на один використаний.
-## Бал і жорсткі умови «складної» кімнати відкалібровано на плейтестах 2–4 (таблиця в generator-p5.md).
+## D — невикористані плити й видимі предмети на один використаний; P — залежність від властивостей: скільки механізмів
+## із порогом ваги (канат, крихка полиця, важка плита, ліфт) працює в розв'язку, тобто скільки разів гравцям треба
+## вирішити «хто це робить», і вирішує вага, а не дієслово героя (див. _props).
+## Бал і жорсткі умови «складної» кімнати відкалібровано на плейтестах 2–5 (таблиця в generator-p5.md).
 
 ## Ліміт станів для перевірки «гілка мертва» (повний перебір із відсівом евристикою).
 const DEAD_LIMIT := 800
@@ -35,6 +37,10 @@ const W_CROSS := 1.0
 const W_EXTRA_OBJ := 1.0
 ## Дія вдвох (синхронна дія чи рух завдяки напарнику): друга людина потрібна, а не лише друга пара рук.
 const W_COOP := 1.0
+## Механізм, де роль визначає вага (P): ще одне питання «хто з двох це робить», відповідь на яке не підказує дієслово.
+## Вага 1: на кожен механізм питання одне — з двома героями роль одного визначає роль іншого (хто тримає канат, той
+## по ньому не йде).
+const W_PROP := 1.0
 
 ## Жорсткі умови «складної» кімнати (P4b і генератор P5): усі разом, бал сам по собі не вирішує.
 ## Щонайменше значущих кроків: P4 з 2–4 кроками всі «занадто легкі» (плейтест 2), ціль P4b 5–7.
@@ -65,6 +71,9 @@ var CA := 0
 var CA_rope := 0
 var CA_lift := 0
 var D := 0.0
+## Залежність від властивостей і самі механізми («rope0», «shelf0», «heavy_plateA», «lift0») — для звіту.
+var P := 0
+var props: Array[String] = []
 var score := 0.0
 ## Чи кімната «складна» (усі жорсткі умови) і які умови не виконано (для звіту).
 var hard := false
@@ -85,6 +94,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	var used_objs := {}
 	var used_plates := {}
 	var grip_counted := false   # хват каната вже дав CA (рахуємо раз на хват)
+	var prop_set := {}          # механізм із порогом ваги → true (P)
 	for i in range(1, path.size()):
 		var p: PackedInt32Array = path[i - 1][0]
 		var s: PackedInt32Array = path[i][0]
@@ -97,6 +107,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 			pm.L += 1
 		if kind == PuzzleModel.A_GRIP:
 			grip_counted = false
+		_props(m, p, s, flags, prop_set)
 		for pi in m.n_plates:
 			if m.pressed(s, -1) & (1 << pi):
 				used_plates[pi] = true
@@ -163,6 +174,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 				pm.C += 1
 				pm.CA += 1
 				pm.CA_lift += 1
+				prop_set["lift%d" % m.lift_under(p, p[1 - b2])] = true
 		if flags & PuzzleModel.F_SYNC:
 			pm.C += 1
 			# Кидок і удар пузом — герої тримають один одного (комбо з уроку); решта синхронних дій —
@@ -180,13 +192,20 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	for pi in m.n_plates:
 		if not used_plates.has(pi):
 			unused += 1
+		elif m.plate_need[pi] > PuzzleModel.WEIGHT_LIGHT:
+			# Важка плита: легкий сам її не тисне — тримає важкий чи ящик
+			prop_set["heavy_plate%c" % (65 + m.plate_letter[pi])] = true
 	for o in _objects(m):
 		if not used_objs.has(o):
 			unused += 1
 	pm.D = float(unused) / maxf(1.0, float(used_plates.size() + used_objs.size()))
 	if with_branches:
 		_branches(pm, solver, path)
-	pm.score = W_STEP * pm.L + W_CROSS * pm.X + W_EXTRA_OBJ * maxi(0, pm.N - 1) + W_COOP * pm.C
+	for k: String in prop_set:
+		pm.props.append(k)
+	pm.props.sort()
+	pm.P = pm.props.size()
+	pm.score = W_STEP * pm.L + W_CROSS * pm.X + W_EXTRA_OBJ * maxi(0, pm.N - 1) + W_COOP * pm.C + W_PROP * pm.P
 	if pm.L < HARD_MIN_STEPS:
 		pm.hard_missing.append("L<%d" % HARD_MIN_STEPS)
 	if pm.X < HARD_MIN_CROSS:
@@ -203,6 +222,32 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 ## рішення) або безкоштовний крок із незворотною подією (DECISION_FLAGS).
 static func _is_decision(cost: int, flags: int) -> bool:
 	return cost > 0 or (flags & DECISION_FLAGS) != 0
+
+
+## P: механізми з порогом ваги, які спрацювали на кроці p → s. Дієслово в них спільне (стати, взятися, пройти), а
+## результат залежить від того, хто це робить, і рахуємо лише ті, де легкий (вага 1) і важкий (вага 2) дають різне:
+## - канат: натягує лише вага ≥ 2 (Sim.ROPE_TENSION_WEIGHT; дії «легкий тримає» в моделі немає), іде ним лише
+##   вага ≤ ROPE_CARRY — хват і хода разом одне питання «хто тримає»;
+## - крихка полиця: ламає вага ≥ FRAGILE_BREAK (важкий чи ящик), легкий проходить по ній;
+## - ліфт: куди їде, вирішує порівняння ваг на платформах (хід ліфта; рух завдяки вазі напарника — у compute);
+## - важка плита — у compute, за використаними плитами (поріг plate_need > ваги легкого).
+## Не рахуємо: звичайну плиту (тисне будь-хто), дошку (хто летить, підказує ціль, а не вага; вага лише міняє висоту), дії
+## з дієсловом одного героя — кидок, удар пузом, піраміда, ривок: це ролі, які гравці вчать разом із дією, а не
+## властивості, які треба розгадати.
+static func _props(m: PuzzleModel, p: PackedInt32Array, s: PackedInt32Array, flags: int, out: Dictionary) -> void:
+	var gripped := s[PuzzleModel.S_ROPE] & ~p[PuzzleModel.S_ROPE]
+	var broken := s[PuzzleModel.S_BROKEN] & ~p[PuzzleModel.S_BROKEN]
+	for k in m.n_ropes:
+		if gripped & (1 << k):
+			out["rope%d" % k] = true
+	if PuzzleModel.FRAGILE_BREAK > PuzzleModel.WEIGHT_LIGHT:
+		for k in m.shelf_gate.size():
+			if broken & (1 << k):
+				out["shelf%d" % k] = true
+	if flags & PuzzleModel.F_LIFT:
+		for i in m.n_lifts:
+			if m.lift_offset(p, i) != m.lift_offset(s, i):
+				out["lift%d" % i] = true
 
 
 ## Герой b дійшов до target лише завдяки вазі напарника на платформі ліфта: без напарника (ліфт заново осідає)
@@ -336,5 +381,6 @@ static func _depth(m: PuzzleModel, st: PackedInt32Array) -> int:
 
 
 func summary() -> String:
-	return "L=%d R=%d N=%d T=%d(2–3: %d, max %d) V=%.2f X=%d C=%d CA=%d D=%.2f бал=%.1f %s" % [L, R, N, T, T23, T_max,
-			V, X, C, CA, D, score, "складна" if hard else "не складна (%s)" % ", ".join(hard_missing)]
+	var prop_list := " (%s)" % ", ".join(props) if P > 0 else ""
+	return "L=%d R=%d N=%d T=%d(2–3: %d, max %d) V=%.2f X=%d C=%d CA=%d P=%d%s D=%.2f бал=%.1f %s" % [L, R, N, T, T23,
+			T_max, V, X, C, CA, P, prop_list, D, score, "складна" if hard else "не складна (%s)" % ", ".join(hard_missing)]

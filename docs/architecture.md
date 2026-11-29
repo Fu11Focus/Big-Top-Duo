@@ -69,12 +69,12 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 Офлайн-інструменти прототипу, **не викликаються з `Sim`** і не впливають на нього. Чисті `RefCounted`. Дизайн: [design/generator-p5.md](design/generator-p5.md).
 
 - `ReachTable` (`reach_table.gd`): виміряна таблиця досяжності як числа й теги виконання (`robust`/`tight`/`precision`), консервативний і дозвільний режими.
-- `PuzzleModel` (`puzzle_model.gd`): абстрактна модель кімнати з `LevelData`/карти: регіони, ребра дій, упакований стан. Поки знає лише механіки v1 (гиря передається параметром, виміри v1 — `ReachTable.V1_VALUES`).
-- `V1Corpus` (`v1_corpus.gd`): заморожений корпус 13 кімнат v1 для розв'язувача й `gen_report`; гра його не завантажує. На кроці 2 його замінять кімнатами v2.
+- Модель розбито на шари (кожен наслідує попередній): `PuzzleCore` (`puzzle_core.gd`: сітка, ворота, траєкторії, досяжність, вага, двері, осідання), `PuzzleMech` (`puzzle_mech.gd`: полиця, канат, кільця), `PuzzleLift` (`puzzle_lift.gd`: ліфт), `PuzzleRelax` (`puzzle_relax.gd`: послаблення й евристика), `PuzzleModel` (`puzzle_model.gd`: кінцевий клас, упакований стан). Механіки v2. «Ворота» — двері, крихкі полиці й рядки платформ ліфта.
+- Корпус v1 (`V1Corpus`) прибрано, розв'язувач працює на `Rooms.LIST`.
 - `PuzzleSolver` (`puzzle_solver.gd`): A* за значущими кроками, статуси `solved`/`unsolvable`/`limit`/`none_within`.
 - `PuzzleMetrics` (`puzzle_metrics.gd`): метрика складності (L, R, T, V, X, C, D) і підсумковий бал.
 - `tools/gen_report.gd`: важкі прогони (розв'язки, доведення «не коротше», обходи); окремо від `tools/test.sh`.
-- Тест: `tests/test_puzzle_solver.gd`.
+- Тести: `tests/test_puzzle_solver.gd`, `tests/test_solver_lift.gd`; фікстури обходів — `tests/solver_fixtures.gd`.
 
 ## Структура папок
 

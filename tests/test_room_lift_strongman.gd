@@ -17,6 +17,7 @@ const T_CX := 26.0          # зона натягу T — колонки 25–26
 const PASSAGE_CX := 28.0    # прохід заввишки 1 над вежею перед канатом
 const CHAMBER_X := 39       # камера із зіркою: колонки 39–41
 const ISLAND_TOP := 8 * T   # острів (h 4): колонки 1 і 4–5, між ними колодязь v (2–3)
+const PILLAR_X := 9         # стіна зі стелі (рядки 1–7, низ на h 4) між островом і сходами
 const FLOOR := 12 * T       # підлога (h 0)
 
 var failures := 0
@@ -37,6 +38,7 @@ func _init() -> void:
 	_test_heavy_no_island()
 	_test_heavy_no_trench()
 	_test_light_gap()
+	_test_light_island_dash()
 	_test_crate_stays()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
@@ -80,6 +82,12 @@ func _test_structure() -> void:
 	for x in range(13, 29):
 		trench = trench and lvl.solid_at(x, 11)
 	_check(trench, "траншея заввишки 1 (рядок 12) веде з-під каната на головну підлогу")
+	var pillar := true
+	for y in range(1, 8):
+		pillar = pillar and lvl.solid_at(PILLAR_X, y)
+	for y in range(8, 12):
+		pillar = pillar and not lvl.solid_at(PILLAR_X, y)
+	_check(pillar, "стіна зі стелі в колонці %d до h 4 (рядки 1–7), під нею прохід заввишки 4" % PILLAR_X)
 	var w := _ready()
 	_check(w.lift_offset[0] == -R and w.crates[0].on_ground and absf(w.crates[0].bottom() - FLOOR) < 0.5,
 			"на старті ящик падає на v: v унизу (h 0), порожня u вгорі")
@@ -387,6 +395,53 @@ func _test_light_gap() -> void:
 						best = maxf(best, (light.x + light.w) / T)
 	_check(best < CHAMBER_X - 2, "удар пузом із вежі + ривок без натягу: найдалі до x %.1f (камера з %d)"
 			% [best, CHAMBER_X])
+
+
+## Легкий сам на острів чи в колодязь без піраміди: зі сходинки h 2, сходинки h 4 чи уступу h 6 біжить ліворуч,
+## стрибає (або сходить без стрибка) і ривком тягнеться до острова. До стіни зі стелі це був обхід: зі сходинки h 2
+## і уступу правим краєм тіла дотягувався до краю острова (колонка 5), і піраміда ставала непотрібною. Стіна в колонці
+## 9 до h 4: хто летить на висоті острова, впирається в неї. Перебір: 9 стартів × момент стрибка (без стрибка, 0–19) ×
+## крок польоту ривка (без ривка, 0–44). Важкий далеко, під канатом, щоб легкий не відштовхнувся від його голови.
+func _test_light_island_dash() -> void:
+	var tries := 0
+	var hit := ""
+	var starts := [[13.2, FLOOR - 2 * T], [13.5, FLOOR - 2 * T], [13.8, FLOOR - 2 * T], [14.2, ISLAND_TOP],
+			[14.5, ISLAND_TOP], [14.8, ISLAND_TOP], [15.2, U_TOP], [15.5, U_TOP], [15.8, U_TOP]]
+	for st: Array in starts:
+		for j in range(-1, 20):
+			for d in range(-1, 45):
+				tries += 1
+				if _light_reaches_island(st[0] * T, st[1], j, d):
+					hit = "старт x %.1f h %.0f, стрибок %d, ривок %d" % [st[0], (FLOOR - st[1]) / T, j, d]
+					break
+			if hit != "":
+				break
+		if hit != "":
+			break
+	_check(hit == "", "легкий без піраміди острова не дістає: біг + стрибок + ривок (%d спроб) %s" % [tries, hit])
+
+
+## Одна спроба: легкий стоїть на (cx, bottom), біжить ліворуч, стрибає на кроці j (-1 — сходить без стрибка), тримає
+## стрибок і робить ривок ліворуч на кроці польоту d (-1 — без ривка). true — став на острів чи в колодязь.
+func _light_reaches_island(cx: float, bottom: float, j: int, d: int) -> bool:
+	var w := _ready()
+	var light := w.players[Sim.LIGHT]
+	_place(w.players[Sim.HEAVY], 33.0 * T, FLOOR)
+	_place(light, cx, bottom)
+	_run(w, 4)
+	var air := -1
+	for i in 240:
+		if air >= 0:
+			air += 1
+		elif not light.on_ground:
+			air = 0
+		w.step([IDLE, {"move_x": -1.0, "jump": j >= 0 and i >= j, "dash": air == d}])
+		if air > 0 and light.on_ground:
+			return light.x < 6.0 * T and light.bottom() < FLOOR - 0.5
+		# Нижче острова й праворуч від нього — вище вже не злетить
+		if light.vy > 0.0 and light.bottom() > ISLAND_TOP + 0.5 and light.x > 6.0 * T:
+			return false
+	return false
 
 
 ## Ящик ніколи не покидає колодязь v: стінки врівень з верхом v, а вгорі v буває, лише коли обоє на u.
