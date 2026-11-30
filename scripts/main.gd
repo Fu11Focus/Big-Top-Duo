@@ -11,6 +11,8 @@ const HUD_EDGE_TOP := UiTokens.SPACE_6
 const RESTART_INDICATOR_TOP := 140.0
 ## Скільки секунд висить тост «Кімнату перезапущено».
 const RESTART_TOAST_TIME := 1.5
+## Відступ підпису з seed згенерованої кімнати від нижнього краю, px: на рівні рядка допомоги.
+const SEED_LABEL_BOTTOM := 16.0
 const ROLE_KEYS := ["hud.role.heavy", "hud.role.light"]
 const PX := WorldView.PX_PER_UNIT
 
@@ -23,10 +25,14 @@ var slot_labels: Array[Label] = []
 var help_label: Label
 var toast_label: Label
 var restart_indicator: HoldIndicator
+## Seed згенерованої кімнати в куті екрана: гравець може сказати, яку кімнату грав.
+var seed_label: Label
+## Пул згенерованих кімнат (ADR-0011): після ручних кімнат. Немає файлу — порожній, гра як раніше.
+var pool: RoomPool
 var _toast_time := 0.0
 var _shake := 0.0
 var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
-## Поточна кімната: 0..Rooms.count()-1 — уроки, Rooms.count() — пісочниця (тестова арена).
+## Поточна кімната: 0..Rooms.count()-1 — уроки, далі кімнати пулу, Rooms.total(pool) — пісочниця (тестова арена).
 var room_index := 0
 var _next_room_in := -1.0 # відлік до наступної кімнати після виконання номера, с
 
@@ -37,6 +43,9 @@ const KICK_DECAY := 14.0       # як швидко поштовх камери �
 
 
 func _ready() -> void:
+	pool = RoomPool.load_file()
+	for e in pool.errors:
+		push_warning(e)
 	sim = Sim.new(_load_level(room_index))
 
 	input = InputManager.new()
@@ -68,10 +77,12 @@ func _add_atmosphere() -> void:
 
 
 func _load_level(index: int) -> LevelData:
-	return Rooms.load_room(index) if index < Rooms.count() else LevelData.test_level()
+	return Rooms.load_any(index, pool) if index < Rooms.total(pool) else LevelData.test_level()
 
 
 func _room_title(index: int) -> String:
+	if Rooms.is_generated(index, pool):
+		return tr(Rooms.GENERATED_TITLE_KEY).format({"seed": Rooms.seed_at(index, pool)})
 	return tr(Rooms.title_key(index) if index < Rooms.count() else "room.sandbox.title")
 
 
@@ -83,6 +94,7 @@ func _start_room(index: int) -> void:
 	camera.snap(_tracked_boxes(), _room_size(), get_viewport_rect().size)
 	_next_room_in = -1.0
 	_kick = Vector2.ZERO
+	_update_seed_label()
 	_toast(tr("hud.room_title").format({"number": index + 1, "title": _room_title(index)}), 2.5)
 
 
@@ -112,11 +124,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F2:
 			Settings.cycle_language()
 		KEY_F3: # тимчасово для розробки: наступна кімната (з пісочницею в кінці)
-			_start_room((room_index + 1) % (Rooms.count() + 1))
+			_start_room((room_index + 1) % (Rooms.total(pool) + 1))
 
 
 func _on_language_changed() -> void:
 	_update_hud()
+	_update_seed_label()
 	_toast(tr("hud.language_changed").format({"language": tr("lang.name")}), 1.5)
 
 
@@ -230,7 +243,7 @@ func _process(delta: float) -> void:
 	if _next_room_in > 0.0:
 		_next_room_in -= delta
 		if _next_room_in <= 0.0:
-			_start_room((room_index + 1) % Rooms.count())
+			_start_room((room_index + 1) % Rooms.total(pool))
 	view.active = [input.is_active(0), input.is_active(1)]
 	view.action_labels = [input.action_label(0), input.action_label(1)]
 	var tracked := _tracked_players()
@@ -321,6 +334,21 @@ func _build_hud() -> void:
 
 	restart_indicator = HoldIndicator.new()
 	hud.add_child(restart_indicator)
+
+	seed_label = Label.new()
+	seed_label.theme_type_variation = &"HudHelp"
+	seed_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	seed_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	seed_label.offset_left = HUD_EDGE_X
+	seed_label.offset_bottom = -SEED_LABEL_BOTTOM
+	hud.add_child(seed_label)
+
+
+## Назва згенерованої кімнати з seed у куті екрана весь час, поки її граємо; у ручних кімнатах — порожньо.
+func _update_seed_label() -> void:
+	if seed_label == null:
+		return
+	seed_label.text = _room_title(room_index) if Rooms.is_generated(room_index, pool) else ""
 
 
 func _update_hud() -> void:

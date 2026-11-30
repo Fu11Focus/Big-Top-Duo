@@ -10,18 +10,26 @@ const PERM := PuzzleModel.MODE_PERMISSIVE
 ## Золоті seed швидкого режиму: seed → md5 карти. Хеш міняється разом із RoomGenerator.GEN_VERSION чи GenAtoms.VERSION —
 ## тоді оновити тут (і перевірити, що зміна навмисна).
 const GOLDEN := {
-	8: "286c28543e9520f52581eeaf78058d2e",
-	9: "f22144aa6fec61cadcfae997a8d39da1",
-	11: "ea935a89eb421fa6897abbb5ea4f661b",
+	8: "ca91a7c62171441e49c8a7930bf0232f",
+	9: "e511e880983b1cc0368788da2994125f",
+	11: "ea926a52d9e53c15ae2f991d08e13e55",
 }
-## Золотий seed повного режиму (DUO_SLOW_TESTS=1): «складна» кімната за ціллю за замовчуванням.
-const GOLDEN_HARD := {5: "5b12f8b9f3a29ff26a2c4ae8e10a998c"}
+## Золотий seed повного режиму (DUO_SLOW_TESTS=1): «складна» кімната за ціллю за замовчуванням. До GEN_VERSION 3 це був
+## seed 5 (кімната з ящиком крізь ліфт для легкого — у Sim нерозв'язна, generator-p5.md, ітерація 4); тепер seed 5 «складної»
+## не дає, а seed 2 дає за ≈3 с, і його розв'язок проходиться в Sim (tests/test_generated_rooms.gd, той самий виконавець).
+const GOLDEN_HARD := {2: "4101945039c413e2aed20ca479c50099"}
 ## Seed для властивостей (швидкий режим): кімнати, що проходять і дозвільну перевірку.
 const PROPS_SEEDS: Array[int] = [8, 11]
-## Seed, кімната якого в швидкому режимі (без дорогих фільтрів) має дозвільний обхід: легкий заштовхує ящик з майданчика
-## назад на плиту ліфта для легкого (двері тримає ящик, ліфт не потрібен) — розв'язок коротший. Повний фільтр її
-## відкидає.
-const BYPASS_SEED := 9
+## Кімната з дозвільним обходом «ящик з майданчика назад» (у GEN_VERSION 2 це був швидкий seed 17, раніше 9): ліфт для
+## легкого, за ним майданчик з ящиком, далі кидок і важка плита. Легкий заштовхує ящик з майданчика назад на плиту ліфта
+## (двері тримає ящик) — дозвільно розв'язок коротший, повний фільтр кімнату відкидає. З GEN_VERSION 3 ліфт не транзитний,
+## і серед швидких seed 1–56 такої кімнати немає, тож вона складена тут явно, як її склав би композитор.
+const BYPASS_PLAN: Array[Dictionary] = [
+	{"kind": "lift", "params": {"rider": "light"}},
+	{"kind": "depot"},
+	{"kind": "throw", "params": {"gap": 2}, "star": true},
+	{"kind": "heavy_plate", "params": {"dist": 3, "crate": "in"}},
+]
 ## Seed для перевірки композиції (лише складання карти, без розв'язувача).
 const COMPOSE_SEEDS := 60
 
@@ -33,6 +41,7 @@ func _init() -> void:
 	_test_repeatable()
 	_test_properties()
 	_test_composition()
+	_test_variety()
 	_test_l0()
 	if OS.get_environment("DUO_SLOW_TESTS") == "1":
 		_test_hard_full()
@@ -94,11 +103,11 @@ func _test_properties() -> void:
 		var sp := _solve(rows, PERM, s.length - 1)
 		_check(sp.status == PuzzleSolver.STATUS_NONE_WITHIN, "seed %d: дозвільно коротшого за %d немає (%s, %d мс)" % [seed,
 				s.length, sp.status, Time.get_ticks_msec() - t0])
-	var rb := RoomGenerator.generate(BYPASS_SEED, _fast())
-	var sb := _solve(rb.rows, CONS, -1)
-	var why := RoomGenerator._verify({"rows": rb.rows, "atoms": rb.atoms}, sb)
-	_check(why == "perm", "seed %d: неперевірена кімната з дозвільним обходом — дорогий фільтр її відкидає (%s)" % [
-			BYPASS_SEED, why])
+	var plan := _bypass_plan()
+	var sb := _solve(plan.rows, CONS, -1)
+	var why := RoomGenerator._verify(plan, sb)
+	_check(sb.status == PuzzleSolver.STATUS_SOLVED and why == "perm",
+			"кімната «ящик з майданчика назад»: розв'язна, але дорогий фільтр її відкидає (%s)" % why)
 
 
 ## Композиція на багатьох seed (без розв'язувача): ліміти літер, ліфтів і воріт; кожне «ага» раз; зірка одна й у атомі з
@@ -176,6 +185,26 @@ func _chain_ok(atoms: Array, start_crates: int) -> bool:
 	return consumers == 1
 
 
+## Різноманіття: повтор виду атома (ліфт для легкого й для важкого) знижує бал вибору на REPEAT_PENALTY за повтор, на бал
+## метрики не впливає; з двох кандидатів з рівним балом метрики обирається той, де види не повторюються.
+func _test_variety() -> void:
+	print("\n## Різноманіття атомів")
+	var two_lifts := [{"kind": "lift", "params": {"rider": "light"}}, {"kind": "throw", "params": {}},
+			{"kind": "lift", "params": {"rider": "heavy"}}]
+	var distinct := [{"kind": "lift", "params": {"rider": "light"}}, {"kind": "throw", "params": {}},
+			{"kind": "heavy_plate", "params": {}}]
+	_check(RoomGenerator.kind_repeats(two_lifts) == 1 and RoomGenerator.kind_repeats(distinct) == 0,
+			"повтор виду: два ліфти — 1, різні види — 0")
+	_check(RoomGenerator.rank_score(15.0, two_lifts) == 15.0 - RoomGenerator.REPEAT_PENALTY
+			and RoomGenerator.rank_score(15.0, distinct) == 15.0, "бал вибору: мінус штраф за кожен повтор виду")
+	_check(RoomGenerator.rank_score(14.0, distinct) > RoomGenerator.rank_score(16.0, two_lifts),
+			"кімната з різними видами (14) обходить кімнату з двома ліфтами (16)")
+	for seed in PROPS_SEEDS:
+		var r := RoomGenerator.generate(seed, _fast())
+		_check(r.ok and r.rank == RoomGenerator.rank_score(r.score, r.atoms),
+				"seed %d: у виводі бал метрики %.1f і бал вибору %.1f" % [seed, r.score, r.rank])
+
+
 ## L0 ловить зіпсовані карти.
 func _test_l0() -> void:
 	print("\n## L0")
@@ -217,6 +246,27 @@ func _test_hard_full() -> void:
 		_check(r.ok and mt.hard and r.score >= RoomGenerator.HARD_MIN_SCORE and r.stats.verified >= 1,
 				"seed %d: бал %.1f ≥ %.0f, жорсткі умови, дорогі фільтри пройдено" % [seed, r.score,
 				RoomGenerator.HARD_MIN_SCORE])
+
+
+## Карта й атоми BYPASS_PLAN, складені як у RoomGenerator._compose (літери по черзі, зірка в атомі).
+func _bypass_plan() -> Dictionary:
+	var parts: Array = [GenAtoms.start_pad(0)]
+	var atoms: Array = []
+	var letter := 0
+	for p: Dictionary in BYPASS_PLAN:
+		if p.kind == "depot":
+			parts.append(RoomGenerator._depot(1))
+			continue
+		var a := GenAtoms.make(p.kind, null, p.params)
+		var b := GenAtoms.Atom.new()
+		b.rows = GenAtoms.relabel(GenAtoms.with_star(a) if p.get("star", false) else a.rows, letter)
+		b.in_y = a.in_y
+		b.out_y = a.out_y
+		letter += 1
+		parts.append(b)
+		atoms.append({"kind": a.kind, "params": a.params, "key_bans": a.key_bans})
+	parts.append(GenAtoms.exit_pad(false))
+	return {"rows": GenAtoms.join(parts), "atoms": atoms}
 
 
 func _solve(rows: PackedStringArray, mode: int, bound: int) -> PuzzleSolver:

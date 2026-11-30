@@ -208,7 +208,9 @@ static func _lift(a: Atom, rider: String, crate: String) -> void:
 	a.mechs = ["lift"]
 	a.gates = 10 if heavy else 12
 	a.crate_free = heavy
-	a.crate_pass = not heavy
+	# Ліфт ящик не пропускає: ящик на платформі сам рушає ліфт і осідає в шахту (Sim, generator-p5.md, ітерація 4;
+	# PuzzleModel._succ_push). До ітерації 4 ліфт для легкого був транзитним — так модель помилково везла ящик крізь v і u.
+	a.crate_pass = false
 	a.star_spot = Vector2i(tx, top)
 	if heavy:
 		a.key_bans = [PuzzleModel.BAN_LIFT, PuzzleModel.BAN_PUSH]

@@ -311,6 +311,13 @@ func _succ_push(st: PackedInt32Array, m: int, r: Reach, out: Array) -> void:
 					_emit(out, s2, 1, A_PUSH, m, OBJ_CRATE + i, nc, 0)
 					last_rec = -2
 					break
+				# Ящик (чи той, хто штовхає) зрушив вагою ліфт: платформа рушає одразу (2 тайли/с, ящик іде 2.25), ящик
+				# осідає з нею й упирається в стіну шахти. Поштовх кінчається тут, далі — осідання (PuzzleLift).
+				# Перевірено в Sim (generator-p5.md, ітерація 4): без цього модель везла ящик крізь v і u ліфта для легкого.
+				if push_moves_lift(s2):
+					_emit(out, s2, 1, A_PUSH, m, OBJ_CRATE + i, nc, 0)
+					last_rec = -2
+					break
 				var supported := _obj_supported(s2, nc, open_global(s2))
 				if not supported:
 					var nb := _hole_far_side(s2, nc, s)

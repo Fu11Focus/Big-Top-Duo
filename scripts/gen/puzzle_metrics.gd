@@ -2,8 +2,9 @@ class_name PuzzleMetrics
 extends RefCounted
 ## Метрики складності розв'язку (docs/design/generator-p5.md, «Метрика складності»), пораховані на
 ## знайденому найкоротшому розв'язку абстрактної моделі:
-## L — значущі кроки: скільки рішень гравцям треба придумати (див. _is_decision; ціна розв'язку в розв'язувачі — cost,
-## вона буває більшою: довгий ритм, хід ліфта); R — найбільше різних ролей
+## L — значущі кроки: скільки рішень гравцям треба придумати (див. _is_decision: одне використання ліфта — одне рішення,
+## кільце, без якого не дістати, — рішення; ціна розв'язку в розв'язувачі — cost, вона буває іншою: довгий ритм, кожен хід
+## ліфта, кільце за 0); R — найбільше різних ролей
 ## одного предмета; N — скільки різних предметів працює в розв'язку; T — хибні гілки (незворотний крок,
 ## після якого цілі не досягти) і їхня глибина; V — частка хибних гілок із видимою причиною (плита «на один
 ## раз» чи люк); X — перехресні залежності через спільний предмет; C — дії вдвох (синхронні дії й рух,
@@ -21,11 +22,13 @@ const DEAD_LIMIT := 800
 const DEPTH_LIMIT := 400
 ## Глибина, вище якої вважаємо «дуже глибоко» (обрізаємо). Має бути більша за T_MAX_OK, щоб це помітити.
 const DEPTH_CAP := 6
-## Безкоштовний у розв'язувачі крок, який усе ж окреме рішення: він запускає подію механізму, яку гравці мусять
-## задумати (предмет крізь люк, підкидання дошкою, зламана полиця, хід ліфта). Напр., «Гарматне ядро II»: легкий
-## сходить з плити — люк скидає ядро на дошку, і та підкидає важкого. Стати на плиту — не рішення (план P5 v2: «звичайна
-## плита = 0»), навіть на плиту «на один раз».
-const DECISION_FLAGS := PuzzleModel.F_LAUNCH | PuzzleModel.F_HATCH | PuzzleModel.F_BREAK | PuzzleModel.F_LIFT
+## Безкоштовний у розв'язувачі крок, який усе ж окреме рішення: він запускає незворотну подію механізму, яку гравці
+## мусять задумати (предмет крізь люк, підкидання дошкою, зламана полиця). Напр., «Гарматне ядро II»: легкий сходить з плити
+## — люк скидає ядро на дошку, і та підкидає важкого. Стати на плиту — не рішення (план P5 v2: «звичайна плита = 0»),
+## навіть на плиту «на один раз». Хід ліфта — окремо: рішення лише на початку використання (_lift_step_decision).
+const EVENT_FLAGS := PuzzleModel.F_LAUNCH | PuzzleModel.F_HATCH | PuzzleModel.F_BREAK
+## Надбавка до ціни кроку, що зрушив ліфт (PuzzleLift._emit): вона позначає подію, а не окрему дію гравця.
+const LIFT_SURCHARGE := 1
 
 ## Ваги балу. Кожна одиниця балу — приблизно «одна річ, яку гравцям треба придумати».
 ## Значущий крок: одна дія, яку треба знайти й виконати.
@@ -95,6 +98,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	var used_plates := {}
 	var grip_counted := false   # хват каната вже дав CA (рахуємо раз на хват)
 	var prop_set := {}          # механізм із порогом ваги → true (P)
+	var lift_use := {}          # ліфти поточного використання (див. _is_decision) → true
 	for i in range(1, path.size()):
 		var p: PackedInt32Array = path[i - 1][0]
 		var s: PackedInt32Array = path[i][0]
@@ -103,7 +107,7 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 		var kind := PuzzleModel.act_kind(a)
 		var flags := PuzzleModel.act_flags(a)
 		var aux := PuzzleModel.act_aux(a)
-		if _is_decision(cost, flags):
+		if _is_decision(m, p, s, a, cost, lift_use):
 			pm.L += 1
 		if kind == PuzzleModel.A_GRIP:
 			grip_counted = false
@@ -218,10 +222,64 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 	return pm
 
 
-## Чи крок — окреме рішення гравців: дія (ціна > 0, хоч би якою вона була: довгий ритм чи дія, що зрушила ліфт, — одне
-## рішення) або безкоштовний крок із незворотною подією (DECISION_FLAGS).
-static func _is_decision(cost: int, flags: int) -> bool:
-	return cost > 0 or (flags & DECISION_FLAGS) != 0
+## Чи крок — окреме рішення гравців (L):
+## - дія: ціна > 0 без надбавки за хід ліфта (довгий ритм ×n — теж одне рішення), або безкоштовний крок із незворотною
+##   подією механізму (EVENT_FLAGS);
+## - кільце (A_RING, у розв'язувачі ціна 0), якщо легкий без нього туди не дістає (_ring_needed): як піраміда чи кидок, це
+##   ключова дія, яку треба придумати; кільце, до якого легкий злетів, хоча міг дійти, — рух, а не рішення;
+## - хід ліфта без іншого рішення (крок, вартість якого — лише надбавка F_LIFT, найчастіше рух: ступив на платформу чи
+##   зійшов з неї) — рішення, лише якщо починає нове використання ліфта (_lift_step_decision).
+## lift_use — ліфти поточного використання, функція його оновлює.
+static func _is_decision(m: PuzzleModel, p: PackedInt32Array, s: PackedInt32Array, a: int, cost: int,
+		lift_use: Dictionary) -> bool:
+	var kind := PuzzleModel.act_kind(a)
+	var flags := PuzzleModel.act_flags(a)
+	var lift_moved := (flags & PuzzleModel.F_LIFT) != 0 and kind != PuzzleModel.A_LIFT
+	var own_cost := cost - (LIFT_SURCHARGE if lift_moved else 0)
+	var own := own_cost > 0 or (flags & EVENT_FLAGS) != 0 \
+			or (kind == PuzzleModel.A_RING and _ring_needed(m, p, PuzzleModel.act_dest(a)))
+	if own:
+		# Нове рішення закриває попереднє використання ліфта; якщо воно саме зрушило ліфт (напр., ящик заштовхнуто на
+		# платформу), подальші ходи того ліфта без нового рішення — частина цього рішення
+		lift_use.clear()
+		for i in _lifts_moved(m, p, s):
+			lift_use[i] = true
+		return true
+	if not lift_moved:
+		return false
+	return _lift_step_decision(m, p, s, lift_use)
+
+
+## Одне використання ліфта — одне рішення. Використання — послідовні кроки, що зрушують той самий ліфт, без іншого
+## рішення між ними: ступив на противагу (легкий поїхав угору), зійшов з неї (ліфт повернувся), перейшов платформу, що
+## осідає під ним, — це один задум «ліфт везе легкого», а не чотири. Перший такий крок — рішення, решта ходів того
+## самого ліфта до наступного рішення — ні. Хід іншого ліфта — окреме використання. «Гарматне ядро II»: ящик на противагу
+## (ліфт), легкий штовхає ядро (рішення), ящик з противаги (ліфт) — два використання, бо між ними є рішення.
+static func _lift_step_decision(m: PuzzleModel, p: PackedInt32Array, s: PackedInt32Array, lift_use: Dictionary) -> bool:
+	var fresh := false
+	for i in _lifts_moved(m, p, s):
+		if not lift_use.has(i):
+			lift_use[i] = true
+			fresh = true
+	return fresh
+
+
+## Ліфти, що зрушили на кроці p → s.
+static func _lifts_moved(m: PuzzleModel, p: PackedInt32Array, s: PackedInt32Array) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for i in m.n_lifts:
+		if m.lift_offset(p, i) != m.lift_offset(s, i):
+			out.append(i)
+	return out
+
+
+## Кільце потрібне: клітинки, куди легкий приземлився, без кільця (лише ходою й стрибками з того самого стану) не
+## досягти.
+static func _ring_needed(m: PuzzleModel, p: PackedInt32Array, dest: int) -> bool:
+	var b := PuzzleModel.LIGHT
+	if dest < 0 or p[b] < 0:
+		return false
+	return not m.reach_in(p, b, p[b], m.open_for(p, b)).vis[dest]
 
 
 ## P: механізми з порогом ваги, які спрацювали на кроці p → s. Дієслово в них спільне (стати, взятися, пройти), а

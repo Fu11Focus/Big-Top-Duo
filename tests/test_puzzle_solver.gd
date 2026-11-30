@@ -41,6 +41,7 @@ func _init() -> void:
 	_test_fixture_mount_through_door()
 	_test_permissive_not_shorter()
 	_test_metrics()
+	_test_metric_decisions()
 	_test_heuristic()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
@@ -493,8 +494,8 @@ func _test_metrics() -> void:
 		_check(m.L == s.length and m.score >= float(m.L) and m.score <= SCORE_MAX and not m.hard and m.P == 0,
 				"%s: L=%d, бал %.1f у [L, %.0f], не складна, P=0" % [title, m.L, m.score, SCORE_MAX])
 	var cb: PuzzleMetrics = ms.get("room.cannonball_v2.title")
-	_check(cb != null and cb.hard and cb.L == 5, "«Гарматне ядро II»: складна, L=5 (хід ліфта ціною 2 — одне рішення; " +
-			"легкий сходить з плити й скидає ядро на дошку — рішення без ціни)")
+	_check(cb != null and cb.hard and cb.L == 5, "«Гарматне ядро II»: складна, L=5 (ящик на противагу і з неї — два " +
+			"використання ліфта, між ними рішення легкого; легкий сходить з плити й скидає ядро на дошку — рішення без ціни)")
 	for title: String in ms:
 		if title != "room.cannonball_v2.title":
 			_check(cb != null and cb.score > (ms[title] as PuzzleMetrics).score,
@@ -508,6 +509,38 @@ func _test_metrics() -> void:
 		_check(m != null and m.score > easy_max and m.CA >= 2 and m.props == want_props[title],
 				"%s: бал %.1f вищий за уроки й P4 (%.1f), CA=%d, P — %s" % [title, m.score if m else 0.0, easy_max,
 				m.CA if m else 0, m.props if m else []])
+
+
+## Що метрика рахує одним рішенням (PuzzleMetrics._is_decision): використання ліфта — одне рішення, хоч би скільки ходів
+## ліфта воно мало; кільце, без якого легкому не дістати, — рішення (у розв'язувачі воно коштує 0); кільце, до якого легкий
+## міг дійти, — ні.
+func _test_metric_decisions() -> void:
+	print("\n## Метрика: рішення ліфта й кільця")
+	var lift := _solve_rows(GenAtoms.mini_room(GenAtoms.make("lift", null, {"rider": "light"})))
+	var ml := PuzzleMetrics.compute(lift, false)
+	_check(lift.status == PuzzleSolver.STATUS_SOLVED and lift.length >= 3 and ml.L == 1,
+			"ліфт для легкого: %d ходів ліфта (ціна %d) — одне використання, L=%d" % [lift.length, lift.length, ml.L])
+	for p: Dictionary in GenAtoms.variants("ring"):
+		var ring := _solve_rows(GenAtoms.mini_room(GenAtoms.make("ring", null, p)))
+		var mr := PuzzleMetrics.compute(ring, false)
+		_check(ring.status == PuzzleSolver.STATUS_SOLVED and ring.length == 0 and mr.L == 1,
+				"кільце %s: ціна %d, але без нього вежі не взяти — L=%d" % [p, ring.length, mr.L])
+	# Кільце, до якого легкий міг дійти, — не рішення: у мінікімнаті кільця підлога перед приступкою (за щілиною над
+	# дверима) досяжна ходою, а вежа й місце за нею — ні
+	var rs := _solve_rows(GenAtoms.mini_room(GenAtoms.make("ring", null, {"space": 3})))
+	var rm := rs.model
+	var st0: PackedInt32Array = rs.path()[0][0]
+	var walk_cell := 9 * rm.W + 11
+	var tower_cell := 4 * rm.W + 14
+	_check(not PuzzleMetrics._ring_needed(rm, st0, walk_cell) and PuzzleMetrics._ring_needed(rm, st0, tower_cell),
+			"кільце: приземлення там, куди легкий доходить сам, — не рішення; на вежу — рішення")
+
+
+func _solve_rows(rows: PackedStringArray) -> PuzzleSolver:
+	var s := PuzzleSolver.new(PuzzleModel.new(LevelData.parse(rows), CONS, true, 0))
+	s.max_states = 60000
+	s.solve()
+	return s
 
 
 ## Евристика A* — нижня межа: на кожному стані знайденого розв'язку h ≤ решти ціни.

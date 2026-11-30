@@ -10,7 +10,8 @@ extends SceneTree
 ## - perm — дозвільний режим (ривок, допуски, F_TIGHT) не знаходить коротшого: обходу немає;
 ## - atoms — бібліотека атомів (scripts/gen/atoms.gd): мінікімната кожного варіанта — L, ціна, бал, час, ключові дії;
 ## - gen — композитор (scripts/gen/room_generator.gd): seed-и 1..N (другий аргумент, за замовчуванням GEN_SEEDS), ціль
-##   «складна»: частка вдалих спроб на кожному фільтрі, час, розподіл балів, карти й розв'язки GEN_TOP найкращих. Третій
+##   «складна»: частка вдалих спроб на кожному фільтрі, час, розподіл балів і атомів, схожість кімнат (різні набори
+##   атомів), карти й розв'язки GEN_TOP найкращих (за балом вибору з поправкою на різноманіття). Третій
 ##   аргумент all — дорогі фільтри для всіх кандидатів, а не лише до першого вдалого (точна частка вдалих, довше).
 
 const CONS := PuzzleModel.MODE_CONSERVATIVE
@@ -200,8 +201,8 @@ func _section_gen(n: int, check_all: bool) -> void:
 		var kinds := PackedStringArray()
 		for a: Dictionary in r.atoms:
 			kinds.append(a.kind + ("/" + String(a.params.rider) if a.params.has("rider") else ""))
-		print("  seed %3d %s бал %4.1f  кандидатів %d, перевірено %d, пройшло %d  %5.1f с  %s" % [seed,
-				"так" if r.ok else "ні ", r.score, st.target, st.checked, st.verified, st.msec / 1000.0, " → ".join(kinds)])
+		print("  seed %3d %s бал %4.1f (вибір %4.1f)  кандидатів %d, перевірено %d, пройшло %d  %5.1f с  %s" % [seed,
+				"так" if r.ok else "ні ", r.score, r.rank, st.target, st.checked, st.verified, st.msec / 1000.0, " → ".join(kinds)])
 		if r.ok:
 			ok.append(r)
 	var total_s := (Time.get_ticks_msec() - t0) / 1000.0
@@ -238,8 +239,9 @@ func _section_gen(n: int, check_all: bool) -> void:
 		if kinds_count.has(k):
 			kc.append("%s %d" % [k, kinds_count[k]])
 	print("  Атоми в прийнятих кімнатах: %s" % ", ".join(kc))
+	_print_variety(ok)
 	ok.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
-		return x.score > y.score or (x.score == y.score and x.seed < y.seed))
+		return x.rank > y.rank or (x.rank == y.rank and x.seed < y.seed))
 	print("\n  %d найкращих:" % mini(GEN_TOP, ok.size()))
 	for i in mini(GEN_TOP, ok.size()):
 		var r: Dictionary = ok[i]
@@ -247,12 +249,47 @@ func _section_gen(n: int, check_all: bool) -> void:
 		var kinds := PackedStringArray()
 		for a: Dictionary in r.atoms:
 			kinds.append("%s %s%s" % [a.kind, var_to_str(a.params).replace("\n", " "), " ★" if a.star else ""])
-		print("\n  seed %d, бал %.1f, спроба %d, %s" % [r.seed, r.score, r.attempt, RoomGenerator.rows_hash(r.rows)])
+		print("\n  seed %d, бал %.1f (вибір %.1f), спроба %d, %s" % [r.seed, r.score, r.rank, r.attempt,
+				RoomGenerator.rows_hash(r.rows)])
 		print("  атоми: %s" % " → ".join(kinds))
 		for line: String in r.rows:
 			print("    ", line)
 		print("  розв'язок (ціна %d): %s" % [r.length, " | ".join(r.solution)])
 		print("  ", mt.summary())
+
+
+## Схожість прийнятих кімнат: скільки різних наборів атомів (без порядку й параметрів, ліфт з тим, хто їде) і
+## послідовностей, найчастіші набори, кімнати з повтором виду (два ліфти) і з кожним видом атома.
+func _print_variety(ok: Array) -> void:
+	var sets := {}
+	var seqs := {}
+	var repeats := 0
+	for r: Dictionary in ok:
+		var ks: Array[String] = []
+		for a: Dictionary in r.atoms:
+			ks.append(a.kind + ("/" + String(a.params.rider) if a.params.has("rider") else ""))
+		seqs[" → ".join(ks)] = true
+		ks.sort()
+		var key := " + ".join(ks)
+		sets[key] = int(sets.get(key, 0)) + 1
+		if RoomGenerator.kind_repeats(r.atoms) > 0:
+			repeats += 1
+	print("  Різних наборів атомів: %d з %d кімнат; різних послідовностей: %d; з повтором виду (два ліфти): %d" % [
+			sets.size(), ok.size(), seqs.size(), repeats])
+	var top := sets.keys()
+	top.sort_custom(func(x: String, y: String) -> bool: return sets[x] > sets[y] or (sets[x] == sets[y] and x < y))
+	var lines := PackedStringArray()
+	for i in mini(5, top.size()):
+		lines.append("%s ×%d" % [top[i], sets[top[i]]])
+	print("  Найчастіші набори: %s" % "; ".join(lines))
+	var with_kind := PackedStringArray()
+	for k: String in GenAtoms.KINDS:
+		var c := 0
+		for r: Dictionary in ok:
+			if (r.atoms as Array).any(func(a: Dictionary) -> bool: return a.kind == k):
+				c += 1
+		with_kind.append("%s %d%%" % [k, roundi(100.0 * c / maxf(1.0, ok.size()))])
+	print("  Частка кімнат з видом: %s" % ", ".join(with_kind))
 
 
 ## Розподіл балів: «бал×кількість» за зростанням.

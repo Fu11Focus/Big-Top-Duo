@@ -2,9 +2,10 @@ extends SceneTree
 ## Ліфт-противага в моделі розв'язувача P5 (docs/design/solver-v2-plan.md, підзадача 2b): осідання (ціль за вагою,
 ## пасажири, виштовхування, зупинка), «Гарматне ядро II» (розв'язок консервативно з ліфтом, запуском дошкою й кидком; без
 ## ліфта — ні), фікстури обходів (накачування, противага в «Ядрі II» з нижчою вежею, пробіжка по платформі, що осідає,
-## заклинювання шахти, важкий з голови легкого), A* = Дейкстра і допустимість евристики на малих картах, детермінізм.
+## заклинювання шахти, важкий з голови легкого, ящик крізь платформу — модель і Sim), A* = Дейкстра і допустимість евристики на малих картах, детермінізм.
 
 const F := preload("res://tests/solver_fixtures.gd")
+const D := preload("res://tests/sim_drive.gd")
 const CONS := PuzzleModel.MODE_CONSERVATIVE
 const PERM := PuzzleModel.MODE_PERMISSIVE
 ## Бюджет консервативного розв'язку кімнати v2, мс (план, розділ 5).
@@ -24,6 +25,7 @@ func _init() -> void:
 	_test_run()
 	_test_wedge()
 	_test_heavy_on_light()
+	_test_push_across()
 	_test_astar_equals_dijkstra()
 	_test_admissible()
 	_test_determinism()
@@ -203,6 +205,37 @@ func _model(r: PackedStringArray, mode: int, air: bool) -> PuzzleModel:
 		m.lift_air_weight = false
 		m._clear_caches()
 	return m
+
+
+## Фікстура 8: ящик крізь платформу ліфта не проходить — ні в моделі (обидва режими), ні в Sim. Без ліфта (v — підлога) та
+## сама кімната розв'язна, і в Sim ящик доїжджає до важкої плити.
+func _test_push_across() -> void:
+	print("\n## Фікстура: ящик крізь платформу ліфта")
+	for mode: int in [CONS, PERM]:
+		var s := F.solve(F.rows(F.LIFT_PUSH_ACROSS), mode)
+		_check(s.status == PuzzleSolver.STATUS_UNSOLVABLE, "%s: крізь v ящик не проходить (%s %s)" % [
+				"дозвільно" if mode == PERM else "консервативно", s.status, " | ".join(s.describe())])
+		var f := F.solve(F.rows(F.LIFT_PUSH_FLAT), mode)
+		_check(f.status == PuzzleSolver.STATUS_SOLVED, "%s: без ліфта розв'язна (%s)" % [
+				"дозвільно" if mode == PERM else "консервативно", f.status])
+	for flat: bool in [false, true]:
+		var w := Sim.new(LevelData.parse(F.rows(F.LIFT_PUSH_FLAT if flat else F.LIFT_PUSH_ACROSS)))
+		D.settle(w, 5)
+		var h := w.players[Sim.HEAVY]
+		var c := w.crates[0]
+		D.go(w, h, c.x - h.w / 2 - 1.0, 300)
+		# Штовхає, доки ящик не стане над плитою (колонка 9) або не застрягне
+		for i in 600:
+			if D.cx_tiles(c) >= 9.4:
+				break
+			w.step([{"move_x": 1.0}, {}])
+		D.settle(w, 60)
+		if flat:
+			_check(w.door_open[0] and absf(D.cx_tiles(c) - 9.5) < 0.6, "Sim, без ліфта: ящик на важкій плиті, двері відчинені")
+		else:
+			_check(not w.door_open[0] and D.feet_row(c) > 5.5 and D.cx_tiles(c) < 8.0,
+					"Sim: ящик осів із v у шахту (x %.1f, низ на рядку %.1f), до плити не доїхав" % [D.cx_tiles(c),
+					D.feet_row(c)])
 
 
 ## Евристика — нижня межа, тож A* дає ту саму довжину, що й Дейкстра.

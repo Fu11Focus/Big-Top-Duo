@@ -313,3 +313,30 @@ static func load_room(index: int) -> LevelData:
 ## Ключ перекладу назви кімнати (поле "title" — це вже ключ із locale/*.po).
 static func title_key(index: int) -> String:
 	return LIST[index].title
+
+
+# === Ручні кімнати, потім пул згенерованих (RoomPool, ітерація 5 генератора P5) =====
+# Порядок у грі: count() ручних кімнат, за ними pool.size() кімнат пулу. Пул порожній чи файлу немає — лише ручні.
+
+## Ключ назви згенерованої кімнати; плейсхолдер {seed} — seed кімнати, щоб гравець міг сказати, яку грав.
+const GENERATED_TITLE_KEY := "room.generated.title"
+
+
+## Скільки кімнат у грі разом із пулом.
+static func total(pool: RoomPool) -> int:
+	return count() + (pool.size() if pool != null else 0)
+
+
+## Чи кімната з цим індексом із пулу (а не ручна).
+static func is_generated(index: int, pool: RoomPool) -> bool:
+	return index >= count() and index < total(pool)
+
+
+## Seed кімнати пулу за індексом у грі або -1 для ручної.
+static func seed_at(index: int, pool: RoomPool) -> int:
+	return pool.seed_of(index - count()) if is_generated(index, pool) else -1
+
+
+## Карта кімнати за індексом у грі: ручна чи з пулу (індекс 0..total(pool)-1).
+static func load_any(index: int, pool: RoomPool) -> LevelData:
+	return pool.load_room(index - count()) if is_generated(index, pool) else load_room(index)

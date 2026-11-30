@@ -167,6 +167,17 @@ func _lift_target(st: PackedInt32Array, i: int, exclude := -1, add_side := -1, a
 	return LevelData.LIFT_REACH * signi(wu - wv)
 
 
+## Чи зрушить якийсь ліфт у стані st (ціль осідання не та, де ліфт стоїть). Для поштовху (PuzzleModel._succ_push): ящик, що
+## заїхав на платформу (чи той, хто штовхає, ступив на неї або зійшов), рушає ліфт уже під час поштовху. Sim: платформа
+## йде 2 тайли/с (Sim.LIFT_SPEED), важкий штовхає ящик 2.25 тайла/с (CRATE_PUSH_SHARE_HEAVY) — ящик не встигає з'їхати з
+## платформи, осідає разом із нею й упирається в стіну шахти (tests/test_generated_rooms.gd, фікстура в solver_fixtures).
+func push_moves_lift(st: PackedInt32Array) -> bool:
+	for i in n_lifts:
+		if _lift_target(st, i) != lift_offset(st, i):
+			return true
+	return false
+
+
 ## На якій платформі (ліфт × 2 + бік) стоїть тіло з ногами в c — прямо чи на стосі ящиків, або -1.
 func _riding_side(st: PackedInt32Array, c: int) -> int:
 	if c < 0:

@@ -20,14 +20,15 @@ extends RefCounted
 ## 5. ціль target: бал у межах і, якщо треба, жорсткі умови «складної» кімнати;
 ## 6. дозвільний пошук не коротший (межа cost − 1, PERM_LIMIT станів; ліміт — теж відмова);
 ## 7. ключові дії всіх атомів необхідні: з кожною забороною BAN_* розв'язку немає ні консервативно, ні дозвільно.
-## Фільтри 6–7 дорогі (секунди), тож їх проходять лише кандидати, що пройшли 1–5, від найкращого балу, доки один не пройде.
+## Фільтри 6–7 дорогі (секунди), тож їх проходять лише кандидати, що пройшли 1–5, від найкращого балу вибору (rank_score:
+## бал метрики мінус штраф за повтор виду атома), доки один не пройде.
 ##
 ## Детермінізм: власний RandomNumberGenerator(seed), вибір лише через randi_range, порядок — масиви; розв'язувач
 ## детермінований, межі пошуку — у станах, не в часі. Час лише міряємо (stats). Версії GEN_VERSION і GenAtoms.VERSION —
 ## у виводі: з ними й seed кімнату відтворено побайтово.
 
 ## Версія композитора: міняти, коли змінюється будь-що, що впливає на карту за тим самим seed.
-const GEN_VERSION := 1
+const GEN_VERSION := 3
 
 ## Скільки атомів у кімнаті (без старту, майданчика з ящиком і виходу).
 const ATOMS_MIN := 3
@@ -58,6 +59,12 @@ const HARD_MIN_APART := PuzzleMetrics.HARD_MIN_APART
 ## Ціль «складна»: складніше за «Гарматне ядро II» (бал 13, generator-p5.md, калібрування) і жорсткі умови виконано.
 const HARD_MIN_SCORE := 13.0
 
+## Різноманіття: за кожен атом, вид якого в кімнаті вже є (ліфт для легкого й ліфт для важкого разом), кандидат при виборі
+## найкращого втрачає стільки балів. Другий атом того самого виду додає бал метрики (кроки, P), але гравці вдруге
+## розгадують ту саму механіку — нового «ага» немає. 3 ≈ бал мінікімнати одного атома (atom_metrics: 2–4), тобто повтор
+## важить, ніби атома немає. На бал кімнати (метрика) і на ціль не впливає — лише на вибір серед кандидатів.
+const REPEAT_PENALTY := 3.0
+
 
 ## Ціль «складна кімната» (за замовчуванням).
 static func target_hard(attempts := ATTEMPTS) -> Dictionary:
@@ -74,7 +81,8 @@ static func target_range(lo: float, hi: float, attempts := ATTEMPTS) -> Dictiona
 ## min_score, max_score, hard, attempts, check_all (дорогі фільтри для всіх кандидатів — лише для звіту, щоб поміряти
 ## частку вдалих; на вибір кімнати не впливає), verify (false — без дорогих фільтрів 6–7: швидкі тести детермінізму й
 ## властивостей; така кімната не перевірена на обходи).
-## Повертає {ok, seed, version, atoms_version, rows, latch, solution, length, metrics, score, atoms, attempt, stats}.
+## Повертає {ok, seed, version, atoms_version, rows, latch, solution, length, metrics, score, rank, atoms, attempt, stats}
+## (score — бал метрики, rank — бал вибору з поправкою на різноманіття, rank_score).
 ## ok = false — жодна спроба не пройшла всіх фільтрів (rows порожні).
 static func generate(seed: int, target: Dictionary = {}) -> Dictionary:
 	var tg := target_hard()
@@ -118,8 +126,8 @@ static func generate(seed: int, target: Dictionary = {}) -> Dictionary:
 		if mt.score < float(tg.min_score) or mt.score > float(tg.max_score) or (bool(tg.hard) and not mt.hard):
 			continue
 		stats.target += 1
-		cands.append([mt.score, i, plan, s, mt])
-	# Найкращий бал першим; за рівного — раніша спроба (порядок детермінований)
+		cands.append([rank_score(mt.score, plan.atoms), i, plan, s, mt])
+	# Найкращий бал з поправкою на різноманіття першим; за рівного — раніша спроба (порядок детермінований)
 	cands.sort_custom(func(x: Array, y: Array) -> bool:
 		return x[0] > y[0] or (x[0] == y[0] and x[1] < y[1]))
 	var best: Array = []
@@ -141,7 +149,7 @@ static func generate(seed: int, target: Dictionary = {}) -> Dictionary:
 	stats.msec = Time.get_ticks_msec() - t0
 	var out := {"ok": not best.is_empty(), "seed": seed, "version": GEN_VERSION, "atoms_version": GenAtoms.VERSION,
 			"rows": PackedStringArray(), "latch": [], "solution": PackedStringArray(), "length": -1, "metrics": null,
-			"score": 0.0, "atoms": [], "attempt": -1, "stats": stats}
+			"score": 0.0, "rank": 0.0, "atoms": [], "attempt": -1, "stats": stats}
 	if best.is_empty():
 		return out
 	var bs: PuzzleSolver = best[3]
@@ -150,10 +158,28 @@ static func generate(seed: int, target: Dictionary = {}) -> Dictionary:
 	out.solution = bs.describe()
 	out.length = bs.length
 	out.metrics = best[4]
-	out.score = best[0]
+	out.score = (best[4] as PuzzleMetrics).score
+	out.rank = best[0]
 	out.atoms = plan.atoms
 	out.attempt = best[1]
 	return out
+
+
+## Бал для вибору серед кандидатів: бал метрики мінус REPEAT_PENALTY за кожен повтор виду атома.
+static func rank_score(score: float, atoms: Array) -> float:
+	return score - REPEAT_PENALTY * kind_repeats(atoms)
+
+
+## Скільки атомів плану повторюють вид, який у кімнаті вже є (atoms — [{kind, …}] з плану).
+static func kind_repeats(atoms: Array) -> int:
+	var seen: Array[String] = []
+	var n := 0
+	for a: Dictionary in atoms:
+		if seen.has(a.kind):
+			n += 1
+		else:
+			seen.append(a.kind)
+	return n
 
 
 ## Хеш карти (золоті seed у тестах): md5 рядків через «\n».
@@ -194,7 +220,8 @@ static func _compose(rng: RandomNumberGenerator) -> Dictionary:
 	var chain := rng.randi_range(0, 99) < CHAIN_PERCENT
 	if chain:
 		var prefix := rng.randi_range(0, 1)    # атом перед ланцюжком (тоді ящик — на майданчику за ним)
-		var passes := rng.randi_range(1, mini(2, n - 1 - prefix))
+		# Транзитних атомів щонайбільше стільки, скільки транзитних видів (кожне «ага» раз): з ітерації 4 це лише кидок
+		var passes := rng.randi_range(1, mini(mini(2, n - 1 - prefix), _pass_kinds().size()))
 		for i in prefix:
 			if not _push_atom(seq, budget, rng, GenAtoms.KINDS, "own"):
 				return {}
