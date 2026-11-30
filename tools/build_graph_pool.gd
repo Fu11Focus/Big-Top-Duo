@@ -1,0 +1,116 @@
+extends SceneTree
+## Збирає пул кімнат генератора «граф спершу» (GraphGenerator, docs/design/generator-p5.md «Спринт: граф спершу») у
+## RoomPool.GRAPH_PATH (res://data/room_pool_graph.json). Офлайн, headless, ≈3 с на seed (генерація + виконання в Sim).
+##
+## Запуск: godot --headless --path . --script res://tools/build_graph_pool.gd -- [параметри]
+##   --from N     перший seed (за замовчуванням 1)
+##   --to N       останній seed включно (за замовчуванням 40)
+##   --count N    скільки найкращих кімнат лишити (за замовчуванням 8)
+##   --out PATH   файл пулу (за замовчуванням RoomPool.GRAPH_PATH)
+##
+## Кімната потрапляє в кандидати, лише якщо пройшла всі фільтри генератора (розв'язок, патерни в розв'язку, дозвільний не
+## коротший, нокаути) і розв'язок, перекладений у ввід Sim (tests/pool_sim.gd), завершує кімнату. З кандидатів беремо
+## найкращі за балом вибору (GraphGenerator.rank_score): спершу ті, що додають у пул новий вид патерну, далі решта, але не
+## двічі той самий граф (послідовність правил) і, поки є вибір, не двічі той самий набір патернів — пул для плейтесту
+## має показати різні кімнати.
+## Формат — RoomPool (format 1) з seed_prefix «G» і полями для людини: graph, patterns, rules, solution.
+
+const PS := preload("res://tests/pool_sim.gd")
+
+var _from := 1
+var _to := 40
+var _count := 8
+var _out := RoomPool.GRAPH_PATH
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	var i := 0
+	while i + 1 < args.size():
+		match args[i]:
+			"--from":
+				_from = args[i + 1].to_int()
+			"--to":
+				_to = args[i + 1].to_int()
+			"--count":
+				_count = args[i + 1].to_int()
+			"--out":
+				_out = args[i + 1]
+			_:
+				printerr("Невідомий параметр: %s" % args[i])
+				quit(2)
+				return
+		i += 2
+	var cands: Array = []
+	var t0 := Time.get_ticks_msec()
+	for seed in range(_from, _to + 1):
+		var r := GraphGenerator.generate(seed)
+		if not r.ok:
+			print("  seed %d: немає кімнати" % seed)
+			continue
+		var sim: PS.Result = PS.play_rows(r.rows, [])
+		print("  seed %d: бал %.1f, вибір %.1f, Sim %s  %s" % [seed, r.score, r.rank, "так" if sim.ok else "ні (" +
+				sim.failed_what + ")", ", ".join(r.realized.kinds)])
+		if sim.ok:
+			cands.append(r)
+	cands.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return x.rank > y.rank or (x.rank == y.rank and x.seed < y.seed))
+	var picked: Array = []
+	var graphs := {}
+	var pats := {}
+	# Спершу — кімнати, що додають у пул новий вид патерну (у порядку балу вибору), потім решта за балом
+	var covered := {}
+	for r: Dictionary in cands:
+		if picked.size() >= _count:
+			break
+		var fresh := false
+		for k: String in r.realized.kinds:
+			if not covered.has(k):
+				fresh = true
+		var g0 := ",".join(r.rules)
+		if not fresh or graphs.has(g0):
+			continue
+		for k: String in r.realized.kinds:
+			covered[k] = true
+		var ks0: PackedStringArray = (r.realized.kinds as PackedStringArray).duplicate()
+		ks0.sort()
+		graphs[g0] = true
+		pats[",".join(ks0)] = true
+		picked.append(r)
+	for strict in [true, false]:
+		for r: Dictionary in cands:
+			if picked.size() >= _count:
+				break
+			var g := ",".join(r.rules)
+			var ks: PackedStringArray = (r.realized.kinds as PackedStringArray).duplicate()
+			ks.sort()
+			var pk := ",".join(ks)
+			if graphs.has(g) or (strict and pats.has(pk)):
+				continue
+			graphs[g] = true
+			pats[pk] = true
+			picked.append(r)
+	picked.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.seed < y.seed)
+	var rooms: Array = []
+	for r: Dictionary in picked:
+		rooms.append({"seed": r.seed, "gen_version": GraphGenerator.VERSION, "atoms_version": -1, "score": r.score,
+				"length": r.length, "atoms": [], "latch": [], "rows": Array(r.rows), "patterns": Array(r.realized.kinds),
+				"rules": Array(r.rules), "graph": Array(r.graph), "solution": Array(r.solution)})
+	var d := {"format": RoomPool.FORMAT, "gen_version": GraphGenerator.VERSION, "atoms_version": -1, "seed_prefix": "G",
+			"target": {"generator": "graph", "min_L": GraphGenerator.MIN_L, "seeds": [_from, _to]}, "rooms": rooms,
+			"rejected": []}
+	var abs_path := ProjectSettings.globalize_path(_out)
+	DirAccess.make_dir_recursive_absolute(abs_path.get_base_dir())
+	var f := FileAccess.open(abs_path, FileAccess.WRITE)
+	if f == null:
+		printerr("Не вдалося записати %s" % _out)
+		quit(1)
+		return
+	f.store_string(JSON.stringify(d, "\t", false) + "\n")
+	f.close()
+	var seeds := PackedStringArray()
+	for r: Dictionary in picked:
+		seeds.append(str(r.seed))
+	print("Готово за %d с: кандидатів %d, у пулі %d (seed %s) → %s" % [(Time.get_ticks_msec() - t0) / 1000,
+			cands.size(), picked.size(), ", ".join(seeds), _out])
+	quit(0)

@@ -192,6 +192,28 @@ static func walk(run: Run, who: int, cell: Vector2i, m: PuzzleModel = null, st :
 	var pinned := m != null and m.pin_relevant(st, who, st[who])
 	var done := func(got: Vector2i) -> bool:
 		return got == cell or got == want or (m != null and not pinned and _same_region(m, st, who, got, want))
+	if _walk_modes(run, who, cell, ticks, done):
+		return true
+	# Запасний варіант для 2D-кімнат (GraphGenerator): пряма хода не знає, що до клітинки треба спуститися отвором чи
+	# обійти яму. Маршрут по сітці тайлів — і хода від точки до точки
+	var pts := route(run.w, who, cell_of(run.w.players[who]), cell)
+	if pts.size() < 2:
+		return false
+	var f := run.fork()
+	for i in range(1, pts.size()):
+		var wp: Vector2i = pts[i]
+		var last := i == pts.size() - 1
+		var exact := func(got: Vector2i) -> bool: return got == wp
+		if not _walk_modes(f, who, wp, ticks, done if last else exact):
+			if debug:
+				print("    route %s→%s: застряг на %s, стоїть у %s" % [["H", "L"][who], cell, wp, cell_of(f.w.players[who])])
+			return false
+	run.w = f.w
+	run.log = f.log
+	return true
+
+
+static func _walk_modes(run: Run, who: int, cell: Vector2i, ticks: int, done: Callable) -> bool:
 	for mode in WALK_MODES:
 		var f := run.fork()
 		var ok := _walk_mode(f, who, cell, mode, ticks, done)
@@ -202,6 +224,80 @@ static func walk(run: Run, who: int, cell: Vector2i, m: PuzzleModel = null, st :
 			run.log = f.log
 			return true
 	return false
+
+
+## Маршрут героя по сітці тайлів (стан дверей і полиць — поточний у Sim): хода, сходинки й стрибки на уступ, стрибки
+## через ями, падіння. Повертає точки маршруту від from до to: клітинки, де змінюється рядок, і ціль ([] — маршруту немає).
+## Пошук у ширину, сусіди в сталому порядку; Dictionary — лише «бачили» й батьки (без ітерації).
+static func route(w: Sim, who: int, from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var lvl := w.level
+	var hc := ceili(w.players[who].h / T)
+	var up := 3 if who == Sim.LIGHT else 2
+	var gap := 3 if who == Sim.LIGHT else 2
+	# Ящики — як тверді клітинки (на них можна стати, крізь них — ні)
+	var boxes := {}
+	for c in w.crates:
+		boxes[cell_of(c)] = true
+	var solid := func(x: int, y: int) -> bool:
+		return lvl.solid_at(x, y) or boxes.has(Vector2i(x, y))
+	var free := func(x: int, y0: int, y1: int) -> bool:
+		for y in range(y0, y1 + 1):
+			if solid.call(x, y):
+				return false
+		return true
+	var stand := func(x: int, y: int) -> bool:
+		return free.call(x, y - hc + 1, y) and solid.call(x, y + 1) and y + 1 < lvl.height
+	if not stand.call(from.x, from.y) or not stand.call(to.x, to.y):
+		return []
+	var par := {from: from}
+	var queue: Array[Vector2i] = [from]
+	var qi := 0
+	while qi < queue.size():
+		var c: Vector2i = queue[qi]
+		qi += 1
+		if c == to:
+			break
+		var nexts: Array[Vector2i] = []
+		for dir in [-1, 1]:
+			var nx: int = c.x + dir
+			if free.call(nx, c.y - hc + 1, c.y):
+				if stand.call(nx, c.y):
+					nexts.append(Vector2i(nx, c.y))
+				else:
+					var yy := c.y + 1
+					while yy < lvl.height - 1 and free.call(nx, yy, yy) and not stand.call(nx, yy):
+						yy += 1
+					if stand.call(nx, yy):
+						nexts.append(Vector2i(nx, yy))
+				for d in range(2, gap + 1):
+					var tx: int = c.x + dir * d
+					var clear := true
+					for k in range(1, d):
+						if not free.call(c.x + dir * k, c.y - hc, c.y):
+							clear = false
+					if clear and stand.call(tx, c.y):
+						nexts.append(Vector2i(tx, c.y))
+			for k in range(1, up + 1):
+				if free.call(c.x, c.y - k - hc + 1, c.y) and stand.call(nx, c.y - k):
+					nexts.append(Vector2i(nx, c.y - k))
+		for n in nexts:
+			if not par.has(n):
+				par[n] = c
+				queue.append(n)
+	if not par.has(to):
+		return []
+	var cells: Array[Vector2i] = [to]
+	while cells[0] != from:
+		cells.push_front(par[cells[0]])
+	var out: Array[Vector2i] = [from]
+	for i in range(1, cells.size()):
+		var prev: Vector2i = cells[i - 1]
+		var cur: Vector2i = cells[i]
+		var nxt: Vector2i = cells[i + 1] if i + 1 < cells.size() else cur
+		if i == cells.size() - 1 or cur.y != prev.y or nxt.y != cur.y or absi(nxt.x - cur.x) > 1:
+			if out[-1] != cur:
+				out.append(cur)
+	return out
 
 
 ## Способи переходу обриву, коли ціль не нижча: 0 — стрибок з розбігу біля краю; 1 — не стрибати (зійти вниз, напр.,
@@ -228,7 +324,9 @@ static func _walk_mode(run: Run, who: int, cell: Vector2i, mode: int, ticks: int
 			elif still > 240:
 				return false
 		var mv := clampf(dx / 6.0, -1.0, 1.0) if absf(dx) > 0.3 else 0.0
-		var stuck := absf(p.moved_x) < 0.05 and absf(dx) > 4.0
+		# Перші кроки герой ще розганяється (moved_x ≈ 0): це не «застряг», інакше стрибок з місця на старті ходи падає в
+		# отвір у підлозі за 2 клітинки (графові кімнати, GraphGenerator)
+		var stuck := i > 3 and absf(p.moved_x) < 0.05 and absf(dx) > 4.0
 		# Попереду обрив, а ціль не нижче: стрибаємо (на платформу ліфта, що піднялась, чи через яму), а не падаємо
 		var edge := false
 		if mode != 1 and p.on_ground and absf(dx) > 8.0 and cell.y <= cell_of(p).y:
@@ -313,7 +411,15 @@ static func push(run: Run, ci: int, dest: Vector2i, want: Vector2i, who := Sim.H
 	var dir := 1.0 if tx > ccx else -1.0
 	var hcx := h.x + h.w / 2
 	if signf(hcx - ccx) == dir:
-		# Той, хто штовхає, з того боку, куди штовхати: перестрибує ящик
+		# Той, хто штовхає, з того боку, куди штовхати. Спершу — ходою з переборами обривів на клітинку з другого боку (за
+		# ящиком може бути отвір у підлозі, куди його й штовхають: GraphGenerator), на відгалуженні; не вийшло — перестрибує
+		# ящик з місця, як раніше
+		var f := run.fork()
+		var behind := cell_of(c) - Vector2i(int(dir), 0)
+		if walk(f, who, behind) and signf(f.w.players[who].x + h.w / 2 - (f.w.crates[ci].x + c.w / 2)) != dir:
+			run.w = f.w
+			run.log = f.log
+			return push(run, ci, dest, want, who)
 		_walk_x(run, who, ccx + dir * (c.w / 2 + h.w / 2 + 8.0))
 		for k in 3:
 			hop(run, who, -dir)
@@ -335,7 +441,8 @@ static func push(run: Run, ci: int, dest: Vector2i, want: Vector2i, who := Sim.H
 	for i in limit:
 		ccx = c.x + c.w / 2
 		var left := (tx - ccx) * dir
-		if left < 0.7 or c.y > y0 + 4.0:
+		# Ящик має впасти (модель чекає його нижче): дотискаємо, доки не впаде — у Sim він падає, лише цілком зійшовши з опори
+		if (left < 0.7 and want.y <= dest.y) or c.y > y0 + 4.0 or left < -12.0:
 			break
 		var before := c.x
 		var inp: Array = [{"move_x": dir}, _clear_path(run, ci, dir)] if who == Sim.HEAVY else [IDLE, {"move_x": dir}]
@@ -378,7 +485,9 @@ static func _walk_x(run: Run, who: int, x: float, ticks := WALK_TICKS) -> bool:
 		if absf(dx) < 0.6 and p.on_ground and absf(p.vx) < 1.0:
 			return true
 		var mv := clampf(dx / 6.0, -1.0, 1.0) if absf(dx) > 0.2 else 0.0
-		var stuck := absf(p.moved_x) < 0.05 and absf(dx) > 4.0
+		# Перші кроки герой ще розганяється (moved_x ≈ 0): це не «застряг», інакше стрибок з місця на старті ходи падає в
+		# отвір у підлозі за 2 клітинки (графові кімнати, GraphGenerator)
+		var stuck := i > 3 and absf(p.moved_x) < 0.05 and absf(dx) > 4.0
 		var inp: Array = [IDLE, IDLE]
 		inp[who] = {"move_x": mv, "jump": (p.on_ground and (stuck or _partner_ahead(run, who, mv)))
 				or (not p.on_ground and p.vy < 0.0)}

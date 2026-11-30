@@ -3,7 +3,7 @@ extends SceneTree
 ## tools/test.sh. Кімнати — усі 11 з Rooms.LIST (уроки, P4, v2).
 ##
 ## Запуск: godot --headless --path . --script res://tools/gen_report.gd -- [розділи] [seed-ів] [all]
-## Розділи (через кому, за замовчуванням усі, крім gen): solve, calib, keys, perm, atoms, gen.
+## Розділи (через кому, за замовчуванням усі, крім gen і graph): solve, calib, keys, perm, atoms, gen, graph.
 ## - solve — консервативні розв'язки: довжина, час, кроки, метрика;
 ## - calib — таблиця калібрування метрики з оцінками плейтестів;
 ## - keys — ключові дії кімнат v2: без них (BAN_*) кімната не розв'язується;
@@ -13,6 +13,10 @@ extends SceneTree
 ##   «складна»: частка вдалих спроб на кожному фільтрі, час, розподіл балів і атомів, схожість кімнат (різні набори
 ##   атомів), карти й розв'язки GEN_TOP найкращих (за балом вибору з поправкою на різноманіття). Третій
 ##   аргумент all — дорогі фільтри для всіх кандидатів, а не лише до першого вдалого (точна частка вдалих, довше).
+## - graph — генератор «граф спершу» (scripts/gen/graph_generator.gd, generator-p5.md «Спринт: граф спершу»): seed-и 1..N
+##   (другий аргумент, за замовчуванням GRAPH_SEEDS): частка вдалих, час, бали, патерни в кімнаті, виконання в Sim
+##   (tests/pool_sim.gd), різноманіття (графи, набори механізмів, розкладки, розв'язки, повернення назад) у порівнянні з
+##   пулом з атомів (data/room_pool.json), карти, графи й розв'язки GRAPH_TOP найкращих.
 
 const CONS := PuzzleModel.MODE_CONSERVATIVE
 const PERM := PuzzleModel.MODE_PERMISSIVE
@@ -49,6 +53,11 @@ const KEYS := [
 ## Скільки seed-ів у розділі gen за замовчуванням і скільки найкращих кімнат показати.
 const GEN_SEEDS := 50
 const GEN_TOP := 5
+## Розділ graph: seed-ів за замовчуванням і скільки найкращих кімнат показати.
+const GRAPH_SEEDS := 30
+const GRAPH_TOP := 3
+
+const PS := preload("res://tests/pool_sim.gd")
 
 var _cons := {}   # індекс кімнати → консервативний розв'язок
 
@@ -71,6 +80,8 @@ func _init() -> void:
 		_section_atoms()
 	if sections.has("gen"):
 		_section_gen(int(args[1]) if args.size() > 1 else GEN_SEEDS, args.size() > 2 and args[2] == "all")
+	if sections.has("graph"):
+		_section_graph(int(args[1]) if args.size() > 1 else GRAPH_SEEDS)
 	print("\nГотово за %d с" % ((Time.get_ticks_msec() - t0) / 1000))
 	quit()
 
@@ -256,6 +267,169 @@ func _section_gen(n: int, check_all: bool) -> void:
 			print("    ", line)
 		print("  розв'язок (ціна %d): %s" % [r.length, " | ".join(r.solution)])
 		print("  ", mt.summary())
+
+
+## Генератор «граф спершу»: seed-и 1..n, перевірка в Sim, різноманіття проти пулу з атомів.
+func _section_graph(n: int) -> void:
+	print("\n## Граф спершу: %d seed, %d спроб на seed, версія %d" % [n, GraphGenerator.ATTEMPTS, GraphGenerator.VERSION])
+	var keys: Array[String] = ["attempts", "planned", "l0", "solved", "realized", "checked", "verified", "perm_fail",
+			"knock_fail", "limit"]
+	var tot := {}
+	for k in keys:
+		tot[k] = 0
+	var rooms: Array = []   # прийняті й виконані в Sim
+	var gen_ok := 0
+	var times: Array[int] = []
+	var sim_fail := PackedStringArray()
+	var t0 := Time.get_ticks_msec()
+	for seed in range(1, n + 1):
+		var r := GraphGenerator.generate(seed)
+		var st: Dictionary = r.stats
+		for k in keys:
+			tot[k] += int(st[k])
+		times.append(int(st.msec))
+		if not r.ok:
+			print("  seed %3d ні  %5.1f с  %s" % [seed, st.msec / 1000.0, ", ".join(PackedStringArray(st.fail_why))])
+			continue
+		gen_ok += 1
+		var sim: PS.Result = PS.play_rows(r.rows, [])
+		var mt: PuzzleMetrics = r.metrics
+		print("  seed %3d так бал %4.1f L=%d X=%d CA=%d P=%d  патернів %d  Sim %s %4.1f с  %s" % [seed, r.score, mt.L, mt.X,
+				mt.CA, mt.P, (r.realized.kinds as PackedStringArray).size(), "так" if sim.ok else "НІ", st.msec / 1000.0,
+				", ".join(r.realized.kinds)])
+		if not sim.ok:
+			sim_fail.append("seed %d: %s" % [seed, sim.failed_what])
+			continue
+		r.sim_ms = sim.msec
+		r.sol = GraphGenerator.solution_signature(PuzzleSolver.solve_rows(r.rows, [], CONS))
+		rooms.append(r)
+	var total_s := (Time.get_ticks_msec() - t0) / 1000.0
+	print("\n  Кімнату знайдено: %d з %d seed; з них виконано в Sim: %d (%.0f%% seed)" % [gen_ok, n, rooms.size(),
+			100.0 * rooms.size() / maxf(1.0, n)])
+	for f in sim_fail:
+		print("    Sim не виконав: ", f)
+	print("  Спроби (усього %d): план %d, L0 %d, розв'язано %d, патерни в розв'язку %d; дорогі: перевірено %d, пройшло %d, дозвільно коротше %d, нокаут не спрацював %d; ліміт станів %d" % [
+			tot.attempts, tot.planned, tot.l0, tot.solved, tot.realized, tot.checked, tot.verified, tot.perm_fail,
+			tot.knock_fail, tot.limit])
+	times.sort()
+	print("  Час: усього %.0f с (з Sim); генерація на seed медіана %.1f с, макс %.1f с" % [total_s,
+			times[times.size() / 2] / 1000.0 if times.size() > 0 else 0.0,
+			times[times.size() - 1] / 1000.0 if times.size() > 0 else 0.0])
+	var g := _variety_graph(rooms)
+	var base := _variety_atoms()
+	print("\n  Різноманіття (графові кімнати, виконані в Sim | пул з атомів data/room_pool.json):")
+	for row: Array in [["кімнат", "n"], ["різних графів (правила)", "graphs"], ["різних наборів патернів", "pats"],
+			["різних наборів механізмів", "mechs"], ["різних каркасів карти", "skel"], ["різних розв'язків (дії)", "sols"],
+			["повернень назад, середнє", "rev"], ["кімнат з поверненням", "rev_rooms"], ["бал, середнє", "score"],
+			["L, середнє", "L"], ["X ≥ 1 (спільний предмет), кімнат", "X"], ["CA ≥ 1, кімнат", "CA"],
+			["«складна» (умови метрики), кімнат", "hard"], ["патернів на кімнату, середнє", "npat"]]:
+		print("    %-36s %8s | %s" % [row[0], str(g.get(row[1], "—")), str(base.get(row[1], "—"))])
+	print("    найчастіші набори механізмів (граф): %s" % g.top_mechs)
+	print("    найчастіші набори механізмів (атоми): %s" % base.top_mechs)
+	print("    частка кімнат з патерном: %s" % g.pat_share)
+	rooms.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return x.rank > y.rank or (x.rank == y.rank and x.seed < y.seed))
+	print("\n  %d найкращих (бал + різні патерни):" % mini(GRAPH_TOP, rooms.size()))
+	for i in mini(GRAPH_TOP, rooms.size()):
+		var r: Dictionary = rooms[i]
+		var mt: PuzzleMetrics = r.metrics
+		print("\n  seed %d, бал %.1f, вибір %.1f, патерни: %s%s" % [r.seed, r.score, r.rank, ", ".join(r.realized.kinds),
+				" (дзеркало)" if r.mirrored else ""])
+		for line: String in r.rows:
+			print("    ", line)
+		print("  граф:")
+		for line: String in r.graph:
+			print("    ", line)
+		print("  розв'язок (ціна %d): %s" % [r.length, " | ".join(r.solution)])
+		print("  ", mt.summary())
+
+
+## Різноманіття графових кімнат (записи GraphGenerator.generate з полем sol).
+func _variety_graph(rooms: Array) -> Dictionary:
+	var graphs := {}
+	var pats := {}
+	var mechs := {}
+	var skel := {}
+	var sols := {}
+	var pat_count := {}
+	var sum := {"rev": 0, "rev_rooms": 0, "score": 0.0, "L": 0, "X": 0, "CA": 0, "hard": 0, "npat": 0}
+	for r: Dictionary in rooms:
+		graphs[",".join(r.rules)] = true
+		var ks: PackedStringArray = (r.realized.kinds as PackedStringArray).duplicate()
+		ks.sort()
+		pats[",".join(ks)] = true
+		for k in ks:
+			pat_count[k] = int(pat_count.get(k, 0)) + 1
+		var ms := ",".join(GraphGenerator.mechanism_set(r.rows))
+		mechs[ms] = int(mechs.get(ms, 0)) + 1
+		skel[GraphGenerator.skeleton(GraphGenerator.mirror_rows(r.rows) if r.mirrored else r.rows)] = true
+		sols[r.sol] = true
+		var mt: PuzzleMetrics = r.metrics
+		var s := PuzzleSolver.solve_rows(r.rows, [], CONS)
+		var rv := GraphGenerator.reversals(s)
+		sum.rev += rv
+		sum.rev_rooms += 1 if rv > 0 else 0
+		sum.score += mt.score
+		sum.L += mt.L
+		sum.X += 1 if mt.X >= 1 else 0
+		sum.CA += 1 if mt.CA >= 1 else 0
+		sum.hard += 1 if mt.hard else 0
+		sum.npat += ks.size()
+	var nr := maxf(1.0, rooms.size())
+	var share := PackedStringArray()
+	for k: String in ["throw", "and_lock", "hold_above", "crate_door", "bridge", "shared_crate", "valve_drop",
+			"fetch_return", "rope", "loop", "role_swap"]:
+		share.append("%s %d%%" % [k, roundi(100.0 * int(pat_count.get(k, 0)) / nr)])
+	return {"n": rooms.size(), "graphs": graphs.size(), "pats": pats.size(), "mechs": mechs.size(), "skel": skel.size(),
+			"sols": sols.size(), "rev": "%.1f" % (sum.rev / nr), "rev_rooms": sum.rev_rooms, "score": "%.1f" % (sum.score / nr),
+			"L": "%.1f" % (sum.L / nr), "X": sum.X, "CA": sum.CA, "hard": sum.hard, "npat": "%.1f" % (sum.npat / nr),
+			"top_mechs": _top(mechs, 3), "pat_share": ", ".join(share)}
+
+
+## Те саме для пулу з атомів (data/room_pool.json): граф — послідовність атомів (ланцюжок), патернів немає.
+func _variety_atoms() -> Dictionary:
+	var pool := RoomPool.load_file()
+	var graphs := {}
+	var mechs := {}
+	var skel := {}
+	var sols := {}
+	var sum := {"rev": 0, "rev_rooms": 0, "score": 0.0, "L": 0, "X": 0, "CA": 0, "hard": 0}
+	for e: Dictionary in pool.rooms:
+		var ks := PackedStringArray()
+		for a: Dictionary in e.atoms:
+			ks.append(String(a.kind))
+		graphs[" → ".join(ks)] = true
+		var ms := ",".join(GraphGenerator.mechanism_set(e.rows))
+		mechs[ms] = int(mechs.get(ms, 0)) + 1
+		skel[GraphGenerator.skeleton(e.rows)] = true
+		var s := PuzzleSolver.solve_rows(e.rows, e.latch, CONS, true, 0, 200000)
+		if s.status != PuzzleSolver.STATUS_SOLVED:
+			continue
+		sols[GraphGenerator.solution_signature(s)] = true
+		var mt := PuzzleMetrics.compute(s, false)
+		var rv := GraphGenerator.reversals(s)
+		sum.rev += rv
+		sum.rev_rooms += 1 if rv > 0 else 0
+		sum.score += mt.score
+		sum.L += mt.L
+		sum.X += 1 if mt.X >= 1 else 0
+		sum.CA += 1 if mt.CA >= 1 else 0
+		sum.hard += 1 if mt.hard else 0
+	var nr := maxf(1.0, pool.size())
+	return {"n": pool.size(), "graphs": graphs.size(), "pats": "—", "mechs": mechs.size(), "skel": skel.size(),
+			"sols": sols.size(), "rev": "%.1f" % (sum.rev / nr), "rev_rooms": sum.rev_rooms,
+			"score": "%.1f" % (sum.score / nr), "L": "%.1f" % (sum.L / nr), "X": sum.X, "CA": sum.CA, "hard": sum.hard,
+			"npat": "—", "top_mechs": _top(mechs, 3)}
+
+
+## Найчастіші ключі словника лічильників: «ключ ×n» за спаданням.
+func _top(cnt: Dictionary, k: int) -> String:
+	var ks := cnt.keys()
+	ks.sort_custom(func(x: String, y: String) -> bool: return cnt[x] > cnt[y] or (cnt[x] == cnt[y] and x < y))
+	var out := PackedStringArray()
+	for i in mini(k, ks.size()):
+		out.append("%s ×%d" % [ks[i], cnt[ks[i]]])
+	return "; ".join(out)
 
 
 ## Схожість прийнятих кімнат: скільки різних наборів атомів (без порядку й параметрів, ліфт з тим, хто їде) і

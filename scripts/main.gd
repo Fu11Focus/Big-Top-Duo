@@ -27,7 +27,7 @@ var toast_label: Label
 var restart_indicator: HoldIndicator
 ## Seed згенерованої кімнати в куті екрана: гравець може сказати, яку кімнату грав.
 var seed_label: Label
-## Пул згенерованих кімнат (ADR-0011): після ручних кімнат. Немає файлу — порожній, гра як раніше.
+## Пул згенерованих кімнат (ADR-0011): після ручних кімнат, за ним пул «граф спершу». Немає файлу — порожній, гра як раніше.
 var pool: RoomPool
 var _toast_time := 0.0
 var _shake := 0.0
@@ -44,6 +44,8 @@ const KICK_DECAY := 14.0       # як швидко поштовх камери �
 
 func _ready() -> void:
 	pool = RoomPool.load_file()
+	# Пул «граф спершу» (спринт генератора P5) — після основного пулу, seed з префіксом G
+	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_PATH))
 	for e in pool.errors:
 		push_warning(e)
 	sim = Sim.new(_load_level(room_index))
@@ -82,7 +84,7 @@ func _load_level(index: int) -> LevelData:
 
 func _room_title(index: int) -> String:
 	if Rooms.is_generated(index, pool):
-		return tr(Rooms.GENERATED_TITLE_KEY).format({"seed": Rooms.seed_at(index, pool)})
+		return tr(Rooms.GENERATED_TITLE_KEY).format({"seed": Rooms.seed_text(index, pool)})
 	return tr(Rooms.title_key(index) if index < Rooms.count() else "room.sandbox.title")
 
 

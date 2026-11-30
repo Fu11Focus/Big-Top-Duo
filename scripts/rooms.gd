@@ -337,6 +337,11 @@ static func seed_at(index: int, pool: RoomPool) -> int:
 	return pool.seed_of(index - count()) if is_generated(index, pool) else -1
 
 
+## Seed кімнати пулу для показу гравцю (з префіксом пулу, напр. «G7») або "" для ручної.
+static func seed_text(index: int, pool: RoomPool) -> String:
+	return pool.seed_label(index - count()) if is_generated(index, pool) else ""
+
+
 ## Карта кімнати за індексом у грі: ручна чи з пулу (індекс 0..total(pool)-1).
 static func load_any(index: int, pool: RoomPool) -> LevelData:
 	return pool.load_room(index - count()) if is_generated(index, pool) else load_room(index)

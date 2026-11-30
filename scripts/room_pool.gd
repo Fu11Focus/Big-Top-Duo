@@ -20,11 +20,16 @@ extends RefCounted
 ## порядку й скількома запусками пул збирали.
 
 const PATH := "res://data/room_pool.json"
+## Пул генератора «граф спершу» (GraphGenerator, generator-p5.md «Спринт: граф спершу»): той самий формат, у грі — після
+## кімнат основного пулу. Seed його кімнат показуємо з префіксом (seed_prefix у файлі), щоб не сплутати з основним пулом.
+const GRAPH_PATH := "res://data/room_pool_graph.json"
 const FORMAT := 1
 
 var gen_version := -1
 var atoms_version := -1
 var target := {}
+## Префікс seed для показу гравцю (напр. «G» — пул «граф спершу»); порожній — основний пул.
+var seed_prefix := ""
 ## Кімнати пулу, лише ті, що пройшли перевірку LevelData.parse (за зростанням seed).
 var rooms: Array[Dictionary] = []
 ## Seed, для яких генератор кімнати не знайшов.
@@ -55,6 +60,7 @@ static func from_text(text: String) -> RoomPool:
 	pool.atoms_version = int(d.get("atoms_version", -1))
 	if d.get("target") is Dictionary:
 		pool.target = d.target
+	pool.seed_prefix = String(d.get("seed_prefix", ""))
 	if d.get("rejected") is Array:
 		for s: Variant in d.rejected:
 			pool.rejected.append(int(s))
@@ -64,7 +70,7 @@ static func from_text(text: String) -> RoomPool:
 			if why != "":
 				pool.errors.append(why)
 				continue
-			pool.rooms.append(_normalize(e))
+			pool.rooms.append(_normalize(e, pool.seed_prefix))
 	pool._sort()
 	return pool
 
@@ -91,7 +97,7 @@ static func _entry_problem(e: Variant) -> String:
 
 
 ## Запис із типами, як у грі: seed і версії — int, rows — PackedStringArray, latch — масив int.
-static func _normalize(e: Dictionary) -> Dictionary:
+static func _normalize(e: Dictionary, prefix := "") -> Dictionary:
 	var latch: Array = []
 	var src: Variant = e.get("latch", [])
 	if src is Array:
@@ -99,7 +105,8 @@ static func _normalize(e: Dictionary) -> Dictionary:
 			latch.append(int(v))
 	return {"seed": int(e.seed), "gen_version": int(e.get("gen_version", -1)),
 			"atoms_version": int(e.get("atoms_version", -1)), "rows": PackedStringArray(e.rows), "latch": latch,
-			"score": float(e.get("score", 0.0)), "length": int(e.get("length", -1)), "atoms": e.get("atoms", [])}
+			"score": float(e.get("score", 0.0)), "length": int(e.get("length", -1)), "atoms": e.get("atoms", []),
+			"prefix": prefix}
 
 
 func size() -> int:
@@ -108,6 +115,18 @@ func size() -> int:
 
 func seed_of(index: int) -> int:
 	return int(rooms[index].seed)
+
+
+## Seed кімнати для показу гравцю: з префіксом її пулу (напр. «G7» для пулу «граф спершу»).
+func seed_label(index: int) -> String:
+	return String(rooms[index].get("prefix", "")) + str(int(rooms[index].seed))
+
+
+## Дописує кімнати іншого пулу в кінець (без пересортування: у грі спершу основний пул, потім цей). Помилки — теж.
+## Лише для гри (main.gd); інструмент збирання пише кожен пул окремо.
+func append_pool(other: RoomPool) -> void:
+	rooms.append_array(other.rooms)
+	errors.append_array(other.errors)
 
 
 ## Індекс кімнати з таким seed або -1.
@@ -153,8 +172,11 @@ func to_text() -> String:
 	for e in rooms:
 		out_rooms.append({"seed": e.seed, "gen_version": e.gen_version, "atoms_version": e.atoms_version,
 				"score": e.score, "length": e.length, "atoms": e.atoms, "latch": e.latch, "rows": Array(e.rows)})
-	return JSON.stringify({"format": FORMAT, "gen_version": gen_version, "atoms_version": atoms_version,
-			"target": target, "rooms": out_rooms, "rejected": rejected}, "\t", false)
+	var d := {"format": FORMAT, "gen_version": gen_version, "atoms_version": atoms_version, "target": target,
+			"rooms": out_rooms, "rejected": rejected}
+	if seed_prefix != "":
+		d.seed_prefix = seed_prefix
+	return JSON.stringify(d, "\t", false)
 
 
 ## Записує пул атомарно: спершу в тимчасовий файл, потім перейменовує, тож перерваний запис не псує готовий пул.
