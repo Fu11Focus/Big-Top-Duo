@@ -21,6 +21,7 @@
 - `scripts/input_manager.gd` (`InputManager`): пристрої → слоти гравців → нейтральний ввід `{move_x, move_y, jump, bump, action, ability}` (`ability` — батіг легкого до кілець `@`; Y важкого — резерв; є ще `aim_digital`, `dash`).
 - `scripts/world_view.gd` (`WorldView`): лише малює стан `Sim`.
 - `scripts/gen/` (`ReachTable`, `PuzzleCore`, `PuzzleMech`, `PuzzleLift`, `PuzzleRelax`, `PuzzleModel`, `PuzzleSolver`, `PuzzleMetrics`, `GenAtoms` у `atoms.gd`, `RoomGenerator` у `room_generator.gd`): абстрактна модель кімнати на механіках v2, розв'язувач, метрика, атоми й композитор кімнат для генератора P5 (офлайн, пул кімнат, ADR-0011); працює на `Rooms.LIST`, гри він не стосується. Тести: `tests/test_puzzle_solver.gd`, `test_solver_lift.gd`, `solver_fixtures.gd`, `test_gen_atoms.gd`, `test_generator.gd`, `sim_drive.gd`. Не викликається з `Sim` (`docs/design/generator-p5.md`).
+- `scripts/gen/graph_generator.gd` (`GraphGenerator`): основний генератор «граф спершу» (ADR-0012). `scripts/room_pool.gd` (`RoomPool`): пул кімнат у грі з `data/room_pool.json` і `data/room_pool_graph.json`; збірка `tools/build_pool.gd`, `tools/build_graph_pool.gd`; виконавець в Sim `tests/pool_sim.gd`.
 - `scripts/ui_tokens.gd` (`UiTokens`): токени дизайн-системи; з них `tools/build_theme.gd` збирає `assets/theme/duo_theme.tres` (руками не правити).
 - `scripts/settings.gd` (автозавантаження `Settings`): збережені налаштування, зараз мова.
 - `locale/*.po`: переклади (ключ → текст).
