@@ -14,9 +14,12 @@ extends SceneTree
 ##   атомів), карти й розв'язки GEN_TOP найкращих (за балом вибору з поправкою на різноманіття). Третій
 ##   аргумент all — дорогі фільтри для всіх кандидатів, а не лише до першого вдалого (точна частка вдалих, довше).
 ## - graph — генератор «граф спершу» (scripts/gen/graph_generator.gd, generator-p5.md «Спринт: граф спершу»): seed-и 1..N
-##   (другий аргумент, за замовчуванням GRAPH_SEEDS): частка вдалих, час, бали, патерни в кімнаті, виконання в Sim
-##   (tests/pool_sim.gd), різноманіття (графи, набори механізмів, розкладки, розв'язки, повернення назад) у порівнянні з
-##   пулом з атомів (data/room_pool.json), карти, графи й розв'язки GRAPH_TOP найкращих.
+##   (другий аргумент, за замовчуванням GRAPH_SEEDS) для складності з третього аргументу (medium, hard чи both — за
+##   замовчуванням обидві): частка вдалих, час, бали, L, патерни в кімнаті, виконання в Sim (tests/pool_sim.gd),
+##   різноманіття (графи, набори механізмів, розкладки, розв'язки, повернення назад, частка кімнат із кожною цеглинкою,
+##   куди веде канат) у порівнянні з пулом G (четвертий аргумент — файл пулу, за замовчуванням data/room_pool_graph.json)
+##   і пулом з атомів (data/room_pool.json), карти, графи й розв'язки GRAPH_TOP найкращих.
+##   Приклад: -- graph 30 both /tmp/old_pool_graph.json
 
 const CONS := PuzzleModel.MODE_CONSERVATIVE
 const PERM := PuzzleModel.MODE_PERMISSIVE
@@ -81,7 +84,8 @@ func _init() -> void:
 	if sections.has("gen"):
 		_section_gen(int(args[1]) if args.size() > 1 else GEN_SEEDS, args.size() > 2 and args[2] == "all")
 	if sections.has("graph"):
-		_section_graph(int(args[1]) if args.size() > 1 else GRAPH_SEEDS)
+		_section_graph(int(args[1]) if args.size() > 1 else GRAPH_SEEDS, args[2] if args.size() > 2 else "both",
+				args[3] if args.size() > 3 else RoomPool.GRAPH_PATH)
 	print("\nГотово за %d с" % ((Time.get_ticks_msec() - t0) / 1000))
 	quit()
 
@@ -269,9 +273,22 @@ func _section_gen(n: int, check_all: bool) -> void:
 		print("  ", mt.summary())
 
 
-## Генератор «граф спершу»: seed-и 1..n, перевірка в Sim, різноманіття проти пулу з атомів.
-func _section_graph(n: int) -> void:
-	print("\n## Граф спершу: %d seed, %d спроб на seed, версія %d" % [n, GraphGenerator.ATTEMPTS, GraphGenerator.VERSION])
+## Генератор «граф спершу»: seed-и 1..n для кожної складності (diff: medium, hard чи both), перевірка в Sim, різноманіття
+## проти пулу G у файлі (data/room_pool_graph.json; baseline — інший файл пулу для порівняння «до/після») і пулу з атомів.
+func _section_graph(n: int, diff: String, baseline: String) -> void:
+	var diffs: Array[String] = ["medium", "hard"]
+	if diff != "both":
+		diffs = [diff]
+	var base_g := _variety_pool(baseline)
+	var base_a := _variety_atoms()
+	for d in diffs:
+		_report_graph(n, d, base_g, base_a, baseline)
+
+
+func _report_graph(n: int, diff: String, base_g: Dictionary, base_a: Dictionary, baseline: String) -> void:
+	var prof := GraphGenerator.profile(diff)
+	print("\n## Граф спершу, складність %s: %d seed, %d спроб на seed, версія %d" % [diff, n, prof.attempts,
+			GraphGenerator.VERSION])
 	var keys: Array[String] = ["attempts", "planned", "l0", "solved", "realized", "checked", "verified", "perm_fail",
 			"knock_fail", "limit"]
 	var tot := {}
@@ -283,13 +300,13 @@ func _section_graph(n: int) -> void:
 	var sim_fail := PackedStringArray()
 	var t0 := Time.get_ticks_msec()
 	for seed in range(1, n + 1):
-		var r := GraphGenerator.generate(seed)
+		var r := GraphGenerator.generate(seed, {"difficulty": diff})
 		var st: Dictionary = r.stats
 		for k in keys:
 			tot[k] += int(st[k])
 		times.append(int(st.msec))
 		if not r.ok:
-			print("  seed %3d ні  %5.1f с  %s" % [seed, st.msec / 1000.0, ", ".join(PackedStringArray(st.fail_why))])
+			print("  seed %3d ні  %5.1f с" % [seed, st.msec / 1000.0])
 			continue
 		gen_ok += 1
 		var sim: PS.Result = PS.play_rows(r.rows, [])
@@ -311,22 +328,28 @@ func _section_graph(n: int) -> void:
 	print("  Спроби (усього %d): план %d, L0 %d, розв'язано %d, патерни в розв'язку %d; дорогі: перевірено %d, пройшло %d, дозвільно коротше %d, нокаут не спрацював %d; ліміт станів %d" % [
 			tot.attempts, tot.planned, tot.l0, tot.solved, tot.realized, tot.checked, tot.verified, tot.perm_fail,
 			tot.knock_fail, tot.limit])
+	print("  Частка вдалих спроб: %.1f%% (прийнято / спроб), %.1f%% (прийнято / розв'язних планів)" % [
+			100.0 * tot.verified / maxf(1.0, tot.attempts), 100.0 * tot.verified / maxf(1.0, tot.solved)])
 	times.sort()
 	print("  Час: усього %.0f с (з Sim); генерація на seed медіана %.1f с, макс %.1f с" % [total_s,
 			times[times.size() / 2] / 1000.0 if times.size() > 0 else 0.0,
 			times[times.size() - 1] / 1000.0 if times.size() > 0 else 0.0])
 	var g := _variety_graph(rooms)
-	var base := _variety_atoms()
-	print("\n  Різноманіття (графові кімнати, виконані в Sim | пул з атомів data/room_pool.json):")
+	print("\n  Різноманіття (%s, виконані в Sim | пул G у %s | пул з атомів data/room_pool.json):" % [diff, baseline])
 	for row: Array in [["кімнат", "n"], ["різних графів (правила)", "graphs"], ["різних наборів патернів", "pats"],
 			["різних наборів механізмів", "mechs"], ["різних каркасів карти", "skel"], ["різних розв'язків (дії)", "sols"],
 			["повернень назад, середнє", "rev"], ["кімнат з поверненням", "rev_rooms"], ["бал, середнє", "score"],
-			["L, середнє", "L"], ["X ≥ 1 (спільний предмет), кімнат", "X"], ["CA ≥ 1, кімнат", "CA"],
-			["«складна» (умови метрики), кімнат", "hard"], ["патернів на кімнату, середнє", "npat"]]:
-		print("    %-36s %8s | %s" % [row[0], str(g.get(row[1], "—")), str(base.get(row[1], "—"))])
+			["бал, мін–макс", "score_range"], ["L, середнє", "L"], ["L, мін–макс", "L_range"],
+			["X ≥ 1 (спільний предмет), кімнат", "X"], ["CA ≥ 1, кімнат", "CA"],
+			["«складна» (умови метрики), кімнат", "hard"], ["бал ≥ 13 і «складна», кімнат", "hard13"],
+			["патернів на кімнату, середнє", "npat"], ["висота карти, макс", "rows_max"]]:
+		print("    %-36s %8s | %8s | %s" % [row[0], str(g.get(row[1], "—")), str(base_g.get(row[1], "—")),
+				str(base_a.get(row[1], "—"))])
 	print("    найчастіші набори механізмів (граф): %s" % g.top_mechs)
-	print("    найчастіші набори механізмів (атоми): %s" % base.top_mechs)
-	print("    частка кімнат з патерном: %s" % g.pat_share)
+	print("    найчастіші набори механізмів (пул G): %s" % base_g.get("top_mechs", "—"))
+	print("    частка кімнат із цеглинкою: %s" % g.pat_share)
+	print("    частка в пулі G:            %s" % base_g.get("pat_share", "—"))
+	print("    канат веде легкого до: %s" % g.rope_purpose)
 	rooms.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
 		return x.rank > y.rank or (x.rank == y.rank and x.seed < y.seed))
 	print("\n  %d найкращих (бал + різні патерни):" % mini(GRAPH_TOP, rooms.size()))
@@ -344,6 +367,20 @@ func _section_graph(n: int) -> void:
 		print("  ", mt.summary())
 
 
+## Набір механізмів графової кімнати: за символами карти (GraphGenerator.mechanism_set) плюс піраміда, якої на карті не
+## видно (полиця — просто тверде), за реалізованими патернами.
+func _mechs_of(rows: PackedStringArray, kinds: Array) -> String:
+	var ms := GraphGenerator.mechanism_set(rows)
+	if kinds.has("pyramid"):
+		ms.append("pyramid")
+	return ",".join(ms)
+
+
+## Цеглинки (види патернів) у звітах, у сталому порядку.
+const BRICKS: Array[String] = ["throw", "rope", "pyramid", "ring", "and_lock", "hold_above", "crate_door", "bridge",
+		"shared_crate", "valve_drop", "fetch_return", "loop", "role_swap"]
+
+
 ## Різноманіття графових кімнат (записи GraphGenerator.generate з полем sol).
 func _variety_graph(rooms: Array) -> Dictionary:
 	var graphs := {}
@@ -352,7 +389,13 @@ func _variety_graph(rooms: Array) -> Dictionary:
 	var skel := {}
 	var sols := {}
 	var pat_count := {}
-	var sum := {"rev": 0, "rev_rooms": 0, "score": 0.0, "L": 0, "X": 0, "CA": 0, "hard": 0, "npat": 0}
+	var purposes := {}
+	var sum := {"rev": 0, "rev_rooms": 0, "score": 0.0, "L": 0, "X": 0, "CA": 0, "hard": 0, "hard13": 0, "npat": 0,
+			"rows_max": 0}
+	var smin := 1e9
+	var smax := -1e9
+	var lmin := 1 << 30
+	var lmax := -1
 	for r: Dictionary in rooms:
 		graphs[",".join(r.rules)] = true
 		var ks: PackedStringArray = (r.realized.kinds as PackedStringArray).duplicate()
@@ -360,7 +403,11 @@ func _variety_graph(rooms: Array) -> Dictionary:
 		pats[",".join(ks)] = true
 		for k in ks:
 			pat_count[k] = int(pat_count.get(k, 0)) + 1
-		var ms := ",".join(GraphGenerator.mechanism_set(r.rows))
+		for pat: Dictionary in r.patterns:
+			if String(pat.kind) == "rope":
+				var pu := String(pat.get("purpose", ""))
+				purposes[pu] = int(purposes.get(pu, 0)) + 1
+		var ms := _mechs_of(r.rows, Array(ks))
 		mechs[ms] = int(mechs.get(ms, 0)) + 1
 		skel[GraphGenerator.skeleton(GraphGenerator.mirror_rows(r.rows) if r.mirrored else r.rows)] = true
 		sols[r.sol] = true
@@ -374,16 +421,75 @@ func _variety_graph(rooms: Array) -> Dictionary:
 		sum.X += 1 if mt.X >= 1 else 0
 		sum.CA += 1 if mt.CA >= 1 else 0
 		sum.hard += 1 if mt.hard else 0
+		sum.hard13 += 1 if mt.hard and mt.score >= GraphGenerator.HARD_MIN_SCORE else 0
 		sum.npat += ks.size()
+		sum.rows_max = maxi(int(sum.rows_max), (r.rows as PackedStringArray).size())
+		smin = minf(smin, mt.score)
+		smax = maxf(smax, mt.score)
+		lmin = mini(lmin, mt.L)
+		lmax = maxi(lmax, mt.L)
 	var nr := maxf(1.0, rooms.size())
-	var share := PackedStringArray()
-	for k: String in ["throw", "and_lock", "hold_above", "crate_door", "bridge", "shared_crate", "valve_drop",
-			"fetch_return", "rope", "loop", "role_swap"]:
-		share.append("%s %d%%" % [k, roundi(100.0 * int(pat_count.get(k, 0)) / nr)])
 	return {"n": rooms.size(), "graphs": graphs.size(), "pats": pats.size(), "mechs": mechs.size(), "skel": skel.size(),
 			"sols": sols.size(), "rev": "%.1f" % (sum.rev / nr), "rev_rooms": sum.rev_rooms, "score": "%.1f" % (sum.score / nr),
-			"L": "%.1f" % (sum.L / nr), "X": sum.X, "CA": sum.CA, "hard": sum.hard, "npat": "%.1f" % (sum.npat / nr),
-			"top_mechs": _top(mechs, 3), "pat_share": ", ".join(share)}
+			"score_range": "%.0f–%.0f" % [smin, smax] if rooms.size() > 0 else "—", "L": "%.1f" % (sum.L / nr),
+			"L_range": "%d–%d" % [lmin, lmax] if rooms.size() > 0 else "—", "X": sum.X, "CA": sum.CA, "hard": sum.hard,
+			"hard13": sum.hard13, "npat": "%.1f" % (sum.npat / nr), "rows_max": sum.rows_max, "top_mechs": _top(mechs, 3),
+			"pat_share": _share(pat_count, nr), "rope_purpose": _top(purposes, 5)}
+
+
+## «цеглинка N%» для кожної з BRICKS.
+func _share(cnt: Dictionary, nr: float) -> String:
+	var out := PackedStringArray()
+	for k: String in BRICKS:
+		out.append("%s %d%%" % [k, roundi(100.0 * int(cnt.get(k, 0)) / nr)])
+	return ", ".join(out)
+
+
+## Різноманіття пулу з файлу (формат RoomPool з полями patterns і rules, як пишуть tools/build_graph_pool.gd): для
+## порівняння «до/після» з пулом G. Розв'язки — консервативним розв'язувачем.
+func _variety_pool(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not raw is Dictionary:
+		return {}
+	var graphs := {}
+	var pats := {}
+	var mechs := {}
+	var skel := {}
+	var sols := {}
+	var pat_count := {}
+	var sum := {"score": 0.0, "L": 0, "X": 0, "CA": 0, "hard": 0, "hard13": 0, "npat": 0, "rows_max": 0}
+	var rooms: Array = raw.get("rooms", [])
+	for e: Dictionary in rooms:
+		var rows := PackedStringArray(e.rows)
+		graphs[",".join(PackedStringArray(e.get("rules", [])))] = true
+		var ks := PackedStringArray(e.get("patterns", []))
+		ks.sort()
+		pats[",".join(ks)] = true
+		for k in ks:
+			pat_count[k] = int(pat_count.get(k, 0)) + 1
+		var ms := _mechs_of(rows, Array(ks))
+		mechs[ms] = int(mechs.get(ms, 0)) + 1
+		skel[GraphGenerator.skeleton(rows)] = true
+		sum.rows_max = maxi(int(sum.rows_max), rows.size())
+		sum.npat += ks.size()
+		var s := PuzzleSolver.solve_rows(rows, [], CONS, true, 0, 200000)
+		if s.status != PuzzleSolver.STATUS_SOLVED:
+			continue
+		sols[GraphGenerator.solution_signature(s)] = true
+		var mt := PuzzleMetrics.compute(s, false)
+		sum.score += mt.score
+		sum.L += mt.L
+		sum.X += 1 if mt.X >= 1 else 0
+		sum.CA += 1 if mt.CA >= 1 else 0
+		sum.hard += 1 if mt.hard else 0
+		sum.hard13 += 1 if mt.hard and mt.score >= GraphGenerator.HARD_MIN_SCORE else 0
+	var nr := maxf(1.0, rooms.size())
+	return {"n": rooms.size(), "graphs": graphs.size(), "pats": pats.size(), "mechs": mechs.size(), "skel": skel.size(),
+			"sols": sols.size(), "score": "%.1f" % (sum.score / nr), "L": "%.1f" % (sum.L / nr), "X": sum.X, "CA": sum.CA,
+			"hard": sum.hard, "hard13": sum.hard13, "npat": "%.1f" % (sum.npat / nr), "rows_max": sum.rows_max,
+			"top_mechs": _top(mechs, 3), "pat_share": _share(pat_count, nr)}
 
 
 ## Те саме для пулу з атомів (data/room_pool.json): граф — послідовність атомів (ланцюжок), патернів немає.

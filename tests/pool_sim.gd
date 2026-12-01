@@ -2,7 +2,7 @@ extends RefCounted
 ## Виконавець абстрактного розв'язку в Sim (generator-p5.md, ітерація 4): бере найкоротший консервативний розв'язок
 ## PuzzleSolver і перекладає кожен крок у ввід Sim. Загальний для всіх кроків, які трапляються в атомах v2: рух героя до
 ## клітинки, поштовх ящика, кидок (приціл добирається перебором), хват і відпускання каната, злам полиці з підкиданням
-## легкого (кермування добирається перебором), ходи ліфта, зірка. Наприкінці обидва йдуть у вихід.
+## легкого (кермування добирається перебором), ходи ліфта, кільце (момент прицілу в стрибку — перебором), зірка. Наприкінці обидва йдуть у вихід.
 ##
 ## Перебір іде відгалуженнями: Sim не копіюється (полиці й двері міняють тайли рівня), тож відгалуження — новий Sim, на
 ## якому повторено журнал вводу (детермінізм, ADR-0002).
@@ -170,6 +170,10 @@ static func _do(run: Run, m: PuzzleModel, pre: PackedInt32Array, st: PackedInt32
 			run.settle(2)
 		PuzzleModel.A_BREAK:
 			var why := break_shelf(run, m, pre, st, dest)
+			if why != "":
+				return why
+		PuzzleModel.A_RING:
+			var why := ring_to(run, m, st, a)
 			if why != "":
 				return why
 		_:
@@ -720,6 +724,88 @@ static func _break_once(run: Run, dest: Vector2i, land: Vector2i, steer: int) ->
 		if broke_at >= 0 and i > broke_at + 30 and h.on_ground and (steer < 0 or (flying and l.on_ground)):
 			break
 	run.settle(20)
+
+
+## Кільце: легкий іде до клітинки, з якої модель б'є батогом (aux), стрибає й у стрибку цілиться батогом у кільце (тримає Y
+## з нахилом стіка до кільця довше за швидкий удар), відпускає — летить під кільце й падає з кермуванням до своєї клітинки
+## після кроку. Коли почати цілитися в стрибку (і чи стрибати взагалі) і як кермувати — перебором на відгалуженнях.
+static func ring_to(run: Run, m: PuzzleModel, st: PackedInt32Array, a: int) -> String:
+	var aux := PuzzleModel.act_aux(a)
+	var land := Vector2i(m.cx[st[Sim.LIGHT]], m.cy[st[Sim.LIGHT]])
+	var from := Vector2i(m.cx[aux], m.cy[aux]) if aux >= 0 else cell_of(run.w.players[Sim.LIGHT])
+	if not walk(run, Sim.LIGHT, from):
+		return "легкий не дійшов до точки батога %s, стоїть у %s" % [from, cell_of(run.w.players[Sim.LIGHT])]
+	var ring := -1
+	var bd := 1 << 30
+	for i in run.w.level.rings.size():
+		var rc: Vector2i = run.w.level.rings[i]
+		var dd := absi(rc.x - from.x) + absi(rc.y - from.y)
+		if dd < bd:
+			bd = dd
+			ring = i
+	if ring < 0:
+		return "у кімнаті немає кільця"
+	var tried := PackedStringArray()
+	for start in RING_AIM_STARTS:
+		for steer in [0, 1, 2]:
+			var f := run.fork()
+			var hit := _ring_once(f, ring, land, start, steer)
+			var got := cell_of(f.w.players[Sim.LIGHT])
+			# Став на самий край полиці (центр тіла ще над сусідньою клітинкою) — теж годиться: далі ходою
+			var edge := got.y == land.y and absi(got.x - land.x) <= 1
+			if hit and f.w.players[Sim.LIGHT].on_ground and (edge or _reaches(m, st, Sim.LIGHT, got, land)):
+				run.w = f.w
+				run.log = f.log
+				if got != land and not walk(run, Sim.LIGHT, land, m, st):
+					return "після кільця легкий не дійшов з %s до %s" % [got, land]
+				return ""
+			tried.append("%d/%d→%s%s" % [start, steer, got, "" if hit else " (промах)"])
+	return "кільце не донесло легкого до %s: %s" % [land, ", ".join(tried)]
+
+
+## Коли (крок стрибка) легкий починає цілитися батогом: -1 — стоячи, без стрибка.
+## Пізній приціл першим: раніший удар тягне легкого під полицю, і він б'ється в її низ.
+const RING_AIM_STARTS: Array[int] = [12, 15, 9, 18, 6, 3, 0, -1]
+
+
+## Один спроба кільця: стрибок (start ≥ 0 — з якого кроку стрибка тримати Y), приціл до кільця WHIP_TAP_STEPS + 2 кроків,
+## удар, політ під кільце, падіння з кермуванням (steer — як у _throw_once). true — батіг влучив у кільце.
+static func _ring_once(run: Run, ring: int, land: Vector2i, start: int, steer: int) -> bool:
+	var w := run.w
+	var l := w.players[Sim.LIGHT]
+	var hold := Sim.WHIP_TAP_STEPS + 2
+	var aimed := 0
+	var t := 0
+	var hit := false
+	while t < 120 and aimed <= hold:
+		var inp := {}
+		if start >= 0:
+			inp["jump"] = t == 0 or (not l.on_ground and l.vy < 0.0)
+		if (start < 0 and t >= 0) or (start >= 0 and t >= start):
+			var rc := w.ring_center(ring)
+			var d := (rc - Vector2(l.x + l.w / 2, l.y + l.h / 2)).normalized()
+			# Останній крок — відпустити Y (удар)
+			if aimed < hold:
+				inp["ability"] = true
+				inp["move_x"] = d.x
+				inp["move_y"] = d.y
+			aimed += 1
+		run.step([IDLE, inp])
+		t += 1
+		if l.ring_pull >= 0:
+			hit = true
+	var tx := (land.x + 0.5) * T
+	var bottom := (land.y + 1) * T
+	for i in 240:
+		if l.ring_pull >= 0:
+			hit = true
+		var dx := tx - (l.x + l.w / 2)
+		var go := not l.pulled() and (steer == 0 or l.vy >= 0.0 or (steer == 1 and l.bottom() < bottom))
+		run.step([IDLE, {"move_x": clampf(dx / 4.0, -1.0, 1.0) if go else 0.0}])
+		if l.on_ground and i > 5 and not l.pulled():
+			break
+	run.settle(10)
+	return hit
 
 
 ## Чи клітинка got того самого регіону, що й want, для героя body у стані моделі st (досяжні одна з одної).

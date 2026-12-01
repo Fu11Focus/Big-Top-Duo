@@ -44,8 +44,9 @@ const KICK_DECAY := 14.0       # як швидко поштовх камери �
 
 func _ready() -> void:
 	pool = RoomPool.load_file()
-	# Пул «граф спершу» (спринт генератора P5) — після основного пулу, seed з префіксом G
+	# Пули «граф спершу» (генератор P5): середній (seed з префіксом G), за ним складний (H) — після основного пулу
 	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_PATH))
+	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_HARD_PATH))
 	for e in pool.errors:
 		push_warning(e)
 	sim = Sim.new(_load_level(room_index))

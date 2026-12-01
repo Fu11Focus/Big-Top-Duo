@@ -23,6 +23,9 @@ const PATH := "res://data/room_pool.json"
 ## Пул генератора «граф спершу» (GraphGenerator, generator-p5.md «Спринт: граф спершу»): той самий формат, у грі — після
 ## кімнат основного пулу. Seed його кімнат показуємо з префіксом (seed_prefix у файлі), щоб не сплутати з основним пулом.
 const GRAPH_PATH := "res://data/room_pool_graph.json"
+## Складні кімнати генератора «граф спершу» (GraphGenerator, складність «hard»): той самий формат, у грі — після пулу G,
+## seed з префіксом «H».
+const GRAPH_HARD_PATH := "res://data/room_pool_graph_hard.json"
 const FORMAT := 1
 
 var gen_version := -1

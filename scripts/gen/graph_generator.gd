@@ -17,6 +17,16 @@ extends RefCounted
 ##   застосовуй там) / той самий ящик, що вже працює на іншій плиті в цьому відсіку (спільний ресурс).
 ## Палітра кімнати вмикає лише частину правил (PALETTE_PERCENT), щоб кімнати різнилися набором прийомів.
 ##
+## Словник v2 (VERSION 2): ще два правила переходу й нове призначення каната. Ліфт і полицю з дошкою в цю розкладку не
+## вписано (generator-p5.md: хід ліфта 4 проти 7 між ярусами; падіння важкого на дошку потребує важкого вгорі).
+## - піраміда (pyramid): плита на полиці h 4 біля стіни ближнього відсіку, легкий дістає її лише з голови важкого, а
+##   потім лазом заввишки 1 над дверима йде за важким;
+## - кільце (ring): місток, але плита на уступі h 4 у дальньому відсіку, куди легкий після спуску з колосників дістає
+##   лише батогом до кільця в стрибку;
+## - канат до зірки: зірка на колосниках за канатом, тож канат веде легкого туди, куди без нього не дістатися.
+## Складність (difficulty, Profile): «medium» — як пул G, «hard» — глибший граф (довший шлях, більше ящиків і замків
+## на два ключі) і приймаємо лише кімнати з балом ≥ HARD_MIN_SCORE і жорсткими умовами метрики (L, X, CA).
+##
 ## Відсік — 9 клітинок завширшки; стіни між відсіками — 1 клітинка (прохід заввишки 2, двері чи глуха); ярус U на 7 вище
 ## за M (жоден стрибок, піраміда чи ящик туди не дістає, лише кидок). Між U і M — плита-стеля завтовшки 1 з отворами
 ## (униз — будь-хто, ящики падають; угору — лише кидком із зони K під отвором).
@@ -25,7 +35,7 @@ extends RefCounted
 ## детермінований, межі пошуку — у станах. Час лише міряємо (stats). VERSION іде у вивід.
 
 ## Версія генератора: міняти, коли змінюється будь-що, що впливає на карту за тим самим seed.
-const VERSION := 1
+const VERSION := 2
 
 ## Ширина відсіку, клітинок (без стін).
 const BAY_W := 9
@@ -52,25 +62,22 @@ const MAX_LETTERS := 4
 const MIN_PATTERNS := 3
 ## Найменше значущих кроків (L метрики) у прийнятій кімнаті: з L ≤ 3 кімнати на плейтестах — «занадто легко» (P4).
 const MIN_L := 4
+## Найбільша висота кімнати, рядків: найдальший зум камери вміщує ≈17 тайлів, вища кімната не влазить у кадр.
+const MAX_ROWS := 17
+## Складна кімната: щонайменше такий бал метрики («Гарматне ядро II» — 13) плюс жорсткі умови PuzzleMetrics (L, X, CA).
+const HARD_MIN_SCORE := 13.0
+## Зсув seed RNG для складних кімнат: щоб «H7» не повторювала план «G7» з першої спроби.
+const HARD_SEED_SALT := 1000003
 
-## Ваги правил переходу між відсіками манежу (відносні, цілі). OPEN — без замка, решта — патерни.
-const W_OPEN := 2
-const W_CRATE_DOOR := 3
-const W_HOLD_UP := 3
-const W_AND := 5
-const W_BRIDGE := 4
-## Ваги правил «ящик на плиті»: тут, скинутий з колосників, з кишені, спільний з іншою плитою цього відсіку.
-const W_C_HERE := 1
-const W_C_DROP := 3
-const W_C_POCKET := 3
-const W_C_SHARED := 6
-const W_C_FAR := 4
+## Ваги правил переходу між відсіками манежу й правил «ящик на плиті» — у Profile (залежать від складності).
 ## Відсоток кімнат-петель: вихід у кишені ліворуч від старту за замком, ключі — праворуч (іти й повертатися).
 const LOOP_PERCENT := 40
 ## Відсоток випадків, коли проміжний відсік на шляху легкого колосниками стає канатом (якщо можна).
 const ROPE_PERCENT := 50
 ## Відсоток випадків, коли новий кидок ставимо в кишеню за дверима від ящика (якщо кишеня вільна).
 const POCKET_THROW_PERCENT := 60
+## Відсоток кімнат, де зірку ставимо на колосниках за канатом (канат веде легкого до зірки, а не лише до кнопки).
+const STAR_ROPE_PERCENT := 50
 ## Палітра кімнати: кожне правило замка й джерела ящика ввімкнене в цій кімнаті з такою ймовірністю (хоч одне з кожної
 ## групи лишається). Так кімнати різняться не лише випадковим вибором на кожному кроці, а й набором прийомів.
 const PALETTE_PERCENT := 60
@@ -80,10 +87,87 @@ const MIRROR_PERCENT := 50
 ## Звіт: зсув значущих кроків по x, з якого рахуємо зміну напряму (повернення назад), клітинок — пів відсіку.
 const REVERSAL_DX := 5
 
-## Спроб на seed і ліміти станів розв'язувача (як у RoomGenerator).
+## Спроб на seed і ліміти станів розв'язувача (як у RoomGenerator) — для середньої складності; складна — у Profile.
 const ATTEMPTS := 20
 const CONS_LIMIT := 40000
 const PERM_LIMIT := 60000
+
+## Піраміда: полиця h 4 біля стіни ближнього відсіку (рядок тайлів полиці, зсуви її клітинок, плита на ній). Легкий сам
+## бере 3, з ящика 4.4 (тож у цьому відсіку ящиків не буває), з голови важкого 4.6. Лаз заввишки 1 у стіні — на рядку
+## ніг на полиці: ним легкий іде за важким, коли той уже пройшов двері.
+const LEDGE_ROW := 10
+const LEDGE_OFFS: Array[int] = [6, 7, 8]
+const LEDGE_PLATE := 7
+## Кільце: полиця h 4 (тонка, на рядку LEDGE_ROW, під нею прохід до правої стіни) біля правої стіни дальнього відсіку,
+## плита на ній, і кільце під самою стелею над першою клітинкою полиці. Легкий висне під кільцем низом тіла на 9 од. вище
+## за полицю і падає на неї без кермування (у Sim кільце в ніші стелі не годиться: дуга батога б'є легкого головою об
+## край ніші). Легкий сам стрибком бере 3, батогом до кільця в стрибку — 4. З колосників кільця не видно (плита-стеля).
+## Отвір у стелі — якнайдалі від полиці. Підлога під полицею вільна (ящик там дав би легкому 4.4 до полиці).
+const RING_LEDGE_OFFS: Array[int] = [7, 8]
+const RING_PLATE := 8
+const RING_OFF := 7
+const RING_ROW := 8
+const RING_HOLE := 3
+## Рядок лазу в стіні над дверима (піраміда): рядок ніг легкого на полиці.
+const GAP_ROW := LEDGE_ROW - 1
+
+
+## Профіль складності: ваги правил, розмір графа й умова прийняття. profile("medium") — як пул G (зі словником v2),
+## profile("hard") — глибший граф: довший шлях, більше ящиків, замки на два ключі частіше, відкриті переходи рідко;
+## приймаємо лише «складні» за метрикою з балом ≥ HARD_MIN_SCORE.
+class Profile:
+	extends RefCounted
+	var name := "medium"
+	var path_min := PATH_MIN
+	var path_max := PATH_MAX
+	var max_crates := MAX_CRATES
+	var min_patterns := MIN_PATTERNS
+	var min_l := MIN_L
+	var attempts := ATTEMPTS
+	var cons_limit := CONS_LIMIT
+	var hard := false
+	## Відсоток: проміжний відсік колосників стає канатом; зірка — за канатом (канат — єдине джерело CA у словнику).
+	var rope_pct := ROPE_PERCENT
+	var star_rope_pct := STAR_ROPE_PERCENT
+	## Ваги правил переходу: [назва, вага] у сталому порядку.
+	var w_pass: Array = []
+	## Ваги джерел ящика.
+	var w_crate: Array = []
+
+
+## Профіль за назвою складності (невідома — «medium»).
+static func profile(difficulty: String) -> Profile:
+	var pr := Profile.new()
+	if difficulty == "hard":
+		pr.name = "hard"
+		pr.path_min = 4
+		pr.path_max = 5
+		pr.max_crates = 3
+		pr.min_patterns = 5
+		pr.min_l = 5
+		pr.attempts = 80
+		pr.cons_limit = 80000
+		pr.hard = true
+		# Жорстка умова CA ≥ 1: у словнику її дає лише канат (злагодженість на відстані), тож канатів більше
+		pr.rope_pct = 90
+		pr.star_rope_pct = 90
+		pr.w_pass = [["open", 1], ["hold_up", 2], ["bridge", 2], ["crate_door", 2], ["and", 6], ["pyramid", 4],
+				["ring", 4]]
+		pr.w_crate = [["here", 1], ["drop", 3], ["pocket", 3], ["far", 4], ["shared", 8]]
+	else:
+		# Словник v2 частіше, схема «замок на два ключі + клапан» рідше: у пулі G вона була в більшості кімнат
+		pr.w_pass = [["open", 2], ["hold_up", 2], ["bridge", 3], ["crate_door", 3], ["and", 3], ["pyramid", 6],
+				["ring", 6]]
+		pr.w_crate = [["here", 2], ["drop", 2], ["pocket", 3], ["far", 3], ["shared", 6]]
+		pr.rope_pct = 60
+	return pr
+
+
+static func _w(list: Array, name: String) -> int:
+	for o: Array in list:
+		if String(o[0]) == name:
+			return int(o[1])
+	return 0
 
 ## Слоти відсіку (зсув від лівої стіни): важка плита біля лівої стіни (двері до кишені), важка плита біля правої стіни й
 ## сходинка між нею та стіною (див. _put_heavy_plate); вихід 2 × 2 біля правої стіни.
@@ -109,6 +193,11 @@ class Bay:
 	var drop := false
 	## Колосники над відсіком — канат замість підлоги (коридор заввишки 1 над канатом, зона T на манежі під ним).
 	var u_rope := false
+	## Особливий відсік: "" | "pyramid" (полиця h 4 біля правої стіни) | "ring" (полиця h 4 і кільце під стелею). У відсіку з
+	## пірамідою не буває ні кидка, ні отворів у стелі (легкий упав би на полицю згори).
+	var special := ""
+	var no_hole := false
+	var no_throw := false
 	## Символи на підлозі манежу й колосників за зсувом (порожній рядок — вільно).
 	var m_slots := PackedStringArray()
 	var u_slots := PackedStringArray()
@@ -122,6 +211,7 @@ class Bay:
 class Plan:
 	extends RefCounted
 	var path_len := 0
+	var prof: Profile = null
 	## Відсіки за індексом колонки + 1 (індекс 0 — кишеня ліворуч від старту, колонка -1).
 	var bays: Array[Bay] = []
 	## Стіни: індекс j — між колонками j-1 і j (j = 0 — між кишенею й стартом). {m: "wall"|"open"|"door", u: "wall"|"open",
@@ -162,22 +252,24 @@ class Plan:
 
 # === Вхід =============================================================================
 
-## Генерує кімнату за seed. opts: attempts (ATTEMPTS), verify (true — дорогі фільтри: дозвільний не коротший і нокаути
-## патернів), check_all (дорогі фільтри для всіх кандидатів — для звіту).
-## Повертає {ok, seed, version, rows, latch, graph, patterns, rules, solution, length, metrics, score, realized, attempt,
-## mirrored, stats}. ok = false — жодна спроба не пройшла фільтрів.
+## Генерує кімнату за seed. opts: difficulty ("medium" | "hard", профіль Profile), attempts (з профілю), verify (true —
+## дорогі фільтри: дозвільний не коротший і нокаути патернів), check_all (дорогі фільтри для всіх кандидатів — для звіту).
+## Повертає {ok, seed, version, difficulty, rows, latch, graph, patterns, rules, solution, length, metrics, score, realized,
+## attempt, mirrored, stats}. ok = false — жодна спроба не пройшла фільтрів.
+## Складна й середня кімнати за тим самим seed різні: seed RNG складної зсунуто (HARD_SEED_SALT).
 static func generate(seed: int, opts: Dictionary = {}) -> Dictionary:
-	var attempts := int(opts.get("attempts", ATTEMPTS))
+	var prof := profile(String(opts.get("difficulty", "medium")))
+	var attempts := int(opts.get("attempts", prof.attempts))
 	var verify := bool(opts.get("verify", true))
 	var check_all := bool(opts.get("check_all", false))
 	var rng := RandomNumberGenerator.new()
-	rng.seed = seed
+	rng.seed = seed + (HARD_SEED_SALT if prof.hard else 0)
 	var t0 := Time.get_ticks_msec()
 	var stats := {"attempts": attempts, "planned": 0, "l0": 0, "solved": 0, "realized": 0, "verified": 0, "checked": 0,
 			"perm_fail": 0, "knock_fail": 0, "limit": 0, "msec": 0, "cons_ms": 0, "verify_ms": 0, "fail_why": []}
 	var cands: Array = []   # [ранг, спроба, план, рядки, розв'язок, метрика, реалізовані, дзеркало, патерни в клітинках]
 	for i in attempts:
-		var plan := compose(rng)
+		var plan := compose(rng, prof)
 		var mirror := rng.randi_range(0, 99) < MIRROR_PERCENT
 		if plan == null:
 			continue
@@ -192,7 +284,7 @@ static func generate(seed: int, opts: Dictionary = {}) -> Dictionary:
 			continue
 		stats.l0 += 1
 		var tc := Time.get_ticks_msec()
-		var s := _solve(rows, PuzzleModel.MODE_CONSERVATIVE, 0, -1, CONS_LIMIT)
+		var s := _solve(rows, PuzzleModel.MODE_CONSERVATIVE, 0, -1, prof.cons_limit)
 		stats.cons_ms += Time.get_ticks_msec() - tc
 		if s.status != PuzzleSolver.STATUS_SOLVED:
 			if s.status == PuzzleSolver.STATUS_LIMIT:
@@ -206,8 +298,11 @@ static func generate(seed: int, opts: Dictionary = {}) -> Dictionary:
 			continue
 		stats.realized += 1
 		var mt := PuzzleMetrics.compute(s, false)
-		if mt.L < MIN_L:
+		if mt.L < prof.min_l:
 			(stats.fail_why as Array).append("L=%d" % mt.L)
+			continue
+		if prof.hard and (not mt.hard or mt.score < HARD_MIN_SCORE):
+			(stats.fail_why as Array).append("hard:%.0f,%s" % [mt.score, ",".join(mt.hard_missing)])
 			continue
 		cands.append([rank_score(mt, real), i, plan, rows, s, mt, real, mirror, pats])
 	cands.sort_custom(func(x: Array, y: Array) -> bool:
@@ -233,7 +328,8 @@ static func generate(seed: int, opts: Dictionary = {}) -> Dictionary:
 			stats.knock_fail += 1
 			(stats.fail_why as Array).append(why)
 	stats.msec = Time.get_ticks_msec() - t0
-	var out := {"ok": not best.is_empty(), "seed": seed, "version": VERSION, "rows": PackedStringArray(), "latch": [],
+	var out := {"ok": not best.is_empty(), "seed": seed, "version": VERSION, "difficulty": prof.name,
+			"rows": PackedStringArray(), "latch": [],
 			"graph": PackedStringArray(), "patterns": [], "rules": PackedStringArray(), "solution": PackedStringArray(),
 			"length": -1, "metrics": null, "score": 0.0, "rank": 0.0, "realized": {}, "attempt": -1, "mirrored": false,
 			"stats": stats}
@@ -266,11 +362,13 @@ static func rank_score(mt: PuzzleMetrics, real: Dictionary) -> float:
 
 ## Будує план: граф залежностей від цілі назад і його розкладку у відсіки. null — правила не вклалися в обмеження
 ## (літери, ящики, кидки) чи патернів замало.
-static func compose(rng: RandomNumberGenerator) -> Plan:
+static func compose(rng: RandomNumberGenerator, prof: Profile = null) -> Plan:
 	var p := Plan.new()
-	p.path_len = rng.randi_range(PATH_MIN, PATH_MAX)
+	p.prof = prof if prof != null else profile("medium")
+	p.path_len = rng.randi_range(p.prof.path_min, p.prof.path_max)
 	p.loop = rng.randi_range(0, 99) < LOOP_PERCENT
-	for group: Array in [["crate_door", "hold_up", "and", "bridge"], ["here", "drop", "pocket", "far", "shared"]]:
+	for group: Array in [["crate_door", "hold_up", "and", "bridge", "pyramid", "ring"],
+			["here", "drop", "pocket", "far", "shared"]]:
 		var kept := 0
 		for r: String in group:
 			if rng.randi_range(0, 99) < PALETTE_PERCENT:
@@ -282,7 +380,7 @@ static func compose(rng: RandomNumberGenerator) -> Plan:
 	for c in range(-1, p.path_len):
 		p.bays.append(Bay.new())
 	for j in p.path_len:
-		p.walls.append({"m": "wall", "u": "wall", "letter": -1, "sill": false})
+		p.walls.append({"m": "wall", "u": "wall", "letter": -1, "sill": false, "gap": -1})
 	p.bay(0).m_used = true
 	var exit_col := -1 if p.loop else p.path_len - 1
 	p.bay(exit_col).m_used = true
@@ -301,7 +399,7 @@ static func compose(rng: RandomNumberGenerator) -> Plan:
 	if p.failed != "":
 		return null
 	_place_spawns(p)
-	if p.failed != "" or p.patterns.size() < MIN_PATTERNS:
+	if p.failed != "" or p.patterns.size() < p.prof.min_patterns:
 		return null
 	return p
 
@@ -327,17 +425,26 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 	# Кидок для цього переходу — у будь-якому відсіку, де обоє бувають до нього: ліворуч (звичайно) чи будь-де (петля)
 	var hi := p.path_len - 1 if c < 0 else c - 1
 	p.need(n, _need_both(p, rng, near))
-	var opts: Array = [["open", W_OPEN], ["hold_up", W_HOLD_UP], ["bridge", W_BRIDGE]]
-	if not no_sill:
-		opts.append_array([["crate_door", W_CRATE_DOOR], ["and", W_AND]])
-	if c < 0:
-		opts.remove_at(0)   # вихід у кишені без замка — не петля
+	var opts: Array = []
+	for o: Array in p.prof.w_pass:
+		var r := String(o[0])
+		if int(o[1]) <= 0:
+			continue
+		if r == "open" and c < 0:
+			continue   # вихід у кишені без замка — не петля
+		if (r == "crate_door" or r == "and") and no_sill:
+			continue
+		if (r == "pyramid" or r == "ring") and not _special_ok(p, r, near, c, no_sill):
+			continue
+		opts.append(o)
 	var rule := _pick(rng, _palette(p, opts)) if p.letters < MAX_LETTERS else "open"
 	var w: Dictionary = p.walls[wall]
 	if rule == "open":
 		w.m = "open"
 		p.rules.append("open")
 		return n
+	if rule == "bridge" or rule == "pyramid" or rule == "ring":
+		w.oneway = true
 	var letter := p.letters
 	p.letters += 1
 	w.m = "door"
@@ -380,37 +487,108 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 			p.need(dn, ln)
 			p.need(ln, _need_descent(p, rng, c, hi))
 			p.patterns.append({"kind": "bridge", "door_col": wall, "letter": letter, "plate": [c, "M", off]})
+		"pyramid":
+			# Полиця h 4 біля правої стіни ближнього відсіку, плита на ній; лаз над дверима — за важким
+			var b := p.bay(near)
+			b.special = "pyramid"
+			b.no_hole = true
+			b.no_throw = true
+			for o in LEDGE_OFFS:
+				b.m_slots[o] = "-"
+			w.gap = GAP_ROW
+			# Ящик крізь ці двері назад не пронести: легкий тримає плиту лише з голови важкого, а той — по той бік
+			w.no_cargo = true
+			var ln := p.node("L з голови H на полиці в %s тисне плиту %s (піраміда)" % [_bay_name(near),
+					LevelData.PLATE_CHARS[letter]])
+			var bn := p.node("H стоїть опорою піраміди в %s" % _bay_name(near))
+			p.need(dn, ln)
+			p.need(ln, bn)
+			p.need(n, p.node("L лазом над дверима йде за H у %s" % _bay_name(c)))
+			p.patterns.append({"kind": "pyramid", "door_col": wall, "letter": letter,
+					"plate": [near, str(GAP_ROW), LEDGE_PLATE]})
+			b.m_slots[LEDGE_PLATE] = "-" + LevelData.PLATE_CHARS[letter]
+		"ring":
+			# Місток, але плита на полиці h 4, куди легкий дістає лише кільцем
+			var b := p.bay(c)
+			b.special = "ring"
+			if b.v == "solid":
+				b.v = "hole"
+				b.hole = RING_HOLE
+			for o in RING_LEDGE_OFFS:
+				b.m_slots[o] = "-"
+			b.m_slots[RING_PLATE] = "-" + LevelData.PLATE_CHARS[letter]
+			var ln := p.node("L на полиці в %s (кільцем) тисне плиту %s" % [_bay_name(c), LevelData.PLATE_CHARS[letter]])
+			p.need(dn, ln)
+			p.need(ln, _need_descent(p, rng, c, hi))
+			p.patterns.append({"kind": "ring", "door_col": wall, "letter": letter,
+					"plate": [c, str(GAP_ROW), RING_PLATE]})
 	return n
+
+
+## Чи можна в переході near → c поставити особливий відсік rule (pyramid, ring). Лише звичайний перехід праворуч у
+## кімнаті без петлі (назад крізь ці двері не пройти) і без вимоги пропускати ящик. Піраміда: ближній відсік без отвору
+## в стелі, кидка й предметів біля правої стіни (там полиця). Кільце: дальній відсік без каната й скидання, отвір у стелі
+## далеко від полиці, біля правої стіни вільно.
+static func _special_ok(p: Plan, rule: String, near: int, c: int, no_sill: bool) -> bool:
+	# Двері піраміди й кільця тримає легкий, що лишився по той бік: назад крізь них не пройти, тож у петлі їм не місце
+	if c <= 0 or near < 0 or no_sill or p.loop:
+		return false
+	var bn := p.bay(near)
+	var bc := p.bay(c)
+	match rule:
+		"pyramid":
+			if bn.special != "" or bn.v != "solid" or bn.drop or bn.u_rope:
+				return false
+			for o in LEDGE_OFFS:
+				if bn.m_slots[o] != "":
+					return false
+			return true
+		"ring":
+			if bc.special != "" or bc.u_rope or bc.drop:
+				return false
+			if bc.v != "solid" and bc.hole + 1 >= RING_OFF:
+				return false
+			for o in RING_LEDGE_OFFS:
+				if bc.m_slots[o] != "":
+					return false
+			return true
+	return false
 
 
 ## «L спускається в M[c] з колосників»: отвір у стелі над M[c], а на колосники L потрапляє кидком у відсіку з колонкою
 ## ≤ hi (обоє бувають там до переходу в M[c]). Повертає вузол.
 static func _need_descent(p: Plan, rng: RandomNumberGenerator, c: int, hi: int) -> int:
 	var b := p.bay(c)
+	if b.no_hole:
+		p.failed = "спуск: у відсіку піраміда"
+		return -1
 	if b.v == "solid":
 		b.v = "hole"
 		b.hole = HOLE_OFFSETS[rng.randi_range(0, HOLE_OFFSETS.size() - 1)]
 	var n := p.node("L спускається отвором у %s" % _bay_name(c))
-	p.need(n, _need_light_u(p, rng, c, hi))
+	p.need(n, _need_light_u(p, rng, c, hi, "descent"))
 	return n
 
 
 ## «L на колосниках над M[col]»: кидок у відсіку манежу з колонкою з [0, hi] (обоє там бувають до цього переходу) чи в
 ## кишені. Відкриває колосники від кидка до col (дорогою може стати канат). Повертає вузол.
-static func _need_light_u(p: Plan, rng: RandomNumberGenerator, col: int, hi: int) -> int:
+static func _need_light_u(p: Plan, rng: RandomNumberGenerator, col: int, hi: int, purpose := "plate",
+		force_rope := false) -> int:
 	var k := -2
+	var lo := _oneway_lo(p, hi)
 	for t in p.throws:
-		if t <= hi and (t >= 0 or p.pocket == "throw"):
+		if t <= hi and t >= lo and (t >= 0 or p.pocket == "throw"):
 			k = t
 			break
 	if k == -2:
 		if p.throws.size() >= MAX_THROWS:
 			p.failed = "кидків забагато"
 			return -1
-		var can_pocket := p.pocket == "" and p.letters < MAX_LETTERS and p.crates.size() < MAX_CRATES
+		var can_pocket := p.pocket == "" and p.letters < MAX_LETTERS and p.crates.size() < p.prof.max_crates and lo <= 0
 		var cols: Array[int] = []
-		for c in range(0, maxi(0, hi) + 1):
-			if not p.bay(c).drop and not p.bay(c).u_rope:
+		for c in range(maxi(0, lo), maxi(0, hi) + 1):
+			# Кидок у відсіку з кільцем закинув би легкого просто на полицю
+			if not p.bay(c).drop and not p.bay(c).u_rope and not p.bay(c).no_throw and p.bay(c).special != "ring":
 				cols.append(c)
 		if can_pocket and rng.randi_range(0, 99) < POCKET_THROW_PERCENT:
 			k = -1
@@ -425,7 +603,7 @@ static func _need_light_u(p: Plan, rng: RandomNumberGenerator, col: int, hi: int
 		_make_throw(p, rng, k)
 		if p.failed != "":
 			return -1
-	var rope := _open_u(p, rng, k, col, hi)
+	var rope := _open_u(p, rng, k, col, hi, force_rope, purpose)
 	var base: int = p.light_node.get(k, -1)
 	if rope < 0:
 		return base
@@ -435,13 +613,23 @@ static func _need_light_u(p: Plan, rng: RandomNumberGenerator, col: int, hi: int
 	return n
 
 
+## Найлівіший відсік, куди обоє ще можуть повернутися, коли вже пройшли до колонки hi: за односторонніми дверима
+## (піраміда, кільце, місток — плиту тримає легкий по той бік, і назад удвох не пройти) повернення немає.
+static func _oneway_lo(p: Plan, hi: int) -> int:
+	var lo := -1
+	for j in range(1, mini(hi, p.path_len - 1) + 1):
+		if bool((p.walls[j] as Dictionary).get("oneway", false)):
+			lo = j
+	return lo
+
+
 ## Кидок у колонці k: отвір у стелі, зона K під ним, колосники над k. Кидок у кишені — двері від ящика на плиті біля лівої
 ## стіни старту.
 static func _make_throw(p: Plan, rng: RandomNumberGenerator, k: int) -> void:
 	var b := p.bay(k)
 	if b.v == "throw":
 		return
-	if b.drop or b.u_rope:
+	if b.drop or b.u_rope or b.no_throw:
 		p.failed = "кидок: відсік зайнятий"
 		return
 	if b.v == "solid":
@@ -483,15 +671,16 @@ static func _make_throw(p: Plan, rng: RandomNumberGenerator, k: int) -> void:
 ## Колосники від колонки a до b: відсіки U задіяні, стіни між ними відчинені (прохід заввишки 2). Проміжний відсік, ще не
 ## задіяний на колосниках, може стати канатом (легкий іде ним, поки важкий тримає X у зоні T на манежі під ним) — якщо
 ## обоє бувають у ньому до цього переходу (колонка ≤ hi). Повертає вузол «H тримає канат» чи -1.
-static func _open_u(p: Plan, rng: RandomNumberGenerator, a: int, b: int, hi: int) -> int:
+static func _open_u(p: Plan, rng: RandomNumberGenerator, a: int, b: int, hi: int, force_rope := false,
+		purpose := "") -> int:
 	var lo := mini(a, b)
 	var top := maxi(a, b)
 	var rope_node := -1
 	for c in range(lo + 1, top):
 		var bay := p.bay(c)
-		if p.ropes > 0 or bay.u_used or bay.v != "solid" or c > hi or c < 0:
+		if p.ropes > 0 or bay.u_used or bay.v != "solid" or c > hi or c < 0 or bay.no_hole or bay.special != "":
 			continue
-		if rng.randi_range(0, 99) >= ROPE_PERCENT:
+		if rng.randi_range(0, 99) >= (100 if force_rope else p.prof.rope_pct):
 			continue
 		var zone := -1
 		for o in [3, 2, 4]:
@@ -507,7 +696,7 @@ static func _open_u(p: Plan, rng: RandomNumberGenerator, a: int, b: int, hi: int
 		var tn := p.node("H тримає канат у зоні T (%s), L іде канатом над ним" % _bay_name(c))
 		p.need(tn, _need_both(p, rng, c))
 		p.rules.append("rope")
-		p.patterns.append({"kind": "rope", "col": c})
+		p.patterns.append({"kind": "rope", "col": c, "purpose": purpose})
 		rope_node = tn
 	for c in range(lo, top + 1):
 		p.bay(c).u_used = true
@@ -527,15 +716,20 @@ static func _need_crate(p: Plan, rng: RandomNumberGenerator, col: int, q: int, s
 			break
 	var opts: Array = []
 	if shared >= 0:
-		opts.append(["shared", W_C_SHARED])
-	if p.crates.size() < MAX_CRATES:
-		opts.append(["here", W_C_HERE])
-		if p.bay(col).v != "throw" and not p.bay(col).u_rope:
-			opts.append(["drop", W_C_DROP])
+		opts.append(["shared", 0])
+	var wc := p.prof.w_crate
+	if shared >= 0:
+		opts[0][1] = _w(wc, "shared")
+	if p.crates.size() < p.prof.max_crates:
+		var bc := p.bay(col)
+		if p.bay(col).special != "pyramid":
+			opts.append(["here", _w(wc, "here")])
+		if bc.v != "throw" and not bc.u_rope and not bc.no_hole and bc.special == "":
+			opts.append(["drop", _w(wc, "drop")])
 		if col == 0 and p.pocket == "" and p.letters < MAX_LETTERS:
-			opts.append(["pocket", W_C_POCKET])
+			opts.append(["pocket", _w(wc, "pocket")])
 		if side == "left" and col + 1 < p.path_len:
-			opts.append(["far", W_C_FAR])
+			opts.append(["far", _w(wc, "far")])
 	if opts.is_empty():
 		p.failed = "ящиків забагато"
 		return -1
@@ -548,10 +742,10 @@ static func _need_crate(p: Plan, rng: RandomNumberGenerator, col: int, q: int, s
 		var ok := true
 		for wj in range(col + 1, j + 1):
 			var wd: Dictionary = p.walls[wj]
-			if String(wd.m) == "wall" or bool(wd.sill):
+			if String(wd.m) == "wall" or bool(wd.sill) or bool(wd.get("no_cargo", false)):
 				ok = false
 		var off := _free_m(p, j, [4, 3, 5, 2, 6])
-		if ok and off >= 0:
+		if ok and off >= 0 and p.bay(j).special == "":
 			p.rules.append("crate_far")
 			p.bay(j).m_slots[off] = "O"
 			var cn := p.node("H приносить ящик %d з %s назад у %s" % [p.crates.size(), _bay_name(j), _bay_name(col)])
@@ -601,7 +795,7 @@ static func _need_crate(p: Plan, rng: RandomNumberGenerator, col: int, q: int, s
 				return pn
 			b.u_slots[off] = "O"
 			var cn := p.node("L зіштовхує ящик %d з колосників в отвір над %s" % [p.crates.size(), _bay_name(col)])
-			p.need(cn, _need_light_u(p, rng, col, maxi(col, 0) if not p.loop else p.path_len - 1))
+			p.need(cn, _need_light_u(p, rng, col, maxi(col, 0) if not p.loop else p.path_len - 1, "crate"))
 			p.crates.append({"id": p.crates.size(), "home": col, "tier": "U", "col": col, "off": off, "node": cn,
 					"plates": [[col, q]]})
 			p.need(pn, cn)
@@ -650,6 +844,13 @@ static func _place_star(p: Plan, rng: RandomNumberGenerator) -> int:
 		p.bay(sc).m_slots[off] = "*"
 		return p.node("зірка в M%d" % sc)
 	var t0: int = p.throws[0] if p.throws.size() > 0 else 0
+	# Канат до зірки: зірка на ще не задіяних колосниках за проміжним відсіком-канатом (якщо такий відсік є)
+	if p.ropes == 0 and p.throws.size() > 0 and rng.randi_range(0, 99) < p.prof.star_rope_pct:
+		var n_rope := _star_beyond_rope(p, rng)
+		if n_rope >= 0:
+			return n_rope
+		if p.failed != "":
+			return -1
 	var far := cols[0]
 	for c in cols:
 		if absi(c - t0) > absi(far - t0) or (absi(c - t0) == absi(far - t0) and rng.randi_range(0, 1) == 0):
@@ -667,6 +868,51 @@ static func _place_star(p: Plan, rng: RandomNumberGenerator) -> int:
 	var n := p.node("зірка на колосниках над %s" % _bay_name(far))
 	if p.light_node.has(t0):
 		p.need(n, p.light_node[t0])
+	return n
+
+
+## Зірка за канатом: для кожного кидка t найдальший від нього відсік, над яким колосники ще не задіяні, і між ними — відсік-канат m
+## (колосники не задіяні, стеля суцільна). Важкий тримає канат на манежі під m, поки легкий на колосниках від кидка t, тож
+## між t і m не має бути односторонніх дверей (_oneway_lo). -1 — такого немає.
+static func _star_beyond_rope(p: Plan, rng: RandomNumberGenerator) -> int:
+	var hi := _last_col(p)
+	var best := -2
+	var best_t := -2
+	for t in p.throws:
+		for c in range(0, hi + 1):
+			var b := p.bay(c)
+			if b.u_used or absi(c - t) < 2 or not b.m_used:
+				continue
+			# Перший придатний проміжний відсік (його й обере _open_u)
+			var m := -2
+			for x in range(mini(c, t) + 1, maxi(c, t)):
+				var mb := p.bay(x)
+				if not mb.u_used and mb.v == "solid" and not mb.no_hole and mb.special == "" and mb.m_used and x >= 0:
+					m = x
+					break
+			if m == -2 or _oneway_lo(p, m) > t or (t < 0 and p.pocket != "throw"):
+				continue
+			if best == -2 or absi(c - t) > absi(best - best_t):
+				best = c
+				best_t = t
+	if best == -2:
+		return -1
+	var rope := _open_u(p, rng, best_t, best, hi, true, "star")
+	if rope < 0:
+		return -1
+	var b := p.bay(best)
+	var off := -1
+	for o in [1, 7, 2, 6, 0, 8]:
+		if b.u_slots[o] == "" and not _over_hole(b, o):
+			off = o
+			break
+	if off < 0:
+		p.failed = "зірка: немає місця на колосниках"
+		return -1
+	b.u_slots[off] = "*"
+	var n := p.node("зірка на колосниках над %s (за канатом)" % _bay_name(best))
+	p.need(n, p.light_node[best_t])
+	p.need(n, rope)
 	return n
 
 
@@ -795,14 +1041,15 @@ static func render(p: Plan) -> PackedStringArray:
 		if b.v != "solid" and b.u_used and not b.u_rope:
 			for y in SLAB_ROWS:
 				_box(g, x0 + b.hole, y, x0 + b.hole + 1, y, ".")
+		_render_special(g, b, x0)
 		for o in BAY_W:
 			var ch := b.m_slots[o]
 			if ch == "E":
 				_put(g, x0 + o, M_FEET - 1, "E")
 				_put(g, x0 + o, M_FEET, "E")
-			elif ch != "":
+			elif ch != "" and not ch.begins_with("-"):
 				_put(g, x0 + o, M_FEET, ch)
-			if b.u_slots[o] != "":
+			if b.u_slots[o] != "" and not b.u_slots[o].begins_with("-"):
 				_put(g, x0 + o, U_FEET, b.u_slots[o])
 		# Стіна ліворуч від відсіку (між c-1 і c)
 		if c > c0:
@@ -814,11 +1061,25 @@ static func render(p: Plan) -> PackedStringArray:
 				"door":
 					var lift := 1 if bool(wd.sill) else 0
 					_box(g, xw, M_FEET - 1 - lift, xw, M_FEET - lift, LevelData.DOOR_CHARS[int(wd.letter)])
+			if int(wd.get("gap", -1)) >= 0:
+				_put(g, xw, int(wd.gap), ".")
 			var prev := p.bay(c - 1)
 			if String(wd.u) == "open" and b.u_used and prev.u_used:
 				var corridor := b.u_rope or prev.u_rope
 				_box(g, xw, U_FEET if corridor else U_FEET - 1, xw, U_FEET, ".")
 	return PackedStringArray(g)
+
+
+## Особливі відсіки: полиця піраміди з плитою, уступ з плитою й кільце (плита — у m_slots як «-літера»).
+static func _render_special(g: Array[String], b: Bay, x0: int) -> void:
+	match b.special:
+		"pyramid":
+			_box(g, x0 + LEDGE_OFFS[0], LEDGE_ROW, x0 + LEDGE_OFFS[-1], LEDGE_ROW, "#")
+			_put(g, x0 + LEDGE_PLATE, LEDGE_ROW - 1, b.m_slots[LEDGE_PLATE].substr(1))
+		"ring":
+			_box(g, x0 + RING_LEDGE_OFFS[0], LEDGE_ROW, x0 + RING_LEDGE_OFFS[-1], LEDGE_ROW, "#")
+			_put(g, x0 + RING_PLATE, LEDGE_ROW - 1, b.m_slots[RING_PLATE].substr(1))
+			_put(g, x0 + RING_OFF, RING_ROW, LevelData.RING_CHAR)
 
 
 ## Дзеркало карти по горизонталі (вихід ліворуч): логіка та сама, малюнок інший.
@@ -886,8 +1147,10 @@ static func mirror_patterns(pats: Array, w: int) -> Array:
 	return out
 
 
+## Клітинка карти: tier «U» — рядок ніг на колосниках, «M» — на манежі, число — сам рядок (полиця, уступ).
 static func _cell(p: Plan, col: int, tier: String, off: int) -> Vector2i:
-	return Vector2i(bay_x(p, col) + off, U_FEET if tier == "U" else M_FEET)
+	var y := U_FEET if tier == "U" else (M_FEET if tier == "M" else int(tier))
+	return Vector2i(bay_x(p, col) + off, y)
 
 
 ## Граф залежностей словами: «вузол ← потрібні вузли», від цілі вглиб.
@@ -942,6 +1205,13 @@ static func realized(s: PuzzleSolver, pats: Array) -> Dictionary:
 				ok = _cross_with(m, path, int(pat.door_x), [[pat.plate, "light"]], helps, "L>H")
 			"and_lock":
 				ok = _cross_with(m, path, int(pat.door_x), [[pat.plate, "light"], [pat.heavy, "crate"]], helps, "L>H")
+			"pyramid":
+				ok = (_has_action(path, PuzzleModel.A_PYRAMID) or _has_action(path, PuzzleModel.A_BUMP)) and \
+						_cross_with(m, path, int(pat.door_x), [[pat.plate, "light"]], helps, "L>H")
+			"ring":
+				ok = _has_action(path, PuzzleModel.A_RING) and \
+						_cross_with(m, path, int(pat.door_x), [[pat.plate, "light"]], helps, "L>H")
+
 			"shared_crate":
 				var cells: Array = pat.plates
 				for ci in crate_cells.size():
@@ -1073,20 +1343,17 @@ static func verify_room(rows: PackedStringArray, s: PuzzleSolver, pats: Array) -
 ## Нокаути патернів: [{what, rows, ban}] — без чого кімната має стати нерозв'язною.
 static func knockouts(rows: PackedStringArray, pats: Array) -> Array:
 	var out: Array = []
-	var has_throw := false
-	var has_rope := false
+	var kinds := {}
 	var doors: Array[int] = []
 	for pat: Dictionary in pats:
-		if String(pat.kind) == "throw":
-			has_throw = true
-		if String(pat.kind) == "rope":
-			has_rope = true
+		kinds[String(pat.kind)] = true
 		if pat.has("letter") and not doors.has(int(pat.letter)):
 			doors.append(int(pat.letter))
-	if has_throw:
-		out.append({"what": "throw", "rows": rows, "ban": PuzzleModel.BAN_THROW})
-	if has_rope:
-		out.append({"what": "rope", "rows": rows, "ban": PuzzleModel.BAN_GRIP})
+	# Ключова дія кожної цеглинки: без неї кімната нерозв'язна (порядок сталий)
+	for kb: Array in [["throw", PuzzleModel.BAN_THROW], ["rope", PuzzleModel.BAN_GRIP],
+			["pyramid", PuzzleModel.BAN_PYRAMID | PuzzleModel.BAN_BUMP], ["ring", PuzzleModel.BAN_RING]]:
+		if kinds.has(String(kb[0])):
+			out.append({"what": String(kb[0]), "rows": rows, "ban": int(kb[1])})
 	if "".join(rows).contains("O"):
 		var no_crates := PackedStringArray()
 		for line in rows:
