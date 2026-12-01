@@ -76,7 +76,7 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 - `GenAtoms` (`atoms.gd`): бібліотека 7 атомів на 17 варіантів (rope, lift, shelf, heavy_plate, throw, pyramid, ring), `VERSION` = 2, шов `join`.
 - `RoomGenerator` (`room_generator.gd`): композитор `generate(seed, target)`; готові кімнати йдуть у пул (ADR-0011).
 - `GraphGenerator` (`graph_generator.gd`): генератор «граф спершу» (ADR-0012): граф залежностей від цілі назад, патерни, розкладка у 2 яруси, перевірка патернів і нокаутів. Основний шлях генерації.
-- `RoomPool` (`scripts/room_pool.gd`): кімнати з пулів у грі. Дані: `data/room_pool.json` (атомний, «Шоу №seed»), `data/room_pool_graph.json` (графовий, «Шоу №G…»). Збірка: `tools/build_pool.gd` (прапорець `--sim`), `tools/build_graph_pool.gd`. Виконавець розв'язку в Sim: `tests/pool_sim.gd`; тести `tests/test_graph_generator.gd`, `tests/test_room_pool.gd`.
+- `RoomPool` (`scripts/room_pool.gd`): кімнати з пулів у грі. Дані: `data/room_pool.json` (атомний, «Шоу №seed»), `data/room_pool_graph.json` (графовий, середній, «Шоу №G…») і `data/room_pool_graph_hard.json` (графовий, складний, пул H). Збірка: `tools/build_pool.gd` (прапорець `--sim`), `tools/build_graph_pool.gd`. Виконавець розв'язку в Sim: `tests/pool_sim.gd`; тести `tests/test_graph_generator.gd`, `tests/test_room_pool.gd`.
 - `tools/gen_report.gd`: важкі прогони (розв'язки, доведення «не коротше», обходи); окремо від `tools/test.sh`.
 - Тести: `tests/test_puzzle_solver.gd`, `tests/test_solver_lift.gd`; фікстури обходів — `tests/solver_fixtures.gd`; `tests/test_gen_atoms.gd`, `tests/test_generator.gd`, хелпери Sim — `tests/sim_drive.gd`.
 
