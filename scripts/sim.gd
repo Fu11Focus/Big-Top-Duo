@@ -135,6 +135,14 @@ const WHIP_ASSIST_COS := 0.707     # автонаведення: кільце в
                                    # притягує удар до свого центру
 const WHIP_PULL_TIME := 0.4        # за скільки секунд легкий долітає від батога до кільця
 const WHIP_MAX_STEP_X := 8.0       # найбільший горизонтальний зсув за крок польоту до кільця (наздоганяє після стіни)
+## Зависання з батогом: легкий цілиться в повітрі — на мить «зависає», як акробат, щоб встигнути
+## прицілитися (з геймпада A і Y під тим самим пальцем). Зависання — пауза дуги, а не планер: швидкість
+## падіння обмежена, вбік гасне, підйом не підсилюється, а коли зависання скінчилося, легкий падає з тією
+## швидкістю, з якою почав зависати. Тож ні висоти, ні дальності воно не додає (tests/test_whip_hang.gd).
+const WHIP_AIM_FALL_MAX := 40.0    # найбільша швидкість падіння під час зависання, од./с (2.5 тайла/с; звичайно до 380)
+const WHIP_AIM_HANG_MAX := 45      # скільки кроків (0.75 с) можна висіти за один політ; запас поновлюється
+                                   # на опорі й коли батіг зачепив кільце. Тримаєш Y довше — далі звичайне падіння
+const WHIP_AIM_AIR_DRAG := 1800.0  # як швидко гасне рух убік під час зависання, од./с²: з бігу ≈0.06 с
 
 ## Ривок у повітрі (RB, лише легкий, design/abilities.md): різкий ривок строго вбік. На підйомі чи
 ## в верхній точці — без гравітації (зависає на висоті). Якщо легкий уже падає, ривок падіння не гасить:
@@ -257,6 +265,9 @@ class Player extends Body:
 	var whip_hold := 0           # скільки кроків тримає Y (коротко — швидкий удар уперед)
 	var whip_fire := false       # відпустив Y у цьому кроці: батіг б'є (обробляється після вводу всіх)
 	var whip_cd := 0.0           # скільки ще чекати до наступного удару батогом
+	var whip_hang_left := WHIP_AIM_HANG_MAX # скільки кроків зависання з батогом лишилося в цьому польоті
+	var whip_hanging := false    # зараз висить, цілячись батогом у повітрі
+	var whip_hang_vy := 0.0      # з якою швидкістю падав, коли почав висіти (повертається після зависання)
 	var firm := false            # на початку кроку мав опору для стрибка: земля або напарник, що сам стоїть
 	var prev_dash := false
 	var dash_ready := true       # ривок доступний: відновлюється на опорі, витрачається в повітрі
@@ -284,7 +295,8 @@ class Player extends Body:
 				seesaw_flight, seesaw_jump_from, seesaw_jump_tick, seesaw_launch_tick,
 				seesaw_launch_y, seesaw_timed_rise, seesaw_memory, seesaw_chain, seesaw_bonus_ready,
 				seesaw_launch_from,
-				prev_ability, whip_cd, whip_aiming, whip_aim, whip_hold, moved_x,
+				prev_ability, whip_cd, whip_aiming, whip_aim, whip_hold, whip_hang_left, whip_hanging,
+				whip_hang_vy, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
 				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate, ring_pull,
 				grip_rope, on_rope, lift_stand, lift_air]
@@ -463,6 +475,7 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 	p.whip_cd = maxf(0.0, p.whip_cd - STEP)
 	if p.body == LIGHT:
 		_whip_aim_input(p, inp, ability)
+		_whip_hang_update(p)
 	if _dash_update(p, inp):
 		return
 
@@ -500,8 +513,11 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 		p.vy += float(b.gravity) * STEP
 		return
 
-	# Горизонталь. Запущений ударом пузом летить за інерцією й лише трохи підрулює.
-	if p.launched:
+	# Горизонталь. Висить із батогом — рух убік швидко гасне (зависає на місці).
+	# Запущений ударом пузом летить за інерцією й лише трохи підрулює.
+	if p.whip_hanging:
+		p.vx = move_toward(p.vx, 0.0, WHIP_AIM_AIR_DRAG * STEP)
+	elif p.launched:
 		var limit := maxf(BUMP_VX, absf(p.vx))
 		p.vx = clampf(p.vx + move * BUMP_STEER * STEP, -limit, limit)
 	elif move != 0.0:
@@ -563,6 +579,8 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 		p.vy *= JUMP_CUT
 
 	p.vy = minf(p.vy + _air_gravity(b, p.vy, jump) * STEP, b.max_fall)
+	if p.whip_hanging: # висить із батогом: падає повільно, підйом іде як звичайно
+		p.vy = minf(p.vy, WHIP_AIM_FALL_MAX)
 
 
 ## Гравітація героя за крок: швидше вниз, повільніше біля верхньої точки (якщо тримаєш стрибок).
@@ -773,6 +791,26 @@ func _whip_aim_input(p: Player, inp: Dictionary, ability: bool) -> void:
 		_whip_steer(p, inp)
 
 
+## Зависання з батогом (WHIP_AIM_FALL_MAX): цілиться в повітрі й ще має запас — висить. Запас
+## (WHIP_AIM_HANG_MAX кроків) спільний на весь політ, поновлюється на опорі (і в _start_ring_pull).
+## Зависання скінчилося в повітрі (відпустив Y, вичерпав запас) — повертаємо швидкість падіння, з якою
+## почав висіти: це пауза дуги, тож зависання не додає ні дальності, ні висоти (лише втрачає їх).
+func _whip_hang_update(p: Player) -> void:
+	if p.on_ground:
+		p.whip_hang_left = WHIP_AIM_HANG_MAX
+	if p.held_by != -1 or p.pulled():
+		p.whip_hanging = false # у руках важкого чи летить до кільця: швидкість задають вони
+		return
+	var hang := p.whip_aiming and not p.on_ground and p.whip_hang_left > 0
+	if hang:
+		if not p.whip_hanging:
+			p.whip_hang_vy = maxf(p.vy, 0.0)
+		p.whip_hang_left -= 1
+	elif p.whip_hanging and not p.on_ground:
+		p.vy = maxf(p.vy, p.whip_hang_vy)
+	p.whip_hanging = hang
+
+
 ## Стік задає напрям прицілу прямо (плавно, будь-який кут), клавіші й хрестовина повертають його
 ## до натиснутого напрямку. Легкий дивиться в бік прицілу.
 func _whip_steer(p: Player, inp: Dictionary) -> void:
@@ -811,10 +849,11 @@ func _whip(p: Player) -> void:
 	if p.whip_cd > 0.0:
 		return
 	p.whip_cd = WHIP_COOLDOWN
-	var dir := _whip_assist(p, _whip_raw_dir(p))
+	var aim := _whip_assist(p, _whip_raw_dir(p))
+	var dir: Vector2 = aim.dir
 	if dir.x != 0.0:
 		p.facing = 1 if dir.x > 0.0 else -1
-	var from := _whip_origin(p, dir)
+	var from: Vector2 = aim.from
 	var hit := _whip_trace(p, from, dir)
 	var ring: int = hit.ring
 	events.append({"type": "whip", "id": p.id, "hit": ring != -1, "ring": ring, "from": from, "to": hit.to,
@@ -828,11 +867,10 @@ func _whip(p: Player) -> void:
 func whip_preview(p: Player) -> Dictionary:
 	if not p.whip_aiming or p.whip_hold < WHIP_TAP_STEPS:
 		return {}
-	var dir := _whip_assist(p, p.whip_aim)
-	var from := _whip_origin(p, dir)
-	var hit := _whip_trace(p, from, dir)
-	hit.from = from
-	hit.dir = dir
+	var aim := _whip_assist(p, p.whip_aim)
+	var hit := _whip_trace(p, aim.from, aim.dir)
+	hit.from = aim.from
+	hit.dir = aim.dir
 	return hit
 
 
@@ -855,14 +893,14 @@ func _whip_raw_dir(p: Player) -> Vector2:
 ## Автонаведення: серед кілець у межах ±45° від прицілу, до яких лінія від легкого дістає
 ## без перешкод, бере найближче до прицілу за кутом і б'є в його центр. Кільця перебираємо
 ## у сталому порядку (level.rings), тож рівний кут вирішується однаково.
-func _whip_assist(p: Player, aim: Vector2) -> Vector2:
+## Повертає {dir, from}: напрям удару й точку, з якої його перевірено (удар і приціл б'ють саме звідти).
+func _whip_assist(p: Player, aim: Vector2) -> Dictionary:
 	var center := Vector2(p.x + p.w / 2, p.y + p.h / 2)
-	var best := aim
+	var best := {"dir": aim, "from": _whip_origin(p, aim)}
 	var best_dot := WHIP_ASSIST_COS
 	for r in level.rings.size():
 		var rc := ring_center(r)
-		# Рука — з того боку, де кільце; лінія від руки до центру кільця
-		var rfrom := _whip_origin(p, rc - center)
+		var rfrom := _whip_origin_to(p, rc)
 		var rd := rc - rfrom
 		if rd.length() < 0.001:
 			continue
@@ -871,9 +909,19 @@ func _whip_assist(p: Player, aim: Vector2) -> Vector2:
 		if rdot < best_dot:
 			continue
 		if _whip_trace(p, rfrom, rdir).ring == r:
-			best = rdir
+			best = {"dir": rdir, "from": rfrom}
 			best_dot = rdot
 	return best
+
+
+## Рука для удару в точку tgt: з того боку, де ціль. Ціль над чи під тілом (у межах його ширини) —
+## з центру: інакше лінія від бічної руки пішла б у протилежний бік, а удар, рахуючи руку за цим
+## напрямком, вийшов би з другої руки й пройшов повз ціль (кільце майже над головою).
+func _whip_origin_to(p: Player, tgt: Vector2) -> Vector2:
+	var cx := p.x + p.w / 2
+	if absf(tgt.x - cx) <= p.w / 2:
+		return Vector2(cx, p.y + p.h / 2)
+	return _whip_origin(p, tgt - Vector2(cx, p.y + p.h / 2))
 
 
 ## Лінія батога від from у напрямку dir: до стіни чи на всю дальність. Дальність рахуємо від центру
@@ -919,6 +967,8 @@ func ring_hang_point(p: Player, r: int) -> Vector2:
 ## там на мить зависає (швидкість гаситься) і далі падає сам, кермуючи в повітрі.
 func _start_ring_pull(p: Player, r: int) -> void:
 	p.ring_pull = r
+	p.whip_hang_left = WHIP_AIM_HANG_MAX # від кільця — новий політ: можна знову зависнути й цілитися далі
+	p.whip_hanging = false
 	_launch_pull(p, ring_hang_point(p, r), float(body_of(p).gravity))
 	p.dash_left = 0
 
@@ -2485,6 +2535,8 @@ func _check_fall(p: Player) -> void:
 		players[p.held_by].aiming = false
 		p.held_by = -1
 	p.whip_aiming = false
+	p.whip_hanging = false
+	p.whip_hang_left = WHIP_AIM_HANG_MAX
 	if p.aiming:
 		p.aiming = false
 		var q := _held_by_player(p)

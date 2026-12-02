@@ -17,13 +17,21 @@ extends RefCounted
 ##   застосовуй там) / той самий ящик, що вже працює на іншій плиті в цьому відсіку (спільний ресурс).
 ## Палітра кімнати вмикає лише частину правил (PALETTE_PERCENT), щоб кімнати різнилися набором прийомів.
 ##
-## Словник v2 (VERSION 2): ще два правила переходу й нове призначення каната. Ліфт і полицю з дошкою в цю розкладку не
-## вписано (generator-p5.md: хід ліфта 4 проти 7 між ярусами; падіння важкого на дошку потребує важкого вгорі).
+## Словник v2 (VERSION 2): ще два правила переходу й нове призначення каната.
 ## - піраміда (pyramid): плита на полиці h 4 біля стіни ближнього відсіку, легкий дістає її лише з голови важкого, а
 ##   потім лазом заввишки 1 над дверима йде за важким;
 ## - кільце (ring): місток, але плита на уступі h 4 у дальньому відсіку, куди легкий після спуску з колосників дістає
 ##   лише батогом до кільця в стрибку;
 ## - канат до зірки: зірка на колосниках за канатом, тож канат веде легкого туди, куди без нього не дістатися.
+## Підвал (VERSION 3): під манежем з'являються рядки, лише якщо в кімнаті є цеглинка, якій вони потрібні:
+## - ліфт-противага (lift): перехід M[c-1] → M[c] лише прорізом на висоті h4 у стіні; туди важкого піднімає платформа u,
+##   коли на противазі v легкий разом з ящиком (1 + 2 > 2), ящик сам — лише рівновага («Ліфт для силача»). Колодязі
+##   платформ — на 2 нижче за підлогу манежу (WELL_ROWS);
+## - дошка з крихкою полицею (launch): важкий навмисно провалюється крізь полицю h3 на піднятий край дошки в підвалі, і
+##   легкого з нижнього краю підкидає шахтою на колосники («Провалля»). Важкий тоді в підвалі й виходить звідти дверима,
+##   які легкий тримає плитою на колосниках, і сходами в M[c] (BASEMENT_ROWS).
+## Обидві дають злагодженість на відстані (CA) не канатом: легкий стоїть на противазі, поки важкий їде; падіння важкого
+## у мить, коли легкий на дошці.
 ## Складність (difficulty, Profile): «medium» — як пул G, «hard» — глибший граф (довший шлях, більше ящиків і замків
 ## на два ключі) і приймаємо лише кімнати з балом ≥ HARD_MIN_SCORE і жорсткими умовами метрики (L, X, CA).
 ##
@@ -35,7 +43,7 @@ extends RefCounted
 ## детермінований, межі пошуку — у станах. Час лише міряємо (stats). VERSION іде у вивід.
 
 ## Версія генератора: міняти, коли змінюється будь-що, що впливає на карту за тим самим seed.
-const VERSION := 2
+const VERSION := 3
 
 ## Ширина відсіку, клітинок (без стін).
 const BAY_W := 9
@@ -62,8 +70,16 @@ const MAX_LETTERS := 4
 const MIN_PATTERNS := 3
 ## Найменше значущих кроків (L метрики) у прийнятій кімнаті: з L ≤ 3 кімнати на плейтестах — «занадто легко» (P4).
 const MIN_L := 4
-## Найбільша висота кімнати, рядків: найдальший зум камери вміщує ≈17 тайлів, вища кімната не влазить у кадр.
-const MAX_ROWS := 17
+## Підвал (рядки під підлогою манежу, рядок 14). Кімната з ліфтом: колодязі платформ на 2 нижче за підлогу (рядки 15–16),
+## тверде дно — рядок 17, разом WELL_ROWS. Кімната з дошкою: підвал заввишки 4 (рядки 15–18), дошка на рядку B_FEET, разом
+## BASEMENT_ROWS. Глибину підібрано вимірами в Sim: падіння важкого з полиці h3 на піднятий край (7 тайлів) підкидає легкого
+## на 14 тайлів, тож він вилітає з підвалу на колосники (рядок ніг 6) із запасом ≈2 тайли; з полиці в підлозі манежу чи
+## h2 вистачило б лише глибшого підвалу (22+ рядків).
+const WELL_ROWS := 18
+const B_FEET := 18
+const BASEMENT_ROWS := 20
+## Найбільша висота кімнати, рядків: найдальший зум камери (GameCamera.ZOOM_MIN 0.84) вміщує 20 тайлів.
+const MAX_ROWS := BASEMENT_ROWS
 ## Складна кімната: щонайменше такий бал метрики («Гарматне ядро II» — 13) плюс жорсткі умови PuzzleMetrics (L, X, CA).
 const HARD_MIN_SCORE := 13.0
 ## Зсув seed RNG для складних кімнат: щоб «H7» не повторювала план «G7» з першої спроби.
@@ -103,6 +119,11 @@ const LEDGE_PLATE := 7
 ## за полицю і падає на неї без кермування (у Sim кільце в ніші стелі не годиться: дуга батога б'є легкого головою об
 ## край ніші). Легкий сам стрибком бере 3, батогом до кільця в стрибку — 4. З колосників кільця не видно (плита-стеля).
 ## Отвір у стелі — якнайдалі від полиці. Підлога під полицею вільна (ящик там дав би легкому 4.4 до полиці).
+## Увага (плейтест G6): з підлоги кільце не дістати (81 од. по вертикалі проти дальності 64, і полиця під кільцем закриває
+## лінію знизу), тож лише батіг у стрибку, а з одним пальцем на A і Y (WHIP_TAP_STEPS, падіння під час прицілу) вікно —
+## кілька кадрів. Інших розкладок у цій висоті ярусу немає: кільце збоку від полиці — легкий висне за 3.5 од. від її краю й
+## не долітає (а модель взагалі не бачить кермування на тому самому рядку). Збирач пулу відкидає такі кімнати перевіркою
+## запасу (tests/pool_sim.gd, ring_margin_count), доки не змінено керування батогом.
 const RING_LEDGE_OFFS: Array[int] = [7, 8]
 const RING_PLATE := 8
 const RING_OFF := 7
@@ -110,6 +131,31 @@ const RING_ROW := 8
 const RING_HOLE := 3
 ## Рядок лазу в стіні над дверима (піраміда): рядок ніг легкого на полиці.
 const GAP_ROW := LEDGE_ROW - 1
+
+## Ліфт-противага (lift) у ближньому відсіку: v — колонки 0–1 (урівень з підлогою в рівновазі, униз на 2), u — колонки 3–8
+## (завширшки 6, як атом lift: хто ступив на порожню u вгорі, не встигне перебігти, поки вона осідає). Угорі u на h2, з неї
+## важкий бере проріз у стіні на h4 (2 тайли при стрибку 2.32); з рівноваги проріз на 4 вище — не дістати. Проріз заввишки 2
+## (рядки LIFT_GAP_ROWS) над глухою стіною.
+const LIFT_V_OFFS: Array[int] = [0, 1]
+const LIFT_U_OFFS: Array[int] = [3, 4, 5, 6, 7, 8]
+const LIFT_GAP_ROWS: Array[int] = [M_FEET - 5, M_FEET - 4]
+## Ящик-противага, скинутий з колосників у отвір над v: ящик на колосниках у цій колонці (отвір — колонки 0–1).
+const LIFT_DROP_OFF := 2
+
+## Дошка з крихкою полицею (launch) у ближньому відсіку, колонки від лівої стіни: сходинка h1 (1), вежа h3 (2–3), полиця
+## h3 над піднятим краєм дошки (4–5, під нею жолоб у підвал), стінка шахти з лазом заввишки 1 над полицею (6), шахта над
+## нижнім краєм (7–8) від дошки до отвору в стелі. Дошка — колонки 4–8 у підвалі. Легкий лазом над полицею падає шахтою на
+## дошку, важкий з вежі ступає на полицю й провалюється. Двері з підвалу в M[c] — у стіні між відсіками, на рівні підвалу.
+const LAUNCH_STEP := 1
+const LAUNCH_TOWER: Array[int] = [2, 3]
+const LAUNCH_SHELF: Array[int] = [4, 5]
+const LAUNCH_WALL := 6
+const LAUNCH_SHAFT := 7
+## Рядок полиці (h3) і лазу над нею.
+const LAUNCH_SHELF_ROW := M_FEET - 2
+## Сходи з підвалу в M[c]: сходинка h2 (колонка 2) і h4 (колонки 3…), отвір у підлозі манежу над ними (колонки 2–3).
+const STAIRS_LOW := 2
+const STAIRS_HIGH := 3
 
 
 ## Профіль складності: ваги правил, розмір графа й умова прийняття. profile("medium") — як пул G (зі словником v2),
@@ -145,19 +191,21 @@ static func profile(difficulty: String) -> Profile:
 		pr.max_crates = 3
 		pr.min_patterns = 5
 		pr.min_l = 5
-		pr.attempts = 80
+		pr.attempts = 400
 		pr.cons_limit = 80000
 		pr.hard = true
-		# Жорстка умова CA ≥ 1: у словнику її дає лише канат (злагодженість на відстані), тож канатів більше
-		pr.rope_pct = 90
-		pr.star_rope_pct = 90
-		pr.w_pass = [["open", 1], ["hold_up", 2], ["bridge", 2], ["crate_door", 2], ["and", 6], ["pyramid", 4],
-				["ring", 4]]
+		# Жорстка умова CA ≥ 1: її дають канат, ліфт-противага й дошка з полицею. Канат — не єдине джерело, тож його вже не
+		# форсуємо (у VERSION 2 було 90%, і всі складні кімнати трималися на канаті; з 45% і 25% канат лишався єдиним джерелом
+		# CA у 64% і 62% складних: ліфт і дошка вписуються рідше, ніж канат)
+		pr.rope_pct = 10
+		pr.star_rope_pct = 10
+		pr.w_pass = [["open", 1], ["hold_up", 2], ["bridge", 2], ["crate_door", 2], ["and", 5], ["pyramid", 3],
+				["ring", 3], ["lift", 10], ["launch", 10]]
 		pr.w_crate = [["here", 1], ["drop", 3], ["pocket", 3], ["far", 4], ["shared", 8]]
 	else:
 		# Словник v2 частіше, схема «замок на два ключі + клапан» рідше: у пулі G вона була в більшості кімнат
 		pr.w_pass = [["open", 2], ["hold_up", 2], ["bridge", 3], ["crate_door", 3], ["and", 3], ["pyramid", 6],
-				["ring", 6]]
+				["ring", 6], ["lift", 4], ["launch", 4]]
 		pr.w_crate = [["here", 2], ["drop", 2], ["pocket", 3], ["far", 3], ["shared", 6]]
 		pr.rope_pct = 60
 	return pr
@@ -196,6 +244,8 @@ class Bay:
 	## Особливий відсік: "" | "pyramid" (полиця h 4 біля правої стіни) | "ring" (полиця h 4 і кільце під стелею). У відсіку з
 	## пірамідою не буває ні кидка, ні отворів у стелі (легкий упав би на полицю згори).
 	var special := ""
+	## Під відсіком сходи з підвалу (за дверима дошки з полицею).
+	var stairs := false
 	var no_hole := false
 	var no_throw := false
 	## Символи на підлозі манежу й колосників за зсувом (порожній рядок — вільно).
@@ -219,6 +269,9 @@ class Plan:
 	var walls: Array[Dictionary] = []
 	var letters := 0
 	var throws: Array[int] = []      # колонки з кидком
+	var launches: Array[int] = []    # колонки з дошкою й полицею (легкого підкидає на колосники)
+	## Підвал: 0 — немає, 1 — колодязі ліфта, 2 — підвал з дошкою.
+	var depth := 0
 	var crates: Array[Dictionary] = []   # {id, col, tier, off, node, plates: [[col, off]]}
 	var pocket := ""                 # "" | "throw" | "fetch" | "exit"
 	## Вимкнені в цій кімнаті правила (палітра, PALETTE_PERCENT).
@@ -239,6 +292,10 @@ class Plan:
 
 	func bay(c: int) -> Bay:
 		return bays[c + 1]
+
+	## Рядків у карті: з підвалом більше.
+	func rows() -> int:
+		return BASEMENT_ROWS if depth >= 2 else (WELL_ROWS if depth == 1 else ROWS)
 
 	func node(text: String) -> int:
 		nodes.append({"text": text})
@@ -367,7 +424,7 @@ static func compose(rng: RandomNumberGenerator, prof: Profile = null) -> Plan:
 	p.prof = prof if prof != null else profile("medium")
 	p.path_len = rng.randi_range(p.prof.path_min, p.prof.path_max)
 	p.loop = rng.randi_range(0, 99) < LOOP_PERCENT
-	for group: Array in [["crate_door", "hold_up", "and", "bridge", "pyramid", "ring"],
+	for group: Array in [["crate_door", "hold_up", "and", "bridge", "pyramid", "ring", "lift", "launch"],
 			["here", "drop", "pocket", "far", "shared"]]:
 		var kept := 0
 		for r: String in group:
@@ -400,6 +457,11 @@ static func compose(rng: RandomNumberGenerator, prof: Profile = null) -> Plan:
 		return null
 	_place_spawns(p)
 	if p.failed != "" or p.patterns.size() < p.prof.min_patterns:
+		return null
+	# Складна кімната мусить мати злагодженість на відстані (CA ≥ 1, PuzzleMetrics): без каната, ліфта чи дошки її немає
+	# звідки взятися, тож такий план відкидаємо ще до розв'язування (дешево, тому й спроб у профілі hard більше)
+	if p.prof.hard and not p.patterns.any(func(q: Dictionary) -> bool:
+			return String(q.kind) in ["rope", "lift", "launch"]):
 		return null
 	return p
 
@@ -434,7 +496,7 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 			continue   # вихід у кишені без замка — не петля
 		if (r == "crate_door" or r == "and") and no_sill:
 			continue
-		if (r == "pyramid" or r == "ring") and not _special_ok(p, r, near, c, no_sill):
+		if r in ["pyramid", "ring", "lift", "launch"] and not _special_ok(p, r, near, c, no_sill):
 			continue
 		opts.append(o)
 	var rule := _pick(rng, _palette(p, opts)) if p.letters < MAX_LETTERS else "open"
@@ -443,7 +505,10 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 		w.m = "open"
 		p.rules.append("open")
 		return n
-	if rule == "bridge" or rule == "pyramid" or rule == "ring":
+	if rule == "lift":
+		_rule_lift(p, rng, n, near, c, wall, hi)
+		return n
+	if rule == "bridge" or rule == "pyramid" or rule == "ring" or rule == "launch":
 		w.oneway = true
 	var letter := p.letters
 	p.letters += 1
@@ -522,7 +587,94 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 			p.need(ln, _need_descent(p, rng, c, hi))
 			p.patterns.append({"kind": "ring", "door_col": wall, "letter": letter,
 					"plate": [c, str(GAP_ROW), RING_PLATE]})
+		"launch":
+			_rule_launch(p, rng, n, dn, near, c, wall, letter, hi)
 	return n
+
+
+## Ліфт-противага (перехід near → c): стіна c глуха, лише проріз на h4; важкого туди піднімає u, коли на v легкий разом з
+## ящиком. Ящик на v — з самого старту (падає на v на першому кадрі, як у «Ліфті для силача») або його скидає легкий з
+## колосників в отвір над v (клапан). Легкий іде слідом порожньою u: ящик тримає її вгорі. Назад крізь проріз не пройти.
+static func _rule_lift(p: Plan, rng: RandomNumberGenerator, n: int, near: int, c: int, wall: int, hi: int) -> void:
+	if p.crates.size() >= p.prof.max_crates:
+		p.failed = "ліфт: ящиків забагато"
+		return
+	var w: Dictionary = p.walls[wall]
+	w.m = "lift"
+	w.oneway = true
+	w.no_cargo = true
+	var b := p.bay(near)
+	b.special = "lift"
+	b.no_hole = true
+	b.no_throw = true
+	for o in BAY_W:
+		b.m_slots[o] = "-"
+	p.depth = maxi(p.depth, 1)
+	p.rules.append("lift")
+	var drop := not p.off_rules.has("drop") and rng.randi_range(0, 99) < 50
+	var cn := -1
+	var cell: Array = []
+	if drop:
+		b.v = "hole"
+		b.hole = LIFT_V_OFFS[0]
+		b.u_used = true
+		b.drop = true
+		b.u_slots[LIFT_DROP_OFF] = "O"
+		cn = p.node("L зіштовхує ящик %d з колосників в отвір на противагу v у %s" % [p.crates.size(), _bay_name(near)])
+		p.need(cn, _need_light_u(p, rng, near, hi, "crate"))
+		cell = [near, "U", LIFT_DROP_OFF]
+		p.patterns.append({"kind": "valve_drop", "crate": p.crates.size(), "col": near})
+	else:
+		b.m_slots[LIFT_V_OFFS[0]] = "O"
+		cn = p.node("ящик %d на противазі v у %s (з самого старту)" % [p.crates.size(), _bay_name(near)])
+		p.need(cn, p.start_node)
+		cell = [near, "M", LIFT_V_OFFS[0]]
+	p.crates.append({"id": p.crates.size(), "home": near, "tier": String(cell[1]), "col": near, "off": int(cell[2]),
+			"node": cn, "plates": []})
+	var hn := p.node("H ліфтом на проріз h4 між %s і %s: L з ящиком на противазі (1 + 2 > 2)" % [_bay_name(near),
+			_bay_name(c)])
+	p.need(hn, cn)
+	p.need(hn, _need_both(p, rng, near))
+	p.need(n, hn)
+	p.need(n, p.node("L слідом порожньою u (ящик тримає її вгорі) у %s" % _bay_name(c)))
+	p.patterns.append({"kind": "lift", "door_col": wall, "vcrate": cell, "src": "drop" if drop else "start"})
+
+
+## Дошка з крихкою полицею (перехід near → c): у near сходинка, вежа h3, полиця над піднятим краєм дошки в підвалі, шахта
+## над нижнім краєм до колосників. Стіна c на манежі глуха, двері — у підвалі; плиту дверей легкий тримає на колосниках,
+## куди його підкинуло. Важкий підвалом і сходами виходить у M[c], легкий спускається в M[c] з колосників.
+static func _rule_launch(p: Plan, rng: RandomNumberGenerator, n: int, dn: int, near: int, c: int, wall: int,
+		letter: int, hi: int) -> void:
+	var w: Dictionary = p.walls[wall]
+	w.m = "launch"
+	w.no_cargo = true
+	var b := p.bay(near)
+	b.special = "launch"
+	b.no_hole = true
+	b.no_throw = true
+	b.v = "hole"
+	b.hole = LAUNCH_SHAFT
+	b.u_used = true
+	for o in range(1, BAY_W):
+		b.m_slots[o] = "-"
+	var bc := p.bay(c)
+	bc.stairs = true
+	bc.no_throw = true
+	bc.m_slots[STAIRS_LOW] = "-"
+	bc.m_slots[STAIRS_HIGH] = "-"
+	p.depth = 2
+	p.launches.append(near)
+	var ln := p.node("H провалюється крізь полицю в %s, і дошка підкидає L з нижнього краю на колосники" % _bay_name(near))
+	p.need(ln, _need_both(p, rng, near))
+	p.light_node[near] = ln
+	var up: int = [near, c][rng.randi_range(0, 1)]
+	var off := _put_u_plate(p, up, letter)
+	var pn := p.node("L тримає плиту %s на колосниках над %s, H підвалом до дверей" % [LevelData.PLATE_CHARS[letter],
+			_bay_name(up)])
+	p.need(dn, pn)
+	p.need(pn, _need_light_u(p, rng, up, hi))
+	p.need(n, _need_descent(p, rng, c, hi))
+	p.patterns.append({"kind": "launch", "door_col": wall, "letter": letter, "plate": [up, "U", off]})
 
 
 ## Чи можна в переході near → c поставити особливий відсік rule (pyramid, ring). Лише звичайний перехід праворуч у
@@ -552,6 +704,20 @@ static func _special_ok(p: Plan, rule: String, near: int, c: int, no_sill: bool)
 				if bc.m_slots[o] != "":
 					return false
 			return true
+		"lift", "launch":
+			# Ліфт і дошка займають увесь ближній відсік (крім колонки 0 у дошки), тож не в стартовому (там герої)
+			if near < 1 or bn.special != "" or bn.v != "solid" or bn.drop or bn.u_rope:
+				return false
+			# Не одразу за іншим ліфтом чи дошкою: важкий падає з прорізу h4 просто на противагу, і цеглинки злипаються
+			if String((p.walls[near] as Dictionary).m) in ["lift", "launch"]:
+				return false
+			for o in range(0 if rule == "lift" else 1, BAY_W):
+				if bn.m_slots[o] != "":
+					return false
+			if rule == "launch" and (bc.special != "" or bc.stairs or bc.m_slots[STAIRS_LOW] != "" or
+					bc.m_slots[STAIRS_HIGH] != "" or bc.v == "throw"):
+				return false
+			return true
 	return false
 
 
@@ -576,7 +742,14 @@ static func _need_light_u(p: Plan, rng: RandomNumberGenerator, col: int, hi: int
 		force_rope := false) -> int:
 	var k := -2
 	var lo := _oneway_lo(p, hi)
+	# Дошка з полицею, яка вже закидає легкого на колосники в цьому діапазоні, — спершу вона (кидок там зайвий)
+	for t in p.launches:
+		if t <= hi and t >= lo:
+			k = t
+			break
 	for t in p.throws:
+		if k != -2:
+			break
 		if t <= hi and t >= lo and (t >= 0 or p.pocket == "throw"):
 			k = t
 			break
@@ -1023,7 +1196,7 @@ static func render(p: Plan) -> PackedStringArray:
 	var c1 := _last_col(p)
 	var w := 1 + (c1 - c0 + 1) * (BAY_W + 1)
 	var g: Array[String] = []
-	for y in ROWS:
+	for y in p.rows():
 		g.append("#".repeat(w))
 	for c in range(c0, c1 + 1):
 		var b := p.bay(c)
@@ -1061,12 +1234,20 @@ static func render(p: Plan) -> PackedStringArray:
 				"door":
 					var lift := 1 if bool(wd.sill) else 0
 					_box(g, xw, M_FEET - 1 - lift, xw, M_FEET - lift, LevelData.DOOR_CHARS[int(wd.letter)])
+				"lift":
+					_box(g, xw, LIFT_GAP_ROWS[0], xw, LIFT_GAP_ROWS[-1], ".")
+				"launch":
+					_box(g, xw, B_FEET - 1, xw, B_FEET, LevelData.DOOR_CHARS[int(wd.letter)])
 			if int(wd.get("gap", -1)) >= 0:
 				_put(g, xw, int(wd.gap), ".")
 			var prev := p.bay(c - 1)
 			if String(wd.u) == "open" and b.u_used and prev.u_used:
 				var corridor := b.u_rope or prev.u_rope
-				_box(g, xw, U_FEET if corridor else U_FEET - 1, xw, U_FEET, ".")
+				# Отвір у стелі впритул до стіни (шахта дошки, отвір над противагою ліфта): у прорізі заввишки 2 легкий
+				# б'ється головою й не перестрибує отвір, тож прохід на всю висоту ярусу
+				var tall := not corridor and ((b.v != "solid" and b.hole == 0) or (prev.v != "solid" and
+						prev.hole + 1 == BAY_W - 1))
+				_box(g, xw, U_FEET - TIER_H + 1 if tall else (U_FEET if corridor else U_FEET - 1), xw, U_FEET, ".")
 	return PackedStringArray(g)
 
 
@@ -1080,6 +1261,32 @@ static func _render_special(g: Array[String], b: Bay, x0: int) -> void:
 			_box(g, x0 + RING_LEDGE_OFFS[0], LEDGE_ROW, x0 + RING_LEDGE_OFFS[-1], LEDGE_ROW, "#")
 			_put(g, x0 + RING_PLATE, LEDGE_ROW - 1, b.m_slots[RING_PLATE].substr(1))
 			_put(g, x0 + RING_OFF, RING_ROW, LevelData.RING_CHAR)
+		"lift":
+			# Платформи на рядку підлоги (урівень з нею в рівновазі), під ними колодязі на 2 вниз
+			for o in LIFT_V_OFFS:
+				_put(g, x0 + o, M_FEET + 1, "v")
+			for o in LIFT_U_OFFS:
+				_put(g, x0 + o, M_FEET + 1, "u")
+			_box(g, x0 + LIFT_V_OFFS[0], M_FEET + 2, x0 + LIFT_V_OFFS[-1], M_FEET + 3, ".")
+			_box(g, x0 + LIFT_U_OFFS[0], M_FEET + 2, x0 + LIFT_U_OFFS[-1], M_FEET + 3, ".")
+		"launch":
+			_put(g, x0 + LAUNCH_STEP, M_FEET, "#")
+			_box(g, x0 + LAUNCH_TOWER[0], LAUNCH_SHELF_ROW, x0 + LAUNCH_TOWER[-1], M_FEET, "#")
+			_box(g, x0 + LAUNCH_SHELF[0], LAUNCH_SHELF_ROW, x0 + LAUNCH_SHELF[-1], LAUNCH_SHELF_ROW, LevelData.FRAGILE_CHAR)
+			# Жолоб під полицею й шахта над нижнім краєм — крізь підлогу манежу в підвал
+			_box(g, x0 + LAUNCH_SHELF[0], M_FEET + 1, x0 + LAUNCH_SHELF[-1], M_FEET + 1, ".")
+			_box(g, x0 + LAUNCH_SHAFT, M_FEET + 1, x0 + LAUNCH_SHAFT + 1, M_FEET + 1, ".")
+			# Стінка шахти з лазом заввишки 1 над полицею
+			_box(g, x0 + LAUNCH_WALL, M_FEET - TIER_H + 1, x0 + LAUNCH_WALL, M_FEET, "#")
+			_put(g, x0 + LAUNCH_WALL, LAUNCH_SHELF_ROW - 1, ".")
+			_box(g, x0 + LAUNCH_SHELF[0], M_FEET + 2, x0 + BAY_W - 1, B_FEET, ".")
+			_box(g, x0 + LAUNCH_SHELF[0], B_FEET, x0 + BAY_W - 1, B_FEET, "S")
+	if b.stairs:
+		# Підвал від дверей до сходів: прохід (колонки 0–1), сходинка h2 (колонка STAIRS_LOW), далі тверде h4 і отвір у
+		# підлозі манежу над сходами
+		_box(g, x0, M_FEET + 2, x0 + STAIRS_LOW - 1, B_FEET, ".")
+		_box(g, x0 + STAIRS_LOW, M_FEET + 2, x0 + STAIRS_LOW, B_FEET - 2, ".")
+		_box(g, x0 + STAIRS_LOW, M_FEET + 1, x0 + STAIRS_HIGH, M_FEET + 1, ".")
 
 
 ## Дзеркало карти по горизонталі (вихід ліворуч): логіка та сама, малюнок інший.
@@ -1106,7 +1313,7 @@ static func patterns_in_cells(p: Plan) -> Array:
 		var q := pat.duplicate(true)
 		if pat.has("door_col"):
 			q.door_x = bay_x(p, int(pat.door_col)) - 1
-		for key in ["plate", "heavy"]:
+		for key in ["plate", "heavy", "vcrate"]:
 			if pat.has(key):
 				var a: Array = pat[key]
 				q[key] = _cell(p, int(a[0]), String(a[1]), int(a[2]))
@@ -1131,7 +1338,7 @@ static func mirror_patterns(pats: Array, w: int) -> Array:
 		var q := pat.duplicate(true)
 		if q.has("door_x"):
 			q.door_x = w - 1 - int(q.door_x)
-		for key in ["plate", "heavy"]:
+		for key in ["plate", "heavy", "vcrate"]:
 			if q.has(key):
 				var v: Vector2i = q[key]
 				q[key] = Vector2i(w - 1 - v.x, v.y)
@@ -1211,6 +1418,13 @@ static func realized(s: PuzzleSolver, pats: Array) -> Dictionary:
 			"ring":
 				ok = _has_action(path, PuzzleModel.A_RING) and \
 						_cross_with(m, path, int(pat.door_x), [[pat.plate, "light"]], helps, "L>H")
+			"lift":
+				ok = _lift_counterweight(m, path, int(pat.door_x))
+				if ok:
+					helps.append("L>H")
+			"launch":
+				ok = _launch_break(path) and _cross_with(m, path, int(pat.door_x), [[pat.plate, "light"]], helps, "L>H",
+						B_FEET)
 
 			"shared_crate":
 				var cells: Array = pat.plates
@@ -1251,6 +1465,40 @@ static func realized(s: PuzzleSolver, pats: Array) -> Dictionary:
 	return {"kinds": kinds, "missing": missing}
 
 
+## Ліфт-противага в розв'язку: є стан, у якому легкий стоїть на ящику, що стоїть на платформі ліфта, і важкий тоді досягає
+## дальнього боку стіни dx (прорізу на h4 і відсіку за ним).
+static func _lift_counterweight(m: PuzzleModel, path: Array, dx: int) -> bool:
+	for step: Array in path:
+		var st: PackedInt32Array = step[0]
+		var l := st[PuzzleModel.S_LIGHT]
+		if l < 0 or st[PuzzleModel.S_HEAVY] < 0 or l + m.W >= m.N:
+			continue
+		var on_crate := false
+		for i in range(PuzzleModel.S_CRATES, st.size()):
+			if st[i] == l + m.W and m.lift_under(st, st[i]) >= 0:
+				on_crate = true
+		if not on_crate:
+			continue
+		var r := m.reach_of(st, PuzzleModel.HEAVY)
+		for y in range(M_FEET - TIER_H + 1, M_FEET + 1):
+			if dx + 1 < m.W and r.vis[y * m.W + dx + 1] == 1:
+				return true
+	return false
+
+
+## Дошка з полицею в розв'язку: важкий ламає полицю, і цей крок підкидає легкого.
+static func _launch_break(path: Array) -> bool:
+	for i in range(1, path.size()):
+		var a: int = path[i][1]
+		if PuzzleModel.act_kind(a) != PuzzleModel.A_BREAK or PuzzleModel.act_actor(a) != PuzzleModel.HEAVY:
+			continue
+		var pre: PackedInt32Array = path[i - 1][0]
+		var st: PackedInt32Array = path[i][0]
+		if st[PuzzleModel.S_LIGHT] != pre[PuzzleModel.S_LIGHT]:
+			return true
+	return false
+
+
 static func _has_action(path: Array, kind: int) -> bool:
 	for st: Array in path:
 		if PuzzleModel.act_kind(int(st[1])) == kind:
@@ -1282,7 +1530,8 @@ static func _crate_cells_along(m: PuzzleModel, path: Array) -> Array:
 ## cells ([[Vector2i, хто], ...]) зайнята тим, ким задумано («crate» — якийсь ящик, «light» — легкий), і важкий досягає
 ## обох боків стовпчика дверей dx. Позиція героя в стані — представник його ділянки, тож перетин бачимо за досяжністю, а
 ## не за координатою. help — що дописати в helps, коли знайдено.
-static func _cross_with(m: PuzzleModel, path: Array, dx: int, cells: Array, helps: Array[String], help: String) -> bool:
+static func _cross_with(m: PuzzleModel, path: Array, dx: int, cells: Array, helps: Array[String], help: String,
+		feet := M_FEET) -> bool:
 	for step: Array in path:
 		var st: PackedInt32Array = step[0]
 		if st[PuzzleModel.S_HEAVY] < 0:
@@ -1294,18 +1543,18 @@ static func _cross_with(m: PuzzleModel, path: Array, dx: int, cells: Array, help
 		if not all:
 			continue
 		var r := m.reach_of(st, PuzzleModel.HEAVY)
-		if _reaches_column(m, r.vis, dx - 1) and _reaches_column(m, r.vis, dx + 1):
+		if _reaches_column(m, r.vis, dx - 1, feet) and _reaches_column(m, r.vis, dx + 1, feet):
 			if help != "":
 				helps.append(help)
 			return true
 	return false
 
 
-## Чи досяжна якась клітинка стовпчика x біля підлоги манежу (рядки від порога дверей до підлоги).
-static func _reaches_column(m: PuzzleModel, vis: PackedByteArray, x: int) -> bool:
+## Чи досяжна якась клітинка стовпчика x біля підлоги (рядки від порога дверей до рядка ніг feet: манеж чи підвал).
+static func _reaches_column(m: PuzzleModel, vis: PackedByteArray, x: int, feet := M_FEET) -> bool:
 	if x < 0 or x >= m.W:
 		return false
-	for y in range(M_FEET - 2, M_FEET + 1):
+	for y in range(feet - 2, feet + 1):
 		if vis[y * m.W + x] == 1:
 			return true
 	return false
@@ -1354,6 +1603,23 @@ static func knockouts(rows: PackedStringArray, pats: Array) -> Array:
 			["pyramid", PuzzleModel.BAN_PYRAMID | PuzzleModel.BAN_BUMP], ["ring", PuzzleModel.BAN_RING]]:
 		if kinds.has(String(kb[0])):
 			out.append({"what": String(kb[0]), "rows": rows, "ban": int(kb[1])})
+	# Ліфт: без ящика-противаги (лише його) кімната нерозв'язна; ящик, скинутий з колосників, — ще й без ходу ліфта
+	# (ящик на v зі старту ліфт уже зрушив: заморожений угорі ліфт сам пустив би важкого, тож BAN_LIFT там не нокаут)
+	for pat: Dictionary in pats:
+		if String(pat.kind) == "lift":
+			var v: Vector2i = pat.vcrate
+			var no_cw := rows.duplicate()
+			no_cw[v.y] = no_cw[v.y].substr(0, v.x) + "." + no_cw[v.y].substr(v.x + 1)
+			out.append({"what": "lift_crate", "rows": no_cw, "ban": 0})
+			if String(pat.src) == "drop":
+				out.append({"what": "lift", "rows": rows, "ban": PuzzleModel.BAN_LIFT})
+	# Дошка з полицею: без підкидання дошкою й з цілою (твердою) полицею кімната нерозв'язна
+	if kinds.has("launch"):
+		out.append({"what": "launch", "rows": rows, "ban": PuzzleModel.BAN_SEESAW})
+		var sealed_shelf := PackedStringArray()
+		for line in rows:
+			sealed_shelf.append(line.replace(LevelData.FRAGILE_CHAR, "#"))
+		out.append({"what": "shelf", "rows": sealed_shelf, "ban": 0})
 	if "".join(rows).contains("O"):
 		var no_crates := PackedStringArray()
 		for line in rows:

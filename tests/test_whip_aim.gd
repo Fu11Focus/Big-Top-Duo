@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_assist_limits()
 	_test_assist_priority()
 	_test_hand_origin_wall()
+	_test_assist_overhead()
 	_test_tap_forward()
 	_test_preview()
 	_test_cooldown()
@@ -209,6 +210,23 @@ func _test_hand_origin_wall() -> void:
 		var e := _aimed_event(w, aim.x, aim.y)
 		_check(not e.is_empty() and not e.hit and e.to.x <= 26 * T + 0.01,
 				"впритул до стіни приціл %s — крізь стіну не б'є (кінець %.1f)" % [str(aim), e.to.x])
+
+
+## Кільце майже над головою (центр кільця в межах ширини тіла, але не точно над центром): автонаведення
+## б'є з центру й влучає, і приціл показує саме кільце. Раніше наведення рахувало напрям від бічної руки,
+## а удар брав руку за цим напрямком — другу, тож лінія йшла повз кільце (кільце з плейтесту G6).
+func _test_assist_overhead() -> void:
+	for d: float in [-4.0, -2.5, -1.0, 1.0, 2.5, 4.0]:
+		var w := _with_rings([Vector2i(10, 9)])
+		var light := w.players[1]
+		_put(w, light, w.ring_center(0).x + d)
+		for i in Sim.WHIP_TAP_STEPS:
+			w.step([IDLE, {"move_y": -1.0, "ability": true}])
+		var pv := w.whip_preview(light)
+		_check(not pv.is_empty() and pv.ring == 0, "кільце над головою (зсув %.1f): приціл показує кільце" % d)
+		w.step([IDLE, IDLE])
+		var e := _event(w, "whip")
+		_check(not e.is_empty() and e.hit and light.ring_pull == 0, "кільце над головою (зсув %.1f): батіг влучає" % d)
 
 
 ## Коротке натискання — удар горизонтально, куди дивиться (з автонаведенням), навіть якщо стік угору.

@@ -49,8 +49,18 @@ func _init() -> void:
 	# Протилежні кінці кімнати-уроку: обидва в кадрі при межі віддалення
 	var ends := _boxes(Vector2(1 * TILE_PX, floor_y), Vector2(28.4 * TILE_PX, floor_y))
 	t = GameCamera.compute_target(ends, Vector2.ZERO, LESSON, SCREEN)
-	_check(is_equal_approx(t.zoom, GameCamera.ZOOM_MIN), "кінці кімнати → межа віддалення")
+	_check(t.zoom <= 1.0 and t.zoom >= GameCamera.ZOOM_MIN, "кінці кімнати → зум не ближчий за базовий масштаб (%.2f)" %
+			t.zoom)
 	_check(_inside(ends, t.center, t.zoom), "кінці кімнати-уроку → обидва в кадрі")
+	# Графова кімната з підвалом (GraphGenerator.MAX_ROWS рядків): при межі віддалення вся по висоті в кадрі, і герої на
+	# колосниках (рядок ніг 6) та в підвалі (рядок ніг 18) обидва в кадрі
+	var tall_h := float(GraphGenerator.MAX_ROWS) * TILE_PX
+	_check(tall_h <= SCREEN.y / GameCamera.ZOOM_MIN, "кімната з підвалом (%d рядків) вміщається в кадр по висоті при зумі %.2f" %
+			[GraphGenerator.MAX_ROWS, GameCamera.ZOOM_MIN])
+	var tall := Vector2(41, GraphGenerator.MAX_ROWS) * TILE_PX
+	var apart := _boxes(Vector2(14 * TILE_PX, 7.0 * TILE_PX), Vector2(20 * TILE_PX, 19.0 * TILE_PX))
+	t = GameCamera.compute_target(apart, Vector2.ZERO, tall, SCREEN)
+	_check(_inside(apart, t.center, t.zoom), "легкий на колосниках і важкий у підвалі → обидва в кадрі (зум %.2f)" % t.zoom)
 
 	# 3. Поза межею віддалення — індикатор потрібен лише тому, хто поза кадром
 	var far := _boxes(Vector2(2 * TILE_PX, floor_y), Vector2(50 * TILE_PX, floor_y))

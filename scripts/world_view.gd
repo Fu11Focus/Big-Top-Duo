@@ -128,6 +128,8 @@ const ROPE_TWANG_DECAY := 5.0  # як швидко тремтіння гасне
 const ROPE_SEGMENTS := 24      # з скількох відрізків малюємо канат
 const BALANCE_SWAY := 0.09     # легкий на канаті балансує: нахил тіла, рад
 const BALANCE_SPEED := 4.2     # частота балансування (рад/с)
+const HANG_CAPE_LEN := 0.65    # легкий висить із батогом: довжина плаща, що здувається вгору (частка зросту)
+const HANG_CAPE_FLUTTER := 9.0 # як швидко тріпоче плащ під час зависання (рад/с)
 
 var sim: Sim
 var _cached_prompt_font: Font
@@ -1142,6 +1144,17 @@ func _draw_player(p: Sim.Player) -> void:
 	var body_top := feet.y - body_h
 	var shoulder := w * (0.5 if heavy else 0.36)
 	var waist := w * (0.36 if heavy else 0.26)
+	# Висить із батогом у повітрі: плащ за спиною здувається вгору й тріпоче (малюємо за тулубом)
+	if p.whip_hanging:
+		var back := -float(p.facing)
+		var flap := sin(_time * HANG_CAPE_FLUTTER + p.id) * 1.2
+		var cape_len := h * HANG_CAPE_LEN
+		var cape := PackedVector2Array([
+			Vector2(0.0, body_top + 0.5), Vector2(back * shoulder * 0.9, body_top + 0.5),
+			Vector2(back * (shoulder + 4.5) + flap, body_top - cape_len * 0.3),
+			Vector2(back * (shoulder + 3.0) - flap * 0.5, body_top - cape_len),
+		])
+		draw_colored_polygon(cape, Color(c.darkened(0.2), alpha))
 	var body := PackedVector2Array([
 		Vector2(feet.x - shoulder, body_top), Vector2(feet.x + shoulder, body_top),
 		Vector2(feet.x + waist, feet.y), Vector2(feet.x - waist, feet.y),
@@ -1174,6 +1187,16 @@ func _draw_player(p: Sim.Player) -> void:
 		for side in [-1.0, 1.0]:
 			draw_line(Vector2(side * shoulder * 0.7, shoulder_y), hand, arm, 1.0, true)
 		draw_circle(hand, 1.0, arm, true, -1.0, true)
+	elif p.whip_hanging:
+		# Висить із батогом: руки вгору й розведені, як у акробата в польоті; рука з батогом — до прицілу
+		var aim := p.whip_aim if p.whip_aim != Vector2.ZERO else Vector2(p.facing, 0.0)
+		for side in [-1.0, 1.0]:
+			var sh := Vector2(side * shoulder, shoulder_y)
+			var hand := sh + Vector2(side * w * 0.55, -w * 0.9)
+			if side == float(p.facing):
+				hand = sh + aim * w * 0.95
+			draw_polyline(PackedVector2Array([sh, (sh + hand) * 0.5 + Vector2(0, -0.4), hand]), arm, 1.0, true)
+			draw_circle(hand, 0.8, arm, true, -1.0, true)
 	draw_set_transform(Vector2.ZERO)
 
 

@@ -377,7 +377,7 @@ func _mechs_of(rows: PackedStringArray, kinds: Array) -> String:
 
 
 ## Цеглинки (види патернів) у звітах, у сталому порядку.
-const BRICKS: Array[String] = ["throw", "rope", "pyramid", "ring", "and_lock", "hold_above", "crate_door", "bridge",
+const BRICKS: Array[String] = ["throw", "rope", "pyramid", "ring", "lift", "launch", "and_lock", "hold_above", "crate_door", "bridge",
 		"shared_crate", "valve_drop", "fetch_return", "loop", "role_swap"]
 
 

@@ -34,6 +34,8 @@ class Run:
 	var log: Array = []
 	## Важкий тримає X у зоні T (між кроками grip і release): кожен крок йому подається HOLD.
 	var gripping := false
+	## Кільце мусить мати запас (ring_margin): інакше крок кільця не вдається, навіть якщо перебір знайшов удар.
+	var ring_margin := false
 
 	func _init(rows_: PackedStringArray, latch_: Array) -> void:
 		rows = rows_
@@ -53,6 +55,7 @@ class Run:
 			r.w.step(inp)
 		r.log = log.duplicate()
 		r.gripping = gripping
+		r.ring_margin = ring_margin
 		return r
 
 	func settle(n := 30) -> void:
@@ -76,9 +79,10 @@ class Result:
 
 
 ## Розв'язує кімнату моделлю (за замовчуванням консервативною; дозвільна — щоб перевірити в Sim знайдений обхід) і
-## проганяє розв'язок у Sim.
+## проганяє розв'язок у Sim. ring_margin — кожне кільце ще й перевіряється простими спробами гравця (ring_margin_count):
+## без запасу по позиції й моменту крок кільця не вдається (так збирають пул, tools/build_graph_pool.gd).
 static func play_rows(rows: PackedStringArray, latch: Array = [], limit := 200000,
-		mode := PuzzleModel.MODE_CONSERVATIVE) -> Result:
+		mode := PuzzleModel.MODE_CONSERVATIVE, ring_margin := false) -> Result:
 	var t0 := Time.get_ticks_msec()
 	var lvl := LevelData.parse(rows, latch)
 	var m := PuzzleModel.new(lvl, mode, true, 0)
@@ -92,6 +96,7 @@ static func play_rows(rows: PackedStringArray, latch: Array = [], limit := 20000
 		res.failed_what = "розв'язувач: %s" % s.status
 		return res
 	var run := Run.new(rows, latch)
+	run.ring_margin = ring_margin
 	run.settle(5)
 	var path := s.path()
 	for i in range(1, path.size()):
@@ -207,7 +212,9 @@ static func walk(run: Run, who: int, cell: Vector2i, m: PuzzleModel = null, st :
 	for i in range(1, pts.size()):
 		var wp: Vector2i = pts[i]
 		var last := i == pts.size() - 1
-		var exact := func(got: Vector2i) -> bool: return got == wp
+		# Проміжна точка: годиться й клітинка над нею — там стоїть той, хто перестрибнув напарника й став йому на голову
+		# (модель тіл не зіштовхує, напарник буває в проході); далі хода йде вже з голови
+		var exact := func(got: Vector2i) -> bool: return got == wp or got == wp + Vector2i(0, -1)
 		if not _walk_modes(f, who, wp, ticks, done if last else exact):
 			if debug:
 				print("    route %s→%s: застряг на %s, стоїть у %s" % [["H", "L"][who], cell, wp, cell_of(f.w.players[who])])
@@ -514,7 +521,10 @@ static func throw_to(run: Run, dest: Vector2i, land: Vector2i, m: PuzzleModel, s
 	var w := run.w
 	var h := w.players[Sim.HEAVY]
 	var l := w.players[Sim.LIGHT]
-	var zone := _throw_zone_near(w, cell_of(h))
+	# Зона кидка — біля клітинки важкого в моделі після кроку (туди він іде кидати), а не біля того, де стоїть зараз: у
+	# графових кімнатах зон кілька, і до потрібної важкий іноді доходить лише ліфтом, поки легкий на противазі
+	var hc := Vector2i(m.cx[st[Sim.HEAVY]], m.cy[st[Sim.HEAVY]]) if st[Sim.HEAVY] >= 0 else cell_of(h)
+	var zone := _throw_zone_near(w, hc)
 	if zone.x < 0:
 		return "немає зони кидка"
 	var dir := 1.0 if dest.x > zone.x else -1.0
@@ -745,6 +755,11 @@ static func ring_to(run: Run, m: PuzzleModel, st: PackedInt32Array, a: int) -> S
 			ring = i
 	if ring < 0:
 		return "у кімнаті немає кільця"
+	if run.ring_margin:
+		var mg := ring_margin_count(run, ring, land, m, st)
+		if mg.x < RING_MARGIN_MIN:
+			return "кільце без запасу: найкраща позиція біля %s дала %d/%d простих спроб (треба %d)" % [from, mg.x, mg.y,
+					RING_MARGIN_MIN]
 	var tried := PackedStringArray()
 	for start in RING_AIM_STARTS:
 		for steer in [0, 1, 2]:
@@ -806,6 +821,87 @@ static func _ring_once(run: Run, ring: int, land: Vector2i, start: int, steer: i
 			break
 	run.settle(10)
 	return hit
+
+
+## Запас кільця: прості спроби гравця з геймпадом. Великий палець один на A і Y: стрибок (тримає A k кроків, 0 — без
+## стрибка), відпускає A, наступного кроку тисне Y і веде стік за кільцем, тримає h кроків, відпускає (удар), далі кермує до
+## своєї клітинки. Позиції — зсуви від центру клітинки. Кільце з запасом — є клітинка поруч із точкою батога, де вдалася
+## щонайменше RING_MARGIN_MIN спроб із сітки.
+const RING_MARGIN_JUMP: Array[int] = [0, 12, 16, 20]
+const RING_MARGIN_HOLD: Array[int] = [12, 15]
+const RING_MARGIN_DX: Array[float] = [-5.0, 0.0, 5.0]
+## Скільки клітинок убік від точки батога моделі пробуємо як позицію гравця.
+const RING_MARGIN_CELLS := 2
+## Скільки спроб із сітки (4 × 2 × 3 = 24) має вдатися з однієї клітинки: половина.
+const RING_MARGIN_MIN := 12
+
+
+## Найкраща клітинка біля легкого (він уже в точці батога): Vector2i(вдалих спроб, усього спроб у сітці).
+static func ring_margin_count(run: Run, ring: int, land: Vector2i, m: PuzzleModel, st: PackedInt32Array) -> Vector2i:
+	var base := cell_of(run.w.players[Sim.LIGHT])
+	var total := RING_MARGIN_JUMP.size() * RING_MARGIN_HOLD.size() * RING_MARGIN_DX.size()
+	var best := 0
+	for d in range(0, RING_MARGIN_CELLS * 2 + 1):
+		var dc := (d + 1) / 2 * (1 if d % 2 == 1 else -1) # 0, +1, −1, +2, −2
+		var cell := base + Vector2i(dc, 0)
+		var at := run.fork()
+		if dc != 0 and not walk(at, Sim.LIGHT, cell, null, PackedInt32Array(), 300):
+			continue
+		var ok := 0
+		for k in RING_MARGIN_JUMP:
+			for h in RING_MARGIN_HOLD:
+				for dx in RING_MARGIN_DX:
+					var f := at.fork()
+					if _ring_simple(f, ring, land, (cell.x + 0.5) * T + dx, k, h) and _ring_landed(f, m, st, land):
+						ok += 1
+		best = maxi(best, ok)
+		if best >= RING_MARGIN_MIN:
+			break
+	return Vector2i(best, total)
+
+
+## Одна проста спроба (див. RING_MARGIN_JUMP): підійти центром до x, стрибок k кроків, Y h кроків, кермування. true — влучив.
+static func _ring_simple(run: Run, ring: int, land: Vector2i, x: float, k: int, h: int) -> bool:
+	var w := run.w
+	var l := w.players[Sim.LIGHT]
+	for i in 60:
+		var dx := x - (l.x + l.w / 2)
+		if absf(dx) <= 0.5 and absf(l.vx) < 1.0 and l.on_ground:
+			break
+		run.step([IDLE, {"move_x": clampf(dx / 6.0, -1.0, 1.0) if absf(dx) > 0.5 else 0.0}])
+	run.settle(5)
+	var hit := false
+	var y_at := k + 1 if k > 0 else 0
+	for t in y_at + h + 1:
+		var inp := {}
+		if t < k:
+			inp["jump"] = true
+		if t >= y_at and t < y_at + h:
+			# Гравець веде стік за кільцем (бачить пунктир прицілу)
+			var dir := (w.ring_center(ring) - Vector2(l.x + l.w / 2, l.y + l.h / 2)).normalized()
+			inp["ability"] = true
+			inp["move_x"] = dir.x
+			inp["move_y"] = dir.y
+		run.step([IDLE, inp])
+		if l.ring_pull >= 0:
+			hit = true
+	var tx := (land.x + 0.5) * T
+	for i in 240:
+		if l.ring_pull >= 0:
+			hit = true
+		var dx := tx - (l.x + l.w / 2)
+		run.step([IDLE, {"move_x": clampf(dx / 4.0, -1.0, 1.0) if not l.pulled() else 0.0}])
+		if l.on_ground and i > 5 and not l.pulled():
+			break
+	run.settle(10)
+	return hit
+
+
+## Після кільця легкий стоїть там, куди вела дія (або на краю тієї самої полиці, або звідти дійде моделлю).
+static func _ring_landed(run: Run, m: PuzzleModel, st: PackedInt32Array, land: Vector2i) -> bool:
+	var l := run.w.players[Sim.LIGHT]
+	var got := cell_of(l)
+	return l.on_ground and ((got.y == land.y and absi(got.x - land.x) <= 1) or _reaches(m, st, Sim.LIGHT, got, land))
 
 
 ## Чи клітинка got того самого регіону, що й want, для героя body у стані моделі st (досяжні одна з одної).

@@ -172,8 +172,12 @@ static func compute(solver: PuzzleSolver, with_branches := true) -> PuzzleMetric
 					pm.CA += 1
 					pm.CA_rope += 1
 		# Ліфт: рух (і хват, до якого герой дійшов сам), можливий лише завдяки вазі напарника на платформі
-		if kind in [PuzzleModel.A_MOVE, PuzzleModel.A_STAR, PuzzleModel.A_GRIP]:
+		# Опора піраміди чи кидка теж іде до місця дії сама, і цей підхід буває можливим лише завдяки напарнику на ліфті
+		# (графовий генератор: важкий ліфтом на проріз h4, поки легкий з ящиком на противазі, а наступна дія — піраміда)
+		if kind in [PuzzleModel.A_MOVE, PuzzleModel.A_STAR, PuzzleModel.A_GRIP, PuzzleModel.A_PYRAMID, PuzzleModel.A_THROW]:
 			var b2 := PuzzleModel.act_actor(a)
+			if kind == PuzzleModel.A_PYRAMID or kind == PuzzleModel.A_THROW:
+				b2 = PuzzleModel.HEAVY
 			if s[b2] != p[b2] and _needs_partner_lift(m, p, b2, s[b2]):
 				pm.C += 1
 				pm.CA += 1

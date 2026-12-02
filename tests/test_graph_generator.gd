@@ -18,7 +18,7 @@ const PS := preload("res://tests/pool_sim.gd")
 ## Seed для швидкої повної генерації і його золотий хеш карти (RoomGenerator.rows_hash). Змінився генератор (VERSION) —
 ## перерахувати й оновити.
 const GOLDEN_SEED := 6
-const GOLDEN_HASH := "2454a54b79dee217094e3da8d4d2805c"
+const GOLDEN_HASH := "0b84371ed79f8f5da8c6e174ae2f2c9c"
 ## Seed-ів у повільній перевірці властивостей.
 const GEN_SEEDS := 12
 ## Скільки кімнат пулу швидкий режим відтворює генератором за seed (повільний — усі).
@@ -43,6 +43,9 @@ func _init() -> void:
 	_test_profiles()
 	_test_brick("pyramid", PuzzleModel.BAN_PYRAMID | PuzzleModel.BAN_BUMP, slow)
 	_test_brick("ring", PuzzleModel.BAN_RING, true)
+	_test_ring_margin()
+	_test_basement_brick("lift", ["lift_crate"])
+	_test_basement_brick("launch", ["launch", "shelf"])
 	_test_rope_to_star()
 	_test_pool_file(RoomPool.GRAPH_PATH, "G", "medium")
 	_test_pool_file(RoomPool.GRAPH_HARD_PATH, "H", "hard")
@@ -73,7 +76,8 @@ func _test_plan_determinism() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 77
 		var t := ""
-		for i in 6:
+		# Складний план без каната, ліфта й дошки відкидається ще в compose, тож спроб більше, ніж для середнього
+		for i in 60:
 			var p := GraphGenerator.compose(rng, GraphGenerator.profile("hard"))
 			if p != null:
 				t += "\n".join(GraphGenerator.render(p)) + ",".join(p.rules)
@@ -188,12 +192,116 @@ func _test_brick(rule: String, ban: int, sim: bool) -> void:
 				"" if res.ok else ": " + res.failed_what])
 
 
+## Цеглинки з підвалом (ліфт-противага, дошка з полицею): план з нею розв'язний через неї, карта вища на підвал, але не
+## вища за MAX_ROWS (вміщається в найдальший зум камери), кожен нокаут цеглинки (без ящика-противаги; без підкидання
+## дошкою, з твердою полицею) робить кімнату нерозв'язною навіть дозвільно, розв'язок завершує кімнату в Sim, а метрика
+## бачить злагодженість на відстані (CA ≥ 1).
+func _test_basement_brick(rule: String, knocks: Array) -> void:
+	var b := _brick_plan(rule)
+	_check(not b.is_empty(), "%s: є план, розв'язний через цеглинку (з %d планів)" % [rule, BRICK_PLANS])
+	if b.is_empty():
+		return
+	var rows: PackedStringArray = b.rows
+	var p: GraphGenerator.Plan = b.plan
+	var want := GraphGenerator.WELL_ROWS if rule == "lift" else GraphGenerator.BASEMENT_ROWS
+	_check(rows.size() >= want and rows.size() <= GraphGenerator.MAX_ROWS, "%s: висота карти %d (підвал ≥ %d, ≤ %d)" % [
+			rule, rows.size(), want, GraphGenerator.MAX_ROWS])
+	var j := "".join(rows)
+	if rule == "lift":
+		_check(j.contains("u") and j.contains("v"), "lift: на карті ліфт")
+	else:
+		_check(j.contains(LevelData.FRAGILE_CHAR) and j.contains("S"), "launch: на карті полиця й дошка")
+	_check(p.rules.has(rule) and p.depth > 0, "%s: правило в підписі графа, план з підвалом" % rule)
+	var ks := GraphGenerator.knockouts(rows, b.pats)
+	for what: String in knocks:
+		var found := false
+		for k: Dictionary in ks:
+			if String(k.what) != what:
+				continue
+			found = true
+			var r := PuzzleSolver.solve_rows(k.rows, [], PuzzleModel.MODE_PERMISSIVE, true, int(k.ban),
+					GraphGenerator.PERM_LIMIT)
+			_check(r.status == PuzzleSolver.STATUS_UNSOLVABLE, "%s: нокаут %s — нерозв'язна й дозвільно (%s)" % [rule,
+					what, r.status])
+		_check(found, "%s: нокаут %s є серед дорогих фільтрів" % [rule, what])
+	var mt := PuzzleMetrics.compute(b.solver, false)
+	_check(mt.CA >= 1, "%s: злагодженість на відстані (CA=%d, ліфт %d, канат %d)" % [rule, mt.CA, mt.CA_lift, mt.CA_rope])
+	var res: PS.Result = PS.play_rows(rows, [])
+	_check(res.ok, "%s: розв'язок у Sim завершує кімнату (%d кроків Sim)%s" % [rule, res.ticks,
+			"" if res.ok else ": " + res.failed_what])
+	# Детермінізм: той самий журнал вводу на новому Sim знову завершує кімнату
+	_check(res.ok and PS.replay_completes(rows, [], res.log), "%s: повтор журналу вводу завершує кімнату" % rule)
+
+
+## Відсік кільця, як у словнику v2 (RING_* у GraphGenerator): кільце під стелею над першою клітинкою полиці h 4.
+const RING_BAY: Array[String] = [
+	"###########",
+	"#.......@.#",
+	"#.........#",
+	"#.......###",
+	"#.........#",
+	"#.........#",
+	"#.1.2.....#",
+	"###########",
+]
+## Кільце на 2 тайли вище, ніж у відсіку словника (полиця h 6): з підлоги його не дістати ні стоячи, ні в стрибку.
+const RING_HIGH: Array[String] = [
+	"###########",
+	"#.......@.#",
+	"#.........#",
+	"#.......###",
+	"#.........#",
+	"#.........#",
+	"#.........#",
+	"#.........#",
+	"#.1.2.....#",
+	"###########",
+]
+## Кільце на 3 тайли над підлогою: батіг дістає і стоячи, і в стрибку.
+const RING_LOW: Array[String] = [
+	"###########",
+	"#.........#",
+	"#.........#",
+	"#...@.....#",
+	"#.........#",
+	"#.........#",
+	"#.1.2.....#",
+	"###########",
+]
+
+
+## Запас кільця (PS.ring_margin_count): прості спроби з геймпадом (A, потім Y тим самим пальцем). Низьке кільце — з
+## запасом. Кільце над полицею h 4 у відсіку словника v2 до зависання з батогом (Sim.WHIP_AIM_FALL_MAX) було без запасу
+## (плейтест, кімната G6), тепер легкий, цілячись, падає повільно й дістає його простими спробами. Кільце над полицею
+## h 6 — без запасу: його з підлоги не дістати взагалі.
+func _test_ring_margin() -> void:
+	var low := _ring_margin(RING_LOW, Vector2i(4, 6), Vector2i(4, 6))
+	_check(low.x >= PS.RING_MARGIN_MIN, "низьке кільце: з запасом (%d/%d простих спроб)" % [low.x, low.y])
+	var bay := _ring_margin(RING_BAY, Vector2i(6, 6), Vector2i(8, 2))
+	_check(bay.x >= PS.RING_MARGIN_MIN, "кільце над полицею h 4: з запасом (%d/%d простих спроб, треба %d)" % [bay.x,
+			bay.y, PS.RING_MARGIN_MIN])
+	var high := _ring_margin(RING_HIGH, Vector2i(6, 8), Vector2i(8, 2))
+	_check(high.x < PS.RING_MARGIN_MIN, "кільце над полицею h 6: без запасу (%d/%d простих спроб, треба %d)" % [high.x,
+			high.y, PS.RING_MARGIN_MIN])
+
+
+func _ring_margin(rows: Array[String], from: Vector2i, land: Vector2i) -> Vector2i:
+	var lvl := LevelData.parse(PackedStringArray(rows), [])
+	var m := PuzzleModel.new(lvl, PuzzleModel.MODE_CONSERVATIVE, true, 0)
+	var run := PS.Run.new(PackedStringArray(rows), [])
+	run.settle(5)
+	if not PS.walk(run, Sim.LIGHT, from):
+		_check(false, "легкий дійшов до %s" % from)
+		return Vector2i.ZERO
+	return PS.ring_margin_count(run, 0, land, m, m.start_state)
+
+
 ## Канат до зірки: є план, де зірка на колосниках за канатом (призначення каната «star»), і без хвату він нерозв'язний.
 func _test_rope_to_star() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = BRICK_RNG_SEED
 	var found := false
-	for i in 400:
+	for i in 3000:
 		var p := GraphGenerator.compose(rng)
 		if p == null:
 			continue
@@ -303,8 +411,9 @@ func _test_pool_slow(path: String, diff: String) -> void:
 	for i in pool.size():
 		var e: Dictionary = pool.rooms[i]
 		var label := "%s%d" % [pool.seed_prefix, e.seed]
-		var res: PS.Result = PS.play_rows(e.rows, e.latch)
-		_check(res.ok, "%s: розв'язок у Sim завершує кімнату%s" % [label, "" if res.ok else ": " + res.failed_what])
+		var res: PS.Result = PS.play_rows(e.rows, e.latch, 200000, PuzzleModel.MODE_CONSERVATIVE, true)
+		_check(res.ok, "%s: розв'язок у Sim завершує кімнату, кільця з запасом%s" % [label, "" if res.ok else ": " +
+				res.failed_what])
 		var r := GraphGenerator.generate(int(e.seed), {"difficulty": diff})
 		_check(r.ok and r.rows == e.rows, "%s: генератор відтворює карту за seed" % label)
 		var s := PuzzleSolver.solve_rows(e.rows, e.latch, PuzzleModel.MODE_CONSERVATIVE, true, 0,
