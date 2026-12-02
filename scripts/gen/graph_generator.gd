@@ -35,6 +35,9 @@ extends RefCounted
 ## Складність (difficulty, Profile): «medium» — як пул G, «hard» — глибший граф (довший шлях, більше ящиків і замків
 ## на два ключі) і приймаємо лише кімнати з балом ≥ HARD_MIN_SCORE і жорсткими умовами метрики (L, X, CA).
 ##
+## Компактність (VERSION 4, плейтест 9): плита й її двері не далі за MAX_LINK_DX (обоє героїв у кадрі камери при
+## найдальшому зумі), у кімнаті щонайбільше MAX_BAYS відсіків разом із кишенею (межа ширини, страховка).
+##
 ## Відсік — 9 клітинок завширшки; стіни між відсіками — 1 клітинка (прохід заввишки 2, двері чи глуха); ярус U на 7 вище
 ## за M (жоден стрибок, піраміда чи ящик туди не дістає, лише кидок). Між U і M — плита-стеля завтовшки 1 з отворами
 ## (униз — будь-хто, ящики падають; угору — лише кидком із зони K під отвором).
@@ -43,7 +46,7 @@ extends RefCounted
 ## детермінований, межі пошуку — у станах. Час лише міряємо (stats). VERSION іде у вивід.
 
 ## Версія генератора: міняти, коли змінюється будь-що, що впливає на карту за тим самим seed.
-const VERSION := 3
+const VERSION := 4
 
 ## Ширина відсіку, клітинок (без стін).
 const BAY_W := 9
@@ -80,6 +83,23 @@ const B_FEET := 18
 const BASEMENT_ROWS := 20
 ## Найбільша висота кімнати, рядків: найдальший зум камери (GameCamera.ZOOM_MIN 0.84) вміщує 20 тайлів.
 const MAX_ROWS := BASEMENT_ROWS
+## Камера по горизонталі (плейтест 9). При найдальшому зумі (GameCamera.ZOOM_MIN 0.84, екран 1920 px, тайл 64 px при
+## базовому масштабі) кадр уміщає 1920 / 0.84 / 64 ≈ 35.7 тайла, а рамка героїв із полями камери (MARGIN_X 192 px з кожного
+## боку) — (1920 − 2 × 192) / 0.84 / 64 ≈ 28.6 тайла. Далі камера тримає середину, і герой іде до краю екрана під HUD.
+## Висоту кімната не перевищує (MAX_ROWS), тож по вертикалі обмежень немає. Тест звіряє ці числа з GameCamera.
+const FRAME_TILES_X := 28
+## Найбільша відстань по горизонталі (тайлів) між плитою і тим, чим вона керує (двері її літери), а також між пов'язаними
+## частинами механізму (канат і зона T, платформи ліфта u і v). Поки один тримає плиту, другий проходить двері й іде за
+## них щонайбільше на ≈5 тайлів (до ящика в кишені), тож обидва в кадрі з запасом FRAME_TILES_X − (18 + 5) ≈ 5 тайлів на
+## ширину героїв і look-ahead камери. Плита в кишеню на колосниках над M2 і далі (було до 38 тайлів) уже не ставиться.
+const MAX_LINK_DX := 18
+## Найбільше відсіків у кімнаті разом із кишенею: ширина ≤ 1 + 6 × (BAY_W + 1) = 61 тайл. Кишеня (кидок, ящик чи вихід
+## петлі) з'являється, лише коли шлях коротший за цю межу. Пробували 5 (51 тайл): обоє героїв у кадрі й так (MAX_LINK_DX),
+## а кишеня — це «бери тут — застосовуй там», плита дверей кишені, петля; без неї пул H втратив ліфт, піраміду, кільце,
+## місток і петлю (бал 17.4 → 16.1), пул G — кільце й майже всі повернення по ящик. Тому межа лишилась на шляху 5 + кишеня.
+const MAX_BAYS := 6
+## Найбільша ширина карти, тайлів (стіни по краях і між відсіками — по 1).
+const MAX_WIDTH := 1 + MAX_BAYS * (BAY_W + 1)
 ## Складна кімната: щонайменше такий бал метрики («Гарматне ядро II» — 13) плюс жорсткі умови PuzzleMetrics (L, X, CA).
 const HARD_MIN_SCORE := 13.0
 ## Зсув seed RNG для складних кімнат: щоб «H7» не повторювала план «G7» з першої спроби.
@@ -167,6 +187,8 @@ class Profile:
 	var path_min := PATH_MIN
 	var path_max := PATH_MAX
 	var max_crates := MAX_CRATES
+	## Відсіків разом із кишенею щонайбільше (ширина кімнати, MAX_BAYS).
+	var max_bays := MAX_BAYS
 	var min_patterns := MIN_PATTERNS
 	var min_l := MIN_L
 	var attempts := ATTEMPTS
@@ -339,6 +361,10 @@ static func generate(seed: int, opts: Dictionary = {}) -> Dictionary:
 		if not RoomGenerator.check_l0(rows).is_empty():
 			(stats.fail_why as Array).append("l0")
 			continue
+		# Страховка до розкладки: плита й її двері (канат і T, u і v) мають уміщатися в кадр (MAX_LINK_DX)
+		if max_link_dx(rows) > MAX_LINK_DX:
+			(stats.fail_why as Array).append("link")
+			continue
 		stats.l0 += 1
 		var tc := Time.get_ticks_msec()
 		var s := _solve(rows, PuzzleModel.MODE_CONSERVATIVE, 0, -1, prof.cons_limit)
@@ -423,7 +449,8 @@ static func compose(rng: RandomNumberGenerator, prof: Profile = null) -> Plan:
 	var p := Plan.new()
 	p.prof = prof if prof != null else profile("medium")
 	p.path_len = rng.randi_range(p.prof.path_min, p.prof.path_max)
-	p.loop = rng.randi_range(0, 99) < LOOP_PERCENT
+	# Петля — вихід у кишені, тож лише коли кишеня вміщається в ширину кімнати (RNG тягнемо завжди: план за seed сталий)
+	p.loop = rng.randi_range(0, 99) < LOOP_PERCENT and _pocket_fits(p)
 	for group: Array in [["crate_door", "hold_up", "and", "bridge", "pyramid", "ring", "lift", "launch"],
 			["here", "drop", "pocket", "far", "shared"]]:
 		var kept := 0
@@ -525,7 +552,7 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 			p.patterns.append({"kind": "crate_door", "door_col": wall, "letter": letter, "plate": [near, "M", q]})
 		"hold_up":
 			var up := up_cols[rng.randi_range(0, 1)]
-			var off := _put_u_plate(p, up, letter)
+			var off := _put_u_plate(p, up, letter, wall)
 			var ln := p.node("L тримає плиту %s на колосниках над %s" % [LevelData.PLATE_CHARS[letter], _bay_name(up)])
 			p.need(dn, ln)
 			p.need(ln, _need_light_u(p, rng, up, hi))
@@ -534,7 +561,7 @@ static func _need_both(p: Plan, rng: RandomNumberGenerator, c: int, no_sill := f
 		"and":
 			var q := _put_heavy_plate(p, near, side, letter)
 			var up := up_cols[rng.randi_range(0, 1)]
-			var off := _put_u_plate(p, up, letter)
+			var off := _put_u_plate(p, up, letter, wall)
 			var ln := p.node("L тримає плиту %s на колосниках над %s" % [LevelData.PLATE_CHARS[letter], _bay_name(up)])
 			p.need(dn, ln)
 			p.need(dn, _need_crate(p, rng, near, q, side))
@@ -668,7 +695,7 @@ static func _rule_launch(p: Plan, rng: RandomNumberGenerator, n: int, dn: int, n
 	p.need(ln, _need_both(p, rng, near))
 	p.light_node[near] = ln
 	var up: int = [near, c][rng.randi_range(0, 1)]
-	var off := _put_u_plate(p, up, letter)
+	var off := _put_u_plate(p, up, letter, wall)
 	var pn := p.node("L тримає плиту %s на колосниках над %s, H підвалом до дверей" % [LevelData.PLATE_CHARS[letter],
 			_bay_name(up)])
 	p.need(dn, pn)
@@ -757,7 +784,8 @@ static func _need_light_u(p: Plan, rng: RandomNumberGenerator, col: int, hi: int
 		if p.throws.size() >= MAX_THROWS:
 			p.failed = "кидків забагато"
 			return -1
-		var can_pocket := p.pocket == "" and p.letters < MAX_LETTERS and p.crates.size() < p.prof.max_crates and lo <= 0
+		var can_pocket := p.pocket == "" and _pocket_fits(p) and p.letters < MAX_LETTERS and \
+				p.crates.size() < p.prof.max_crates and lo <= 0
 		var cols: Array[int] = []
 		for c in range(maxi(0, lo), maxi(0, hi) + 1):
 			# Кидок у відсіку з кільцем закинув би легкого просто на полицю
@@ -899,7 +927,7 @@ static func _need_crate(p: Plan, rng: RandomNumberGenerator, col: int, q: int, s
 			opts.append(["here", _w(wc, "here")])
 		if bc.v != "throw" and not bc.u_rope and not bc.no_hole and bc.special == "":
 			opts.append(["drop", _w(wc, "drop")])
-		if col == 0 and p.pocket == "" and p.letters < MAX_LETTERS:
+		if col == 0 and p.pocket == "" and _pocket_fits(p) and p.letters < MAX_LETTERS and _pocket_plate_cols(p) > 0:
 			opts.append(["pocket", _w(wc, "pocket")])
 		if side == "left" and col + 1 < p.path_len:
 			opts.append(["far", _w(wc, "far")])
@@ -985,8 +1013,9 @@ static func _need_crate(p: Plan, rng: RandomNumberGenerator, col: int, q: int, s
 			var w: Dictionary = p.walls[0]
 			w.m = "door"
 			w.letter = letter
-			var up := rng.randi_range(0, p.path_len - 2)
-			var uoff := _put_u_plate(p, up, letter)
+			# Плиту дверей кишені легкий тримає на колосниках не далі за MAX_LINK_DX від дверей (важкий тим часом у кишені)
+			var up := rng.randi_range(0, _pocket_plate_cols(p) - 1)
+			var uoff := _put_u_plate(p, up, letter, 0)
 			var dn := p.node("двері %s до кишені відчинені" % LevelData.DOOR_CHARS[letter])
 			var ln := p.node("L тримає плиту %s на колосниках над M%d" % [LevelData.PLATE_CHARS[letter], up])
 			p.need(dn, ln)
@@ -1124,15 +1153,37 @@ static func _put_heavy_plate(p: Plan, col: int, side: String, letter: int) -> in
 	return off
 
 
-static func _put_u_plate(p: Plan, col: int, letter: int) -> int:
+## Плита на колосниках над M[col], яка відчиняє двері в стіні wall: лише в клітинці не далі за MAX_LINK_DX від дверей
+## (той, хто тримає, і той, хто проходить, мають бути в одному кадрі камери).
+static func _put_u_plate(p: Plan, col: int, letter: int, wall: int) -> int:
 	var b := p.bay(col)
 	b.u_used = true
 	for o in [7, 1, 6, 2, 8, 0]:
-		if b.u_slots[o] == "" and not _over_hole(b, o):
+		if b.u_slots[o] == "" and not _over_hole(b, o) and _link_dx(col, o, wall) <= MAX_LINK_DX:
 			b.u_slots[o] = LevelData.PLATE_CHARS[letter]
 			return o
 	p.failed = "плита на колосниках: немає місця"
 	return -1
+
+
+## Відстань по горизонталі (тайлів) від клітинки (col, off) до стіни wall (стіна j — між відсіками j-1 і j). Від
+## розкладки карти й дзеркала не залежить: відсіки однакові завширшки.
+static func _link_dx(col: int, off: int, wall: int) -> int:
+	return absi(col * (BAY_W + 1) + off - (wall * (BAY_W + 1) - 1))
+
+
+## Чи вміщається кишеня ліворуч від старту в ширину кімнати (Profile.max_bays відсіків разом із нею).
+static func _pocket_fits(p: Plan) -> bool:
+	return p.path_len + 1 <= p.prof.max_bays
+
+
+## Скільки відсіків від старту (M0, M1, …) можуть тримати плиту дверей кишені на колосниках: найближча до дверей клітинка
+## відсіку не далі за MAX_LINK_DX (M0 — завжди, M1 — так, M2 — уже ні).
+static func _pocket_plate_cols(p: Plan) -> int:
+	var n := 0
+	while n < p.path_len - 1 and _link_dx(n, 0, 0) <= MAX_LINK_DX:
+		n += 1
+	return n
 
 
 static func _over_hole(b: Bay, o: int) -> bool:
@@ -1287,6 +1338,62 @@ static func _render_special(g: Array[String], b: Bay, x0: int) -> void:
 		_box(g, x0, M_FEET + 2, x0 + STAIRS_LOW - 1, B_FEET, ".")
 		_box(g, x0 + STAIRS_LOW, M_FEET + 2, x0 + STAIRS_LOW, B_FEET - 2, ".")
 		_box(g, x0 + STAIRS_LOW, M_FEET + 1, x0 + STAIRS_HIGH, M_FEET + 1, ".")
+
+
+## Пов'язані частини механізмів на карті й відстань між ними по горизонталі, тайлів: [{what, dx}]. Плита літери й двері
+## тієї ж літери (dx — до найдальшої клітинки дверей), k-тий канат «~» і k-та ділянка зони T, k-та платформа «u» і k-та «v»
+## (ряди в порядку читання, як у LevelData). Для перевірки, що обоє героїв, які діють разом, уміщаються в кадр камери.
+static func links(rows: PackedStringArray) -> Array:
+	var out: Array = []
+	for i in LevelData.PLATE_CHARS.length():
+		var doors: Array[int] = []
+		var plates: Array[int] = []
+		for line in rows:
+			for x in line.length():
+				var ch := line[x]
+				if ch == LevelData.DOOR_CHARS[i]:
+					doors.append(x)
+				elif ch == LevelData.PLATE_CHARS[i] or ch == LevelData.HEAVY_PLATE_CHARS[i]:
+					plates.append(x)
+		if doors.is_empty():
+			continue
+		for px in plates:
+			var dx := 0
+			for d in doors:
+				dx = maxi(dx, absi(px - d))
+			out.append({"what": "%s→%s" % [LevelData.PLATE_CHARS[i], LevelData.DOOR_CHARS[i]], "dx": dx})
+	for pair: Array in [[LevelData.ROPE_CHAR, LevelData.TENSION_CHAR], ["u", "v"]]:
+		var ra := _runs(rows, String(pair[0]))
+		var rb := _runs(rows, String(pair[1]))
+		for k in mini(ra.size(), rb.size()):
+			var a: Vector2i = ra[k]
+			var b: Vector2i = rb[k]
+			out.append({"what": "%s↔%s" % [pair[0], pair[1]], "dx": maxi(absi(a.y - b.x), absi(b.y - a.x))})
+	return out
+
+
+## Найбільша відстань між пов'язаними частинами механізмів на карті (links), тайлів; 0 — пов'язаних немає.
+static func max_link_dx(rows: PackedStringArray) -> int:
+	var m := 0
+	for l: Dictionary in links(rows):
+		m = maxi(m, int(l.dx))
+	return m
+
+
+## Суцільні ряди символу ch у порядку читання: [Vector2i(перша x, остання x)].
+static func _runs(rows: PackedStringArray, ch: String) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for line in rows:
+		var x := 0
+		while x < line.length():
+			if line[x] != ch:
+				x += 1
+				continue
+			var x0 := x
+			while x < line.length() and line[x] == ch:
+				x += 1
+			out.append(Vector2i(x0, x - 1))
+	return out
 
 
 ## Дзеркало карти по горизонталі (вихід ліворуч): логіка та сама, малюнок інший.

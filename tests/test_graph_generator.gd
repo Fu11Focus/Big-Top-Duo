@@ -31,6 +31,9 @@ const BRICK_RNG_SEED := 11
 const BRICK_PLANS := 60
 ## Скільки кімнат складного пулу швидкий режим розв'язує (кожна — секунди; повільний — усі).
 const FAST_HARD := 2
+## Компактність (плейтест 9): seed-и RNG і скільки планів compose з кожного перевірити (план дешевий, без розв'язувача).
+const COMPACT_SEEDS := 12
+const COMPACT_PLANS := 25
 
 var failures := 0
 var slow := OS.get_environment("DUO_SLOW_TESTS") == "1"
@@ -41,6 +44,8 @@ func _init() -> void:
 	_test_mirror()
 	_test_generate_seed()
 	_test_profiles()
+	_test_links()
+	_test_compact_plans()
 	_test_brick("pyramid", PuzzleModel.BAN_PYRAMID | PuzzleModel.BAN_BUMP, slow)
 	_test_brick("ring", PuzzleModel.BAN_RING, true)
 	_test_ring_margin()
@@ -133,6 +138,58 @@ func _test_profiles() -> void:
 	_check(GraphGenerator.profile("???").name == "medium", "невідома складність — medium")
 	_check(GraphGenerator.ROWS <= GraphGenerator.MAX_ROWS, "висота карти %d ≤ %d (найдальший зум)" % [GraphGenerator.ROWS,
 			GraphGenerator.MAX_ROWS])
+
+
+## Кадр камери: FRAME_TILES_X не більше, ніж уміщає рамка героїв при найдальшому зумі (GameCamera), і MAX_LINK_DX
+## лишає запас на того, хто проходить двері. links() бачить плиту далеко від дверей, канат і T, платформи ліфта.
+func _test_links() -> void:
+	var screen_w := float(ProjectSettings.get_setting("display/window/size/viewport_width"))
+	var tile_px := LevelData.TILE * WorldView.PX_PER_UNIT
+	var frame := (screen_w - 2.0 * GameCamera.MARGIN_X) / GameCamera.ZOOM_MIN / tile_px
+	print("  кадр при ZOOM_MIN %.2f: %.1f тайла з полями камери, %.1f без них" % [GameCamera.ZOOM_MIN, frame,
+			screen_w / GameCamera.ZOOM_MIN / tile_px])
+	_check(GraphGenerator.FRAME_TILES_X <= frame, "FRAME_TILES_X %d ≤ %.1f (рамка героїв при ZOOM_MIN)" % [
+			GraphGenerator.FRAME_TILES_X, frame])
+	_check(GraphGenerator.MAX_LINK_DX + 5 <= GraphGenerator.FRAME_TILES_X,
+			"MAX_LINK_DX %d + 5 тайлів того, хто проходить, ≤ кадру %d" % [GraphGenerator.MAX_LINK_DX,
+			GraphGenerator.FRAME_TILES_X])
+	var rows := PackedStringArray([
+		"################################",
+		"#.b..........................B.#",
+		"#..~~~~...........uu....vv.....#",
+		"#...TTT........................#",
+		"################################",
+	])
+	var got := {}
+	for l: Dictionary in GraphGenerator.links(rows):
+		got[String(l.what)] = int(l.dx)
+	_check(got.get("b→B", -1) == 27 and got.get("~↔T", -1) == 3 and got.get("u↔v", -1) == 7,
+			"links: плита b за 27 від дверей B, канат і T — 3, u і v — 7 (%s)" % str(got))
+	_check(GraphGenerator.max_link_dx(rows) == 27, "max_link_dx — найдальша пара")
+
+
+## Кожен план compose (обидві складності, COMPACT_SEEDS × COMPACT_PLANS) компактний уже в розкладці: плита й двері її
+## літери (канат і T, u і v) не далі за MAX_LINK_DX, ширина ≤ MAX_WIDTH.
+func _test_compact_plans() -> void:
+	for diff: String in ["medium", "hard"]:
+		var prof := GraphGenerator.profile(diff)
+		var plans := 0
+		var worst := 0
+		var widest := 0
+		for sd in range(1, COMPACT_SEEDS + 1):
+			var rng := RandomNumberGenerator.new()
+			rng.seed = sd
+			for i in COMPACT_PLANS:
+				var p := GraphGenerator.compose(rng, prof)
+				if p == null:
+					continue
+				plans += 1
+				var rows := GraphGenerator.render(p)
+				worst = maxi(worst, GraphGenerator.max_link_dx(rows))
+				widest = maxi(widest, rows[0].length())
+		_check(plans > 0 and worst <= GraphGenerator.MAX_LINK_DX and widest <= GraphGenerator.MAX_WIDTH,
+				"%s: %d планів, плита→механізм ≤ %d (макс %d), ширина ≤ %d (макс %d)" % [diff, plans,
+				GraphGenerator.MAX_LINK_DX, worst, GraphGenerator.MAX_WIDTH, widest])
 
 
 ## Перший план compose (RNG BRICK_RNG_SEED) з правилом rule, консервативно розв'язний через цеглинку: {plan, rows, pats,
@@ -344,6 +401,11 @@ func _test_pool_file(path: String, prefix: String, diff: String) -> void:
 		var label := "%s%d" % [prefix, e.seed]
 		_check((e.rows as PackedStringArray).size() <= GraphGenerator.MAX_ROWS, "%s: висота %d ≤ %d" % [label,
 				(e.rows as PackedStringArray).size(), GraphGenerator.MAX_ROWS])
+		var link := GraphGenerator.max_link_dx(e.rows)
+		var width := (e.rows as PackedStringArray)[0].length()
+		_check(link <= GraphGenerator.MAX_LINK_DX and width <= GraphGenerator.MAX_WIDTH,
+				"%s: плита→механізм %d ≤ %d, ширина %d ≤ %d (обоє в кадрі)" % [label, link, GraphGenerator.MAX_LINK_DX,
+				width, GraphGenerator.MAX_WIDTH])
 		_check(by_seed.has(int(e.seed)) and (by_seed[int(e.seed)].graph as Array).size() > 0,
 				"%s: у записі є граф залежностей" % label)
 		_check(by_seed.has(int(e.seed)) and (by_seed[int(e.seed)].patterns as Array).size() >= GraphGenerator.MIN_PATTERNS,

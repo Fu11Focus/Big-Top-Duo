@@ -13,7 +13,8 @@ extends SceneTree
 ##
 ## Кімната потрапляє в кандидати, лише якщо пройшла всі фільтри генератора (розв'язок, патерни в розв'язку, дозвільний не
 ## коротший, нокаути) і розв'язок, перекладений у ввід Sim (tests/pool_sim.gd), завершує кімнату, а кожне кільце в ньому
-## має запас: його дістають прості спроби гравця з геймпадом, а не лише точний кадр (PS.ring_margin_count). З кандидатів беремо
+## має запас: його дістають прості спроби гравця з геймпадом, а не лише точний кадр (PS.ring_margin_count), а плита й її
+## двері вміщаються в кадр камери (GraphGenerator.MAX_LINK_DX) і кімната не ширша за GraphGenerator.MAX_WIDTH. З кандидатів беремо
 ## найкращі за балом вибору (GraphGenerator.rank_score): спершу ті, що додають у пул новий вид патерну, далі решта, але не
 ## двічі той самий граф (послідовність правил) і, поки є вибір, не двічі той самий набір патернів — пул для плейтесту
 ## має показати різні кімнати.
@@ -58,6 +59,13 @@ func _init() -> void:
 		var r := GraphGenerator.generate(seed, {"difficulty": _difficulty})
 		if not r.ok:
 			print("  seed %d: немає кімнати" % seed)
+			continue
+		# Страховка компактності (плейтест 9): генератор це вже гарантує, але пул у грі не має отримати кімнату, де плита
+		# далеко від своїх дверей (обоє героїв не в кадрі) чи ширшу за MAX_WIDTH
+		var link := GraphGenerator.max_link_dx(r.rows)
+		if link > GraphGenerator.MAX_LINK_DX or r.rows[0].length() > GraphGenerator.MAX_WIDTH:
+			print("  seed %d: відкинуто — плита→механізм %d > %d чи ширина %d > %d" % [seed, link,
+					GraphGenerator.MAX_LINK_DX, r.rows[0].length(), GraphGenerator.MAX_WIDTH])
 			continue
 		var sim: PS.Result = PS.play_rows(r.rows, [], 200000, PuzzleModel.MODE_CONSERVATIVE, true)
 		print("  seed %d: бал %.1f, вибір %.1f, Sim %s  %s" % [seed, r.score, r.rank, "так" if sim.ok else "ні (" +
