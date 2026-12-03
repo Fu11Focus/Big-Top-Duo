@@ -127,6 +127,15 @@ msgstr "The Living Key"
 msgid "room.big_top.title"
 msgstr "Under the Big Top"
 
+msgid "room.equilibrists.title"
+msgstr "The Equilibrists"
+
+msgid "room.double_lock.title"
+msgstr "Double Lock"
+
+msgid "room.guard_change.title"
+msgstr "Changing of the Guard"
+
 msgid "room.generated.title"
 msgstr "Show #{seed}"
 

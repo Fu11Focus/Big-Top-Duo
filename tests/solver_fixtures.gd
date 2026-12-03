@@ -357,11 +357,12 @@ static func room_index(title: String) -> int:
 ## Кімнати v2 (механіки ADR-0010): розв'язувач на них повільніший (секунди) — Дейкстра й дозвільний прогін лише з
 ## DUO_SLOW_TESTS=1, бюджет часу окремий, метрику калібрує підзадача 3 плану.
 const V2_ROOMS: Array[String] = ["room.lift_strongman.title", "room.chasm.title", "room.cannonball_v2.title",
-		"room.living_key.title", "room.big_top.title"]
+		"room.living_key.title", "room.big_top.title", "room.equilibrists.title", "room.double_lock.title",
+		"room.guard_change.title"]
 ## Ручні складні кімнати (ADR-0013): задумано складнішими за «Гарматне ядро II», тож у калібруванні метрики вони не
-## «нижче за Ядро», а мусять бути складними й вищими за нього (tests/test_room_living_key.gd, test_room_big_top.gd,
-## test_puzzle_solver.gd).
-const HARD_ROOMS: Array[String] = ["room.living_key.title", "room.big_top.title"]
+## «нижче за Ядро», а мусять бути складними й вищими за нього (tests/test_room_*.gd, test_puzzle_solver.gd).
+const HARD_ROOMS: Array[String] = ["room.living_key.title", "room.big_top.title", "room.equilibrists.title",
+		"room.double_lock.title", "room.guard_change.title"]
 
 
 static func is_v2(i: int) -> bool:

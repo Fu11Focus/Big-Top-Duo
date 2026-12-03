@@ -87,7 +87,8 @@ func _test_structure() -> void:
 	print("\n## Карта")
 	var i := _room()
 	_check(i >= 0, "кімната є в Rooms.LIST")
-	_check(i == Rooms.count() - 1, "кімната остання серед ручних (номер %d)" % (i + 1))
+	# Після неї в кінець списку додаються нові ручні складні кімнати, тож перевіряємо лише порядок відносно «Живого ключа»
+	_check(i > F.room_index("room.living_key.title"), "кімната після «Живого ключа» (номер %d)" % (i + 1))
 	var rows := _rows()
 	var lvl := LevelData.parse(rows)
 	_check(lvl.errors.is_empty(), "розбирається без помилок %s" % [lvl.errors])

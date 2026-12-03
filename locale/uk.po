@@ -127,6 +127,15 @@ msgstr "Живий ключ"
 msgid "room.big_top.title"
 msgstr "Під куполом"
 
+msgid "room.equilibrists.title"
+msgstr "Еквілібристи"
+
+msgid "room.double_lock.title"
+msgstr "Подвійний замок"
+
+msgid "room.guard_change.title"
+msgstr "Зміна варти"
+
 msgid "room.generated.title"
 msgstr "Шоу №{seed}"
 
