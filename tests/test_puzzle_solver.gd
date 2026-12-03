@@ -470,10 +470,24 @@ func _test_permissive_not_shorter() -> void:
 
 # --- Метрика --------------------------------------------------------------------
 
-## Метрика на всіх 11 кімнатах. Таблиця калібрування (docs/design/generator-p5.md; оцінки плейтестів): уроки й P4 —
+## Кроки розв'язку без ціни, які метрика все ж рахує рішеннями: кільце й подія механізму (EVENT_FLAGS). Верхня межа:
+## кільце, без якого можна обійтися, метрика рішенням не рахує.
+func _free_decisions(s: PuzzleSolver) -> int:
+	var n := 0
+	for step: Array in s.path():
+		var a: int = step[1]
+		if a == 0 or int(step[2]) != 0:
+			continue
+		if PuzzleModel.act_kind(a) == PuzzleModel.A_RING or PuzzleModel.act_flags(a) & PuzzleMetrics.EVENT_FLAGS:
+			n += 1
+	return n
+
+
+## Метрика на всіх ручних кімнатах. Таблиця калібрування (docs/design/generator-p5.md; оцінки плейтестів): уроки й P4 —
 ## «легко», не складні, бал у [L, SCORE_MAX], L = ціна розв'язку (дій із ціною > 1 і подій без ціни в них немає), P = 0
 ## (кидок, удар пузом, піраміда — дієслова одного героя, а не властивості). Кімнати v2 — «цікаво / середньо» (плейтест 5),
-## «Гарматне ядро II» — «думав 3+ хв»: воно складне й вище за всі інші. «Ліфт для силача» й «Провалля» строго вище за
+## «Гарматне ядро II» — «думав 3+ хв»: воно складне й вище за всі інші, крім ручних складних кімнат ADR-0013 (F.HARD_ROOMS),
+## які задумано складнішими. «Ліфт для силача» й «Провалля» строго вище за
 ## найскладніший урок / P4: їхня складність — у тому, хто що робить (вага, натяг), і це бачить P (механізми з порогом
 ## ваги: канат, полиця, ліфт).
 func _test_metrics() -> void:
@@ -488,7 +502,10 @@ func _test_metrics() -> void:
 		for b in m.branches:
 			print("      хибна гілка: ", b)
 		if F.V2_ROOMS.has(title):
-			_check(m.L >= 1 and m.L <= s.length, "%s: L=%d (рішень) ≤ ціни розв'язку %d" % [title, m.L, s.length])
+			# Кільце й подія механізму (люк, підкидання, злам полиці) — рішення без ціни (PuzzleMetrics._is_decision)
+			var free := _free_decisions(s)
+			_check(m.L >= 1 and m.L <= s.length + free, "%s: L=%d (рішень) ≤ ціни розв'язку %d + рішень без ціни %d" % [
+					title, m.L, s.length, free])
 			continue
 		easy_max = maxf(easy_max, m.score)
 		_check(m.L == s.length and m.score >= float(m.L) and m.score <= SCORE_MAX and not m.hard and m.P == 0,
@@ -497,10 +514,17 @@ func _test_metrics() -> void:
 	_check(cb != null and cb.hard and cb.L == 5, "«Гарматне ядро II»: складна, L=5 (ящик на противагу і з неї — два " +
 			"використання ліфта, між ними рішення легкого; легкий сходить з плити й скидає ядро на дошку — рішення без ціни)")
 	for title: String in ms:
-		if title != "room.cannonball_v2.title":
-			_check(cb != null and cb.score > (ms[title] as PuzzleMetrics).score,
-					"«Гарматне ядро II» (%.1f) вище за %s (%.1f)" % [cb.score if cb else 0.0, title,
-					(ms[title] as PuzzleMetrics).score])
+		if title == "room.cannonball_v2.title":
+			continue
+		if F.HARD_ROOMS.has(title):
+			# Ручна складна кімната (ADR-0013) — навпаки, складна й вища за «Ядро»
+			var hm: PuzzleMetrics = ms[title]
+			_check(cb != null and hm.hard and hm.score > cb.score, "%s (%.1f): складна й вища за «Гарматне ядро II» (%.1f)" % [
+					title, hm.score, cb.score if cb else 0.0])
+			continue
+		_check(cb != null and cb.score > (ms[title] as PuzzleMetrics).score,
+				"«Гарматне ядро II» (%.1f) вище за %s (%.1f)" % [cb.score if cb else 0.0, title,
+				(ms[title] as PuzzleMetrics).score])
 	_check(cb != null and cb.props.has("lift0") and cb.props.has("heavy_plateA"),
 			"«Гарматне ядро II»: P — ліфт і важка плита (%s)" % [cb.props if cb else []])
 	var want_props := {"room.lift_strongman.title": ["lift0", "rope0"], "room.chasm.title": ["rope0", "shelf0"]}

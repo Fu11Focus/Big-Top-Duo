@@ -121,6 +121,12 @@ msgstr "Провалля"
 msgid "room.cannonball_v2.title"
 msgstr "Гарматне ядро II"
 
+msgid "room.living_key.title"
+msgstr "Живий ключ"
+
+msgid "room.big_top.title"
+msgstr "Під куполом"
+
 msgid "room.generated.title"
 msgstr "Шоу №{seed}"
 

@@ -121,6 +121,12 @@ msgstr "The Chasm"
 msgid "room.cannonball_v2.title"
 msgstr "Cannonball II"
 
+msgid "room.living_key.title"
+msgstr "The Living Key"
+
+msgid "room.big_top.title"
+msgstr "Under the Big Top"
+
 msgid "room.generated.title"
 msgstr "Show #{seed}"
 
