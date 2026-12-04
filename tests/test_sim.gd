@@ -52,7 +52,7 @@ func _peak(hold_ticks: int) -> float:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str(w.players.map(func(p): return p.to_array()))
+	return var_to_str(w.snapshot())
 
 
 func _check(cond: bool, msg: String) -> void:

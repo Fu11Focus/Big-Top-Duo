@@ -662,7 +662,7 @@ func _run(inputs_fn: Callable, ticks: int) -> Array:
 	for t in ticks:
 		w.step(inputs_fn.call(t))
 		dashes += w.events.filter(func(e): return e.type == "dash").size()
-	return [var_to_str(w.players.map(func(p): return p.to_array())), dashes]
+	return [var_to_str(w.snapshot()), dashes]
 
 
 func _event(w: Sim, type: String) -> Dictionary:

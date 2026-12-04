@@ -581,8 +581,7 @@ func _place(p: Sim.Body, x: float, bottom: float) -> void:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles,
-			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
+	return var_to_str(w.snapshot())
 
 
 func _check(cond: bool, msg: String) -> void:

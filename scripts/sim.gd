@@ -227,8 +227,10 @@ class Crate extends Body:
 	var home := Vector2.ZERO
 	var moved_x := 0.0 # зсув за поточний крок (поштовхи, ліфт), щоб везти тих, хто стоїть зверху
 
+	## Повний стан ящика для знімка (Sim.snapshot). home і розмір сталі — не входять.
 	func to_array() -> Array:
-		return [x, y, vx, vy, on_ground, standing_on, on_crate, air_top_y]
+		return [x, y, vx, vy, on_ground, standing_on, on_crate, air_top_y, launched, moved_x,
+				prev_x, prev_y, pull_n, pull_k, pull_x0, pull_dx]
 
 
 class Player extends Body:
@@ -289,6 +291,8 @@ class Player extends Body:
 	func dash_frozen() -> bool:
 		return dash_left > DASH_STEPS
 
+	## Повний стан героя для знімка (Sim.snapshot): усе, що змінює step. Сталі id, body, w, h не входять.
+	## Порядок полів сталий (нові — лише в кінець: тести беруть зріз перших полів).
 	func to_array() -> Array:
 		return [x, y, vx, vy, on_ground, standing_on, coyote, buffer, prev_jump, facing,
 				launched, bump_cd, prev_bump, prev_action, aiming, aim, held_by,
@@ -299,7 +303,11 @@ class Player extends Body:
 				whip_hang_vy, moved_x,
 				pull_n, pull_k, pull_x0, pull_dx,
 				prev_dash, dash_ready, dash_left, dash_dir, dash_fall, on_crate, ring_pull,
-				grip_rope, on_rope, lift_stand, lift_air]
+				grip_rope, on_rope, lift_stand, lift_air,
+				# Нижче — поля, яких бракувало до P6: air_top_y впливає на висоту падіння (дошка,
+				# важке приземлення); решта — проміжні прапорці кроку й позиція для інтерполяції рендеру
+				air_top_y, prev_x, prev_y, firm, wants_bump, wants_action, released_action,
+				wants_ability, whip_fire]
 
 
 var level: LevelData
@@ -402,11 +410,54 @@ func _init(lvl: LevelData) -> void:
 		rope_taut.append(false)
 
 
-## Стан об'єктів світу для знімків детермінізму (тайли дверей — у level.tiles).
+## Групи знімка (індекси в snapshot()): для діагностики розсинхрону видно, яка частина розійшлася.
+const SNAP_TICK := 0
+const SNAP_PLAYERS := 1
+const SNAP_CRATES := 2
+const SNAP_WORLD := 3
+const SNAP_TILES := 4
+const SNAP_GROUPS: Array[String] = ["tick", "players", "crates", "world", "tiles"]
+
+
+## Повний стан симуляції (ADR-0014): усе, що змінюється в step і впливає на майбутні кадри
+## (плюс позиції для інтерполяції рендеру й підказки ритму — вони теж детерміновані). Звіряється
+## між ПК в онлайні й між прогонами в тестах детермінізму. Знімок — копія: наступні кроки його не змінюють.
+## [tick, герої, ящики, світ, тайли рівня]. Події кроку (events) — вихід, а не стан: не входять.
+## Рівень сталий, крім тайлів (двері, крихкі полиці, афіші змінюють лише level.tiles).
+func snapshot() -> Array:
+	return [tick, players.map(func(p: Player) -> Array: return p.to_array()),
+			crates.map(func(c: Crate) -> Array: return c.to_array()), world_state(), level.tiles.duplicate()]
+
+
+## Стан об'єктів світу й кімнати (група «world» знімка). Тайли дверей і полиць — у level.tiles.
 func world_state() -> Array:
-	return [crates.map(func(c: Crate) -> Array: return c.to_array()), plate_down, plate_latched, door_open,
-			fragile_broken, fragile_cracked, fragile_load, lift_offset, lift_move, lift_load,
-			rope_tension, rope_taut]
+	return [star_taken, completed, seesaw_down, plate_down, plate_latched, door_open,
+			fragile_broken, fragile_cracked, fragile_load, lift_offset, lift_move, lift_load, lift_prev,
+			rope_tension, rope_taut, seesaw_window, seesaw_cue, seesaw_cue_edge].duplicate(true)
+
+
+## Хеш повного стану для звірки між ПК. Однаковий на всіх платформах: знімок кодується
+## var_to_bytes (явний little-endian, float — точні біти IEEE) і хешується SHA-256 з ядра рушія.
+## Array.hash() не беремо: його алгоритм — деталь рушія, без гарантій стабільності між версіями.
+func state_hash() -> int:
+	return hash_value(snapshot())
+
+
+## Хеші груп знімка {tick, players, crates, world, tiles}: котра група розійшлася першою.
+func group_hashes() -> Dictionary:
+	var snap := snapshot()
+	var out := {}
+	for g in SNAP_GROUPS.size():
+		out[SNAP_GROUPS[g]] = hash_value(snap[g])
+	return out
+
+
+## Детермінований 64-бітний хеш значення (перші 8 байтів SHA-256 від var_to_bytes).
+static func hash_value(v: Variant) -> int:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(var_to_bytes(v))
+	return ctx.finish().decode_s64(0)
 
 
 func body_of(p: Player) -> Dictionary:
@@ -486,7 +537,7 @@ func _apply_input(p: Player, inp: Dictionary) -> void:
 		var my := clampf(inp.get("move_y", 0.0), -1.0, 1.0)
 		if inp.get("aim_digital", false):
 			p.aim = _turn_aim(p, move, my)
-		elif Vector2(move, my).length() >= THROW_AIM_DEADZONE:
+		elif _vlen(move, my) >= THROW_AIM_DEADZONE:
 			p.aim = _aim_from(p, move, my)
 		if p.aim.x != 0.0: # строго вгору — лишаємося обличчям туди, куди й були
 			p.facing = 1 if p.aim.x > 0.0 else -1
@@ -605,10 +656,10 @@ func _recoil(q: Player) -> void:
 
 ## Напрям кидка зі стіка. Без стіка — 45° туди, куди дивиться важкий. Завжди трохи вгору.
 func _aim_from(p: Player, mx: float, my: float) -> Vector2:
-	var v := Vector2(mx, my)
-	if v.length() < THROW_AIM_DEADZONE:
-		v = Vector2(p.facing, -1.0)
-	return _clamp_aim(v.normalized(), p.facing)
+	if _vlen(mx, my) < THROW_AIM_DEADZONE:
+		mx = float(p.facing)
+		my = -1.0
+	return _clamp_aim(_vnorm(mx, my), p.facing)
 
 
 ## Не нижче за мінімальний кут над горизонтом (одиничний вектор; side — бік, якщо x = 0).
@@ -619,23 +670,50 @@ func _clamp_aim(v: Vector2, side: int) -> Vector2:
 	return v
 
 
+# --- Векторна математика для детермінізму між платформами (ADR-0014) ---------
+# Методи Vector2 (length, normalized, dot, distance_to…) — це C++ рушія на 32-бітних float: залежно від
+# компілятора й прапорців збірки x*x + y*y може злитися в одну інструкцію FMA (ARM) або ні (x86), і останній
+# біт різниться (в офіційних збірках 4.7.2 macOS ARM і Linux x86 збігаються, але гарантії немає). GDScript-float 64-бітний, і кожна операція тут — окрема інструкція віртуальної машини, тож
+# злиття немає, а +, -, *, / і sqrt за IEEE 754 округлюються однаково всюди. Простих операцій над Vector2
+# (+, -, * на число, читання й запис x, y) це не стосується: у C++ це по одній операції на компоненту.
+
+## Довжина вектора (x, y).
+static func _vlen(x: float, y: float) -> float:
+	return sqrt(x * x + y * y)
+
+
+## Одиничний вектор у напрямку (x, y); для нульового — нульовий (як Vector2.normalized()).
+static func _vnorm(x: float, y: float) -> Vector2:
+	var l := _vlen(x, y)
+	if l == 0.0:
+		return Vector2.ZERO
+	return Vector2(x / l, y / l)
+
+
+## Скалярний добуток.
+static func _vdot(a: Vector2, b: Vector2) -> float:
+	return a.x * b.x + a.y * b.y
+
+
 ## Цифровий приціл (клавіші, хрестовина): ←/→ обертають напрям по дузі ліворуч/праворуч
 ## (через вертикаль можна за спину), ↑ — до вертикалі, ↓ — до горизонту на поточному боці.
 ## Без тригонометрії (лише множення й корінь), щоб результат був однаковий на всіх платформах.
 func _turn_aim(p: Player, mx: float, my: float) -> Vector2:
 	var t := deg_to_rad(THROW_AIM_TURN_DEG) * STEP # тангенс кроку повороту ≈ кут у радіанах
 	var v := p.aim
+	# Перпендикуляр до прицілу (-v.y, v.x) — «за годинниковою» на екрані: угору → праворуч → униз
 	if mx != 0.0:
-		# Вектор, перпендикулярний прицілу, «за годинниковою» на екрані: угору → праворуч → униз
-		v = (v + Vector2(-v.y, v.x) * t * mx).normalized()
+		v = _vnorm(v.x + -v.y * t * mx, v.y + v.x * t * mx)
 	if my < 0.0 and v.x != 0.0:
 		var side := signf(v.x)
-		v = (v - Vector2(-v.y, v.x) * t * side * -my).normalized()
+		var k := t * side * -my
+		v = _vnorm(v.x - -v.y * k, v.y - v.x * k)
 		if signf(v.x) != side or v.y > 0.0:
 			v = Vector2(0.0, -1.0) # дійшли до вертикалі — далі ↑ не крутить
 	elif my > 0.0:
 		var side := signf(v.x) if v.x != 0.0 else float(p.facing)
-		v = (v + Vector2(-v.y, v.x) * t * side * my).normalized()
+		var k := t * side * my
+		v = _vnorm(v.x + -v.y * k, v.y + v.x * k)
 	return _clamp_aim(v, p.facing)
 
 
@@ -814,12 +892,13 @@ func _whip_hang_update(p: Player) -> void:
 ## Стік задає напрям прицілу прямо (плавно, будь-який кут), клавіші й хрестовина повертають його
 ## до натиснутого напрямку. Легкий дивиться в бік прицілу.
 func _whip_steer(p: Player, inp: Dictionary) -> void:
-	var v := Vector2(clampf(inp.get("move_x", 0.0), -1.0, 1.0), clampf(inp.get("move_y", 0.0), -1.0, 1.0))
+	var mx := clampf(inp.get("move_x", 0.0), -1.0, 1.0)
+	var my := clampf(inp.get("move_y", 0.0), -1.0, 1.0)
 	if inp.get("aim_digital", false):
-		if v != Vector2.ZERO:
-			p.whip_aim = _whip_turn(p.whip_aim, v.normalized())
-	elif v.length() >= WHIP_AIM_DEADZONE:
-		p.whip_aim = v.normalized()
+		if mx != 0.0 or my != 0.0:
+			p.whip_aim = _whip_turn(p.whip_aim, _vnorm(mx, my))
+	elif _vlen(mx, my) >= WHIP_AIM_DEADZONE:
+		p.whip_aim = _vnorm(mx, my)
 	if p.whip_aim.x != 0.0: # строго вгору чи вниз — лишаємося обличчям туди, куди й були
 		p.facing = 1 if p.whip_aim.x > 0.0 else -1
 
@@ -829,13 +908,13 @@ func _whip_steer(p: Player, inp: Dictionary) -> void:
 func _whip_turn(v: Vector2, tgt: Vector2) -> Vector2:
 	var t := deg_to_rad(WHIP_AIM_TURN_DEG) * STEP # тангенс кроку повороту ≈ кут у радіанах
 	var cross := v.x * tgt.y - v.y * tgt.x
-	if cross == 0.0 and v.dot(tgt) > 0.0:
+	if cross == 0.0 and _vdot(v, tgt) > 0.0:
 		return tgt
 	var perp := Vector2(-v.y, v.x) # «за годинниковою» на екрані: праворуч → униз
 	var s := signf(cross)
 	if s == 0.0: # ціль рівно позаду — повертаємо через верх
 		s = -1.0 if perp.y > 0.0 else 1.0
-	var nv := (v + perp * t * s).normalized()
+	var nv := _vnorm(v.x + perp.x * t * s, v.y + perp.y * t * s)
 	var ncross := nv.x * tgt.y - nv.y * tgt.x
 	if cross != 0.0 and signf(ncross) != signf(cross):
 		return tgt # проскочили — ставимо точно
@@ -901,11 +980,12 @@ func _whip_assist(p: Player, aim: Vector2) -> Dictionary:
 	for r in level.rings.size():
 		var rc := ring_center(r)
 		var rfrom := _whip_origin_to(p, rc)
-		var rd := rc - rfrom
-		if rd.length() < 0.001:
+		var rdx := rc.x - rfrom.x
+		var rdy := rc.y - rfrom.y
+		if _vlen(rdx, rdy) < 0.001:
 			continue
-		var rdir := rd.normalized()
-		var rdot := aim.dot(rdir)
+		var rdir := _vnorm(rdx, rdy)
+		var rdot := _vdot(aim, rdir)
 		if rdot < best_dot:
 			continue
 		if _whip_trace(p, rfrom, rdir).ring == r:
@@ -930,12 +1010,13 @@ func _whip_trace(p: Player, from: Vector2, dir: Vector2) -> Dictionary:
 	var to := from
 	var reach := WHIP_RANGE - absf(from.x - (p.x + p.w / 2))
 	for s in range(1, int(reach) + 1):
-		var pt := from + dir * float(s)
-		if level.solid_at(floori(pt.x / TILE), floori(pt.y / TILE)):
+		var px := from.x + dir.x * s
+		var py := from.y + dir.y * s
+		if level.solid_at(floori(px / TILE), floori(py / TILE)):
 			break
-		to = pt
+		to = Vector2(px, py)
 		for r in level.rings.size():
-			if _point_near_ring(pt, r):
+			if _point_near_ring(px, py, r):
 				return {"to": to, "ring": r}
 	return {"to": to, "ring": -1}
 
@@ -951,10 +1032,10 @@ func ring_center(r: int) -> Vector2:
 	return Vector2((c.x + 0.5) * TILE, (c.y + 0.5) * TILE)
 
 
-func _point_near_ring(pt: Vector2, r: int) -> bool:
+func _point_near_ring(px: float, py: float, r: int) -> bool:
 	var rc := ring_center(r)
 	var half := RING_SIZE / 2 + WHIP_HIT_PAD
-	return absf(pt.x - rc.x) <= half and absf(pt.y - rc.y) <= half
+	return absf(px - rc.x) <= half and absf(py - rc.y) <= half
 
 
 ## Куди батіг підтягує легкого до кільця r (лівий край і низ тіла): під кільце, руки на кільці.

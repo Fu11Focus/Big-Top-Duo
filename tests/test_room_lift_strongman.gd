@@ -612,8 +612,7 @@ func _run(w: Sim, n: int) -> void:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.crates.map(func(c): return c.to_array()),
-			w.level.tiles, w.star_taken, w.completed, w.world_state()])
+	return var_to_str(w.snapshot())
 
 
 func _check(cond: bool, msg: String) -> void:

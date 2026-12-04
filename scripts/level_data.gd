@@ -232,11 +232,12 @@ func _parse_ropes(rows: PackedStringArray) -> void:
 	for k in mini(runs.size(), zones_t.size()):
 		var seg := runs[k]
 		var z := zones_t[k]
-		var zc := (Vector2(z.position) + Vector2(z.size) / 2.0) * TILE
-		var left := Vector2(int(seg.x0) * TILE, int(seg.row) * TILE)
-		var right := Vector2((int(seg.x0) + int(seg.len)) * TILE, int(seg.row) * TILE)
+		# Подвоєні координати в цілих (центр зони — на пів клітинки): точне порівняння без float на всіх платформах
+		var zc2 := (z.position * 2 + z.size) * TILE
+		var left2 := Vector2i(int(seg.x0), int(seg.row)) * 2 * TILE
+		var right2 := Vector2i(int(seg.x0) + int(seg.len), int(seg.row)) * 2 * TILE
 		# Ближчий кінець — до центру зони; рівно — лівий (детерміновано)
-		seg.anchor = 1 if zc.distance_squared_to(right) < zc.distance_squared_to(left) else 0
+		seg.anchor = 1 if zc2.distance_squared_to(right2) < zc2.distance_squared_to(left2) else 0
 		seg.zone = z
 		ropes.append(seg)
 

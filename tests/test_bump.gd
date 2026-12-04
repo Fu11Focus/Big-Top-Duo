@@ -220,7 +220,7 @@ func _side_by_side(w: Sim) -> Sim:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles])
+	return var_to_str(w.snapshot())
 
 
 func _check(cond: bool, msg: String) -> void:

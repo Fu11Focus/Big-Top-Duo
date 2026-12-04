@@ -443,7 +443,7 @@ func _settle(w: Sim, n := 20) -> void:
 
 
 func _snapshot(w: Sim) -> Array:
-	return w.players.map(func(p: Sim.Player) -> Array: return p.to_array())
+	return w.snapshot()
 
 
 func _check(cond: bool, label: String) -> void:

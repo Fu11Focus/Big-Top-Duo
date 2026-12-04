@@ -385,8 +385,8 @@ func _test_determinism_with_interaction() -> void:
 	for t in 1200:
 		a.step(script.call(t))
 		b.step(script.call(t))
-	var sa := var_to_str(a.players.map(func(p): return p.to_array()))
-	var sb := var_to_str(b.players.map(func(p): return p.to_array()))
+	var sa := var_to_str(a.snapshot())
+	var sb := var_to_str(b.snapshot())
 	_check(sa == sb, "детермінізм з взаємодією героїв (1200 кроків)")
 
 

@@ -108,7 +108,7 @@ func _init() -> void:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(pl): return pl.to_array()), w.tick])
+	return var_to_str(w.snapshot())
 
 
 func _check(cond: bool, msg: String) -> void:
