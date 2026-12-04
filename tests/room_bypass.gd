@@ -1,66 +1,52 @@
 extends RefCounted
-## Перебір обхідних шляхів у кімнатах-уроках: усі дії з таблиці досяжності (docs/design/reach.md),
-## окрім кидка, батога й підкидної дошки. Стос «гиря на ящику» пробуємо лише в кімнатах з ящиком. Дії легкого — також із ривком (RB) у будь-який крок польоту.
+## Перебір обхідних шляхів у кімнатах: дії героїв з таблиці досяжності (docs/design/reach.md),
+## окрім кидка й підкидної дошки. Дії легкого — також із ривком (RB) у будь-який крок польоту.
+## Дії «з ящика» (легкий чи піраміда на ящику, важкий з ящика; CRATE_*_KINDS) — окремі списки: ящик 0 кімнати
+## ставиться в точку дії (перебір щедрий: чи можна дотягти ящик туди, не перевіряємо).
+## Кімната — індекс Rooms.LIST або {"rows": PackedStringArray, "latch": Array} (згенеровані кімнати пулу, ітерація 4 P5).
+## Ціль легкого — зірка (light_star) або клітинка (light_cell: торкнутися її, напр. над верхом вежі).
 ## Кожну дію пробуємо в багатьох точках біля цілі,
 ## з найкращим моментом натискання (перебором, як у tests/test_reach.gd) і двома способами кермування.
 ## Кімната вимагає задуманої дії, якщо жодна з цих спроб не дістає цілі.
 ##
 ## Не тест сам по собі (tools/test.sh запускає лише test_*.gd): його підключають test_zones,
-## test_seesaw і test_abilities через preload.
+## test_zones, test_seesaw, test_puzzles і test_room_cannonball_v2 через preload.
 
 const T := LevelData.TILE
 
 ## Дії легкого (ціль — зірка).
 enum {
-	LIGHT_JUMP,          # легкий сам
-	LIGHT_BELL,          # легкий з гирі
-	PYRAMID,             # легкий стрибає з голови важкого, що стоїть
-	PYRAMID_JUMP,        # піраміда в стрибку: важкий стрибає, легкий відштовхується в момент t
-	PYRAMID_BELL,        # піраміда на гирі
-	PYRAMID_JUMP_BELL,   # піраміда в стрибку з гирі
-	BUMP_GROUND,         # удар пузом, легкий на землі перед важким
-	BUMP_HEAD,           # удар пузом з голови
-	BUMP_HEAD_JUMP,      # удар пузом з голови в стрибку важкого (удар у момент t)
-	BUMP_HEAD_BELL,      # удар пузом з голови важкого на гирі
-	BUMP_HEAD_JUMP_BELL, # те саме в стрибку з гирі
-	LIGHT_STACK,         # легкий зі стосу «гиря на ящику» (потрібен ящик у кімнаті)
-	PYRAMID_STACK,       # піраміда на стосі: важкий на гирі на ящику, легкий з його голови
-	PYRAMID_JUMP_STACK,  # піраміда в стрибку зі стосу
+	LIGHT_JUMP,     # легкий сам
+	PYRAMID,        # легкий стрибає з голови важкого, що стоїть
+	PYRAMID_JUMP,   # піраміда в стрибку: важкий стрибає, легкий відштовхується в момент t
+	BUMP_GROUND,    # удар пузом, легкий на землі перед важким
+	BUMP_HEAD,      # удар пузом з голови
+	BUMP_HEAD_JUMP, # удар пузом з голови в стрибку важкого (удар у момент t)
+	CRATE_LIGHT,    # легкий стрибає з ящика
+	CRATE_PYRAMID,  # піраміда на ящику: важкий стоїть на ящику, легкий стрибає з його голови
 }
 
 ## Дії важкого (ціль — уступ).
 enum {
-	HEAVY_JUMP,            # важкий сам
-	HEAVY_BELL,            # важкий з гирі
-	HEAVY_ON_LIGHT,        # важкий стрибає з голови легкого
-	HEAVY_ON_LIGHT_JUMP,   # те саме, а легкий підстрибує під ним (важкий відштовхується в момент t)
-	HEAVY_ON_LIGHT_BELL,   # важкий з голови легкого, що стоїть на гирі
-	HEAVY_ON_LIGHT_JUMP_BELL,
-	HEAVY_STACK,           # важкий зі стосу «гиря на ящику» (потрібен ящик у кімнаті)
-	HEAVY_ON_LIGHT_STACK,  # важкий з голови легкого, що стоїть на стосі
+	HEAVY_JUMP,          # важкий сам
+	HEAVY_ON_LIGHT,      # важкий стрибає з голови легкого
+	HEAVY_ON_LIGHT_JUMP, # те саме, а легкий підстрибує під ним (важкий відштовхується в момент t)
+	CRATE_HEAVY,         # важкий стрибає з ящика
 }
 
-const LIGHT_KINDS := [LIGHT_JUMP, LIGHT_BELL, PYRAMID, PYRAMID_JUMP, PYRAMID_BELL, PYRAMID_JUMP_BELL,
-		BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL,
-		LIGHT_STACK, PYRAMID_STACK, PYRAMID_JUMP_STACK]
-const NO_BELL_KINDS := [LIGHT_JUMP, PYRAMID, PYRAMID_JUMP, BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP]
-const HEAVY_KINDS := [HEAVY_JUMP, HEAVY_BELL, HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP, HEAVY_ON_LIGHT_BELL,
-		HEAVY_ON_LIGHT_JUMP_BELL, HEAVY_STACK, HEAVY_ON_LIGHT_STACK]
-## Дії зі стосу «гиря на ящику»: у кімнаті без ящика їх пропускаємо
-const STACK_KINDS := [LIGHT_STACK, PYRAMID_STACK, PYRAMID_JUMP_STACK]
-const HEAVY_STACK_KINDS := [HEAVY_STACK, HEAVY_ON_LIGHT_STACK]
+const LIGHT_KINDS := [LIGHT_JUMP, PYRAMID, PYRAMID_JUMP, BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP]
+const HEAVY_KINDS := [HEAVY_JUMP, HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP]
+## Дії з ящика (лише в кімнатах, де є ящик).
+const CRATE_LIGHT_KINDS := [CRATE_LIGHT, CRATE_PYRAMID]
+const CRATE_HEAVY_KINDS := [CRATE_HEAVY]
 
-const _BELL_KINDS := [LIGHT_BELL, PYRAMID_BELL, PYRAMID_JUMP_BELL, BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL]
-const _TIMED_KINDS := [PYRAMID_JUMP, PYRAMID_JUMP_BELL, BUMP_HEAD_JUMP, BUMP_HEAD_JUMP_BELL, PYRAMID_JUMP_STACK]
-const _HEAVY_BELL_KINDS := [HEAVY_BELL, HEAVY_ON_LIGHT_BELL, HEAVY_ON_LIGHT_JUMP_BELL]
-const _HEAVY_TIMED_KINDS := [HEAVY_ON_LIGHT_JUMP, HEAVY_ON_LIGHT_JUMP_BELL]
-const _KIND_NAMES := ["легкий сам", "легкий з гирі", "піраміда", "піраміда в стрибку", "піраміда на гирі",
-		"піраміда в стрибку з гирі", "удар пузом з землі", "удар пузом з голови",
-		"удар пузом з голови в стрибку", "удар пузом з голови на гирі", "удар пузом з голови в стрибку з гирі",
-		"легкий зі стосу", "піраміда на стосі", "піраміда в стрибку зі стосу"]
-const _HEAVY_KIND_NAMES := ["важкий сам", "важкий з гирі", "важкий з голови легкого",
-		"важкий з голови легкого в стрибку", "важкий з голови легкого на гирі",
-		"важкий з голови легкого в стрибку на гирі", "важкий зі стосу", "важкий з голови легкого на стосі"]
+const _BUMP_KINDS := [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP]
+const _TIMED_KINDS := [PYRAMID_JUMP, BUMP_HEAD_JUMP]
+const _HEAVY_TIMED_KINDS := [HEAVY_ON_LIGHT_JUMP]
+const _KIND_NAMES := ["легкий сам", "піраміда", "піраміда в стрибку", "удар пузом з землі", "удар пузом з голови",
+		"удар пузом з голови в стрибку", "легкий з ящика", "піраміда на ящику"]
+const _HEAVY_KIND_NAMES := ["важкий сам", "важкий з голови легкого", "важкий з голови легкого в стрибку",
+		"важкий з ящика"]
 
 const RANGE := 8        # на скільки тайлів ліворуч і праворуч від цілі ставимо героїв
 const BUMP_RANGE := 14  # удар пузом летить далеко: його пробуємо ширше
@@ -75,43 +61,68 @@ static var _last_air := 0 # номер поточного кроку польо�
 
 
 ## Перша вдала спроба легкого дістати зірку star_i у кімнаті room, або "" — якщо жодна не дістала.
-static func light_star(room: int, star_i: int, kinds: Array) -> String:
-	var lvl := Rooms.load_room(room)
-	var star: Vector2i = lvl.stars[star_i]
+static func light_star(room: Variant, star_i: int, kinds: Array) -> String:
+	var lvl := _level(room)
+	return _light_target(room, lvl.stars[star_i], star_i, kinds)
+
+
+## Перша вдала спроба легкого торкнутися клітинки cell (напр., над верхом вежі), або "". skip(cx, ground) — точки, з яких
+## не пробувати (напр., звідки до цілі й так дійти ходою: верх вежі, що стоїть на підлозі, — теж «підлога» для _ground).
+static func light_cell(room: Variant, cell: Vector2i, kinds: Array, skip := Callable()) -> String:
+	return _light_target(room, cell, -1, kinds, skip)
+
+
+## Карта кімнати: індекс Rooms.LIST або {"rows", "latch"}.
+static func _level(room: Variant) -> LevelData:
+	if room is int:
+		return Rooms.load_room(room)
+	var d: Dictionary = room
+	return LevelData.parse(d.rows, d.get("latch", []))
+
+
+## star_i ≥ 0 — ціль зірка (клітинка star), інакше — дотик до клітинки star.
+static func _light_target(room: Variant, star: Vector2i, star_i: int, kinds: Array, skip := Callable()) -> String:
+	var lvl := _level(room)
+	var probe := Sim.new(lvl)
+	if lvl.crate_cells.is_empty():
+		kinds = kinds.filter(func(k: int) -> bool: return not k in CRATE_LIGHT_KINDS)
 	var star_cx := (star.x + 0.5) * T
 	var star_bottom := (star.y + 1) * T
 	for kind: int in kinds:
-		if kind in STACK_KINDS and lvl.crate_cells.is_empty():
-			continue
-		var rng := BUMP_RANGE if kind in [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL,
-				BUMP_HEAD_JUMP_BELL] else RANGE
+		var rng := BUMP_RANGE if kind in _BUMP_KINDS else RANGE
 		var ts: Array = range(0, MAX_T + 1) if kind in _TIMED_KINDS else [0]
 		for k in range(-rng * 2, rng * 2 + 1):
 			var cx := star_cx + k * T / 2.0
+			if skip.is_valid() and skip.call(cx, _ground(probe, cx)):
+				continue
 			for t: int in ts:
 				for steer in [STEER_ALWAYS, STEER_LATE]:
-					if _light_try(room, star_i, kind, cx, t, steer):
+					if _light_try(room, star, star_i, kind, cx, t, steer):
 						return "%s (x=%.1f тайла, t=%d)" % [_KIND_NAMES[kind], cx / T, t]
 					# Ривок (RB) висоти не додає: до ривка політ той самий, а з ривком і після нього
 					# легкий не вище точки, звідки рвонув. Тож пробуємо лише ті кроки польоту, де верх
 					# легкого (без ривка) вище низу зірки: з нижчої точки зірки вже не торкнутися
 					var highs := _last_high.duplicate()
 					for d: int in highs:
-						if _light_try(room, star_i, kind, cx, t, steer, d):
+						if _light_try(room, star, star_i, kind, cx, t, steer, d):
 							return "%s + ривок (x=%.1f тайла, t=%d, ривок на кроці польоту %d)" % [
 									_KIND_NAMES[kind], cx / T, t, d]
 	return ""
 
 
 ## Перша вдала спроба важкого стати на поверхню на висоті top_y правіше за x_min, або "".
-static func heavy_ledge(room: int, top_y: float, x_min: float, kinds: Array) -> String:
-	var no_crate := Rooms.load_room(room).crate_cells.is_empty()
+## skip(cx, ground) — як у light_cell.
+static func heavy_ledge(room: Variant, top_y: float, x_min: float, kinds: Array, skip := Callable()) -> String:
+	var lvl := _level(room)
+	if lvl.crate_cells.is_empty():
+		kinds = kinds.filter(func(k: int) -> bool: return k != CRATE_HEAVY)
+	var probe := Sim.new(lvl)
 	for kind: int in kinds:
-		if kind in HEAVY_STACK_KINDS and no_crate:
-			continue
 		var ts: Array = range(0, MAX_T + 1) if kind in _HEAVY_TIMED_KINDS else [0]
 		for k in range(1, RANGE * 2 + 1):
 			var cx := x_min - k * T / 2.0
+			if skip.is_valid() and skip.call(cx, _ground(probe, cx)):
+				continue
 			for t: int in ts:
 				if _heavy_try(room, top_y, x_min, kind, cx, t):
 					return "%s (x=%.1f тайла, t=%d)" % [_HEAVY_KIND_NAMES[kind], cx / T, t]
@@ -122,13 +133,13 @@ static func heavy_ledge(room: int, top_y: float, x_min: float, kinds: Array) -> 
 
 ## dash_at — на якому кроці польоту (від відриву) легкий робить ривок у бік зірки; -1 — без ривка.
 ## Після спроби в _last_high — кроки польоту, з яких ривок стартував би вище низу зірки.
-static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, steer: int, dash_at := -1) -> bool:
+static func _light_try(room: Variant, star: Vector2i, star_i: int, kind: int, cx: float, t: int, steer: int,
+		dash_at := -1) -> bool:
 	_last_high = []
 	_last_air = 0
-	var w := Sim.new(Rooms.load_room(room))
+	var w := Sim.new(_level(room))
 	var heavy := w.players[Sim.HEAVY]
 	var light := w.players[Sim.LIGHT]
-	var star: Vector2i = w.level.stars[star_i]
 	var star_cx := (star.x + 0.5) * T
 	var star_bottom := (star.y + 1) * T
 	var dir := 1 if star_cx >= cx else -1
@@ -136,16 +147,8 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 	if is_nan(ground):
 		return false
 	var stand := ground
-	if kind in _BELL_KINDS:
-		if not _put_bell(w, cx, ground):
-			return false
-		stand = w.bell.y
-	elif kind in STACK_KINDS:
-		if not _put_stack(w, cx, ground):
-			return false
-		stand = w.bell.y
 	match kind:
-		LIGHT_JUMP, LIGHT_BELL, LIGHT_STACK:
+		LIGHT_JUMP:
 			if not _place(w, light, cx, stand):
 				return false
 			_park(w, heavy, cx)
@@ -155,6 +158,21 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 			var hx := cx - dir * (light.w / 2 + heavy.w / 2 + 0.5)
 			if not _place(w, heavy, hx, stand):
 				return false
+		CRATE_LIGHT, CRATE_PYRAMID:
+			if not _place_crate(w, cx, stand):
+				return false
+			_park(w, heavy, cx)
+			_settle(w, 2)
+			var top := w.crates[0].y
+			if kind == CRATE_LIGHT:
+				if not _place(w, light, cx, top - 0.5):
+					return false
+			else:
+				if not _place(w, heavy, cx, top - 0.5):
+					return false
+				_settle(w, 2)
+				if not _place(w, light, cx, heavy.y - 0.5):
+					return false
 		_:
 			if not _place(w, heavy, cx, stand):
 				return false
@@ -162,12 +180,13 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 			if not _place(w, light, cx, heavy.y - 0.5):
 				return false
 	_settle(w, 6)
-	if kind in [PYRAMID, PYRAMID_JUMP, PYRAMID_BELL, PYRAMID_JUMP_BELL, BUMP_HEAD, BUMP_HEAD_JUMP,
-			BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL, PYRAMID_STACK, PYRAMID_JUMP_STACK] and light.standing_on != heavy.id:
+	if kind in [PYRAMID, PYRAMID_JUMP, BUMP_HEAD, BUMP_HEAD_JUMP, CRATE_PYRAMID] and light.standing_on != heavy.id:
+		return false
+	if kind == CRATE_LIGHT and light.on_crate != 0 or kind == CRATE_PYRAMID and heavy.on_crate != 0:
 		return false
 	heavy.facing = dir
-	var is_bump := kind in [BUMP_GROUND, BUMP_HEAD, BUMP_HEAD_JUMP, BUMP_HEAD_BELL, BUMP_HEAD_JUMP_BELL]
-	var heavy_jumps := kind in [PYRAMID_JUMP, PYRAMID_JUMP_BELL, BUMP_HEAD_JUMP, BUMP_HEAD_JUMP_BELL, PYRAMID_JUMP_STACK]
+	var is_bump := kind in _BUMP_KINDS
+	var heavy_jumps := kind in [PYRAMID_JUMP, BUMP_HEAD_JUMP]
 	var gone := false # легкий уже відірвався (стрибнув або його запустили)
 	for i in 240:
 		var hin := _in()
@@ -189,7 +208,7 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 				lin.move_x = signf(dx) if dx != 0.0 else float(light.facing)
 			_last_air += 1
 		w.step([hin, lin])
-		if w.star_taken[star_i]:
+		if star_i >= 0 and w.star_taken[star_i] or star_i < 0 and w._touches_cell(light, star):
 			return true
 		if not gone:
 			gone = light.launched or (not light.on_ground and light.standing_on == -1 and light.vy < 0.0)
@@ -208,27 +227,26 @@ static func _light_try(room: int, star_i: int, kind: int, cx: float, t: int, ste
 	return false
 
 
-static func _heavy_try(room: int, top_y: float, x_min: float, kind: int, cx: float, t: int) -> bool:
-	var w := Sim.new(Rooms.load_room(room))
+static func _heavy_try(room: Variant, top_y: float, x_min: float, kind: int, cx: float, t: int) -> bool:
+	var w := Sim.new(_level(room))
 	var heavy := w.players[Sim.HEAVY]
 	var light := w.players[Sim.LIGHT]
 	var ground := _ground(w, cx)
 	if is_nan(ground):
 		return false
 	var stand := ground
-	if kind in _HEAVY_BELL_KINDS:
-		if not _put_bell(w, cx, ground):
-			return false
-		stand = w.bell.y
-	elif kind in HEAVY_STACK_KINDS:
-		if not _put_stack(w, cx, ground):
-			return false
-		stand = w.bell.y
 	match kind:
-		HEAVY_JUMP, HEAVY_BELL, HEAVY_STACK:
+		HEAVY_JUMP:
 			if not _place(w, heavy, cx, stand):
 				return false
 			_park(w, light, cx)
+		CRATE_HEAVY:
+			if not _place_crate(w, cx, stand):
+				return false
+			_park(w, light, cx)
+			_settle(w, 2)
+			if not _place(w, heavy, cx, w.crates[0].y - 0.5):
+				return false
 		_:
 			if not _place(w, light, cx, stand):
 				return false
@@ -236,8 +254,9 @@ static func _heavy_try(room: int, top_y: float, x_min: float, kind: int, cx: flo
 			if not _place(w, heavy, cx, light.y - 0.5):
 				return false
 	_settle(w, 6)
-	if kind in [HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP, HEAVY_ON_LIGHT_BELL, HEAVY_ON_LIGHT_JUMP_BELL, HEAVY_ON_LIGHT_STACK] \
-			and heavy.standing_on != light.id:
+	if kind in [HEAVY_ON_LIGHT, HEAVY_ON_LIGHT_JUMP] and heavy.standing_on != light.id:
+		return false
+	if kind == CRATE_HEAVY and heavy.on_crate != 0:
 		return false
 	var light_jumps := kind in _HEAVY_TIMED_KINDS
 	for i in 240:
@@ -278,45 +297,6 @@ static func _ground(w: Sim, cx: float) -> float:
 	return (row + 1) * T
 
 
-## Кладе гирю центром у cx на висоту ground. false — не влазить.
-static func _put_bell(w: Sim, cx: float, ground: float) -> bool:
-	var b := w.bell
-	b.holder = -1
-	b.pull_n = 0
-	b.x = cx - b.w / 2
-	b.y = ground - b.h
-	b.vx = 0.0
-	b.vy = 0.0
-	b.prev_x = b.x
-	b.prev_y = b.y
-	b.air_top_y = b.y
-	b.on_ground = false
-	b.standing_on = -1
-	return not w._box_hits_tile(b.x, b.y, b.w, b.h)
-
-
-## Стос «гиря на ящику»: перший ящик кімнати центром у cx на висоту ground, гиря на ньому
-## (у грі важкий стрибає над ящиком і скидає гирю з-під ніг). false — не влазить або ящика немає.
-static func _put_stack(w: Sim, cx: float, ground: float) -> bool:
-	if w.crates.is_empty():
-		return false
-	var c := w.crates[0]
-	c.pull_n = 0
-	c.x = cx - c.w / 2
-	c.y = ground - c.h
-	c.vx = 0.0
-	c.vy = 0.0
-	c.prev_x = c.x
-	c.prev_y = c.y
-	c.air_top_y = c.y
-	c.on_ground = false
-	c.standing_on = -1
-	c.on_crate = -1
-	if w._box_hits_tile(c.x, c.y, c.w, c.h):
-		return false
-	return _put_bell(w, cx, c.y)
-
-
 ## Ставить героя центром у cx ногами на bottom. false — там тверде.
 static func _place(w: Sim, p: Sim.Player, cx: float, bottom: float) -> bool:
 	p.x = cx - p.w / 2
@@ -329,6 +309,20 @@ static func _place(w: Sim, p: Sim.Player, cx: float, bottom: float) -> bool:
 	p.on_ground = false
 	p.standing_on = -1
 	return not w._box_hits_tile(p.x, p.y, p.w, p.h)
+
+
+## Ставить ящик 0 центром у cx на bottom. false — там тверде.
+static func _place_crate(w: Sim, cx: float, bottom: float) -> bool:
+	var c := w.crates[0]
+	c.x = cx - c.w / 2
+	c.y = bottom - c.h
+	c.vx = 0.0
+	c.vy = 0.0
+	c.prev_x = c.x
+	c.prev_y = c.y
+	c.air_top_y = c.y
+	c.on_ground = false
+	return not w._box_hits_tile(c.x, c.y, c.w, c.h)
 
 
 ## Відводить героя, що не бере участі, подалі від точки дії (на його спавн або в протилежний бік).

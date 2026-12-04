@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — press {buttons}"
 
 msgid "hud.help"
-msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Ability: top button · Q · .\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓      Air dash (light): RB · F · ;\nLeave: Back · Restart: hold Back · R · Reset: Esc · Language: F2 · Room: F3"
+msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Ability: top button · Q · .\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓      Air dash (light): RB · F · ;\nLeave: Back · Restart: hold Back · R · Reset: Esc · Language: F2 · Room: F3 · Pause & room select: Start · P"
 
 #. Short toast after switching language, {language} — language name
 msgid "hud.language_changed"
@@ -112,5 +112,68 @@ msgstr "Two Trips"
 msgid "room.cannonball.title"
 msgstr "Cannonball"
 
+msgid "room.lift_strongman.title"
+msgstr "Strongman's Lift"
+
+msgid "room.chasm.title"
+msgstr "The Chasm"
+
+msgid "room.cannonball_v2.title"
+msgstr "Cannonball II"
+
+msgid "room.living_key.title"
+msgstr "The Living Key"
+
+msgid "room.big_top.title"
+msgstr "Under the Big Top"
+
+msgid "room.equilibrists.title"
+msgstr "The Equilibrists"
+
+msgid "room.double_lock.title"
+msgstr "Double Lock"
+
+msgid "room.guard_change.title"
+msgstr "Changing of the Guard"
+
+msgid "room.generated.title"
+msgstr "Show #{seed}"
+
 msgid "room.sandbox.title"
 msgstr "Sandbox"
+
+#. Pause menu (Start / P): title and items
+msgid "menu.pause.title"
+msgstr "Paused"
+
+msgid "menu.pause.resume"
+msgstr "Resume"
+
+msgid "menu.pause.rooms"
+msgstr "Rooms"
+
+#. Room list title in the pause menu
+msgid "menu.rooms.title"
+msgstr "Choose a room"
+
+#. Room list item: {number} — room number in the game, {title} — room title
+msgid "menu.rooms.item"
+msgstr "{number}. {title}"
+
+#. Difficulty blocks in the room list
+msgid "menu.rooms.block.tutorial"
+msgstr "Tutorial"
+
+msgid "menu.rooms.block.medium"
+msgstr "Medium"
+
+msgid "menu.rooms.block.hard"
+msgstr "Hard"
+
+#. Developer-only block: frozen generator pools (atomic and H)
+msgid "menu.rooms.block.frozen"
+msgstr "Generator archive"
+
+#. Hint at the bottom of the menu: {confirm} and {back} — gamepad button labels (A and B or ✕ and ○)
+msgid "menu.hint"
+msgstr "{confirm} · Enter — select      {back} · Backspace — back      Start · P — back to game"

@@ -47,6 +47,17 @@ const SHADOW_DESYNC_FRAMES := 10
 const SHADOW_BUTTONS: Array[String] = ["jump", "bump", "action", "ability", "dash", "leave"]
 ## Клавіша перезапуску кімнати (фізична, тримати): не зайнята жодною половиною клавіатури.
 const RESTART_KEY := KEY_R
+## Меню паузи з клавіатури (фізичні клавіші): відкрити/закрити, вгору, вниз, вибрати, назад.
+## Esc не беремо — він скидає слоти гравців; P і Backspace не зайняті жодною половиною клавіатури.
+const MENU_KEYS := {
+	"toggle": [KEY_P],
+	"up": [KEY_UP, KEY_W],
+	"down": [KEY_DOWN, KEY_S],
+	"confirm": [KEY_ENTER, KEY_SPACE],
+	"back": [KEY_BACKSPACE],
+}
+## Наскільки треба відхилити стік, щоб курсор меню зрушив (0..1): більше за мертву зону, щоб не бігав сам.
+const MENU_STICK := 0.5
 ## Ривок (dash): F для WASD і «;» для стрілок. Shift/Ctrl не беремо: фізичні KEY_SHIFT/KEY_CTRL
 ## не розрізняють лівий і правий, тож ривок одного гравця спрацьовував би від клавіші іншого.
 const KEYBOARDS := {
@@ -234,6 +245,23 @@ func player_input(slot: int) -> Dictionary:
 		return Sim.EMPTY_INPUT.duplicate()
 	return {"move_x": s.move_x, "move_y": s.move_y, "jump": s.jump, "bump": s.bump, "action": s.action,
 			"ability": s.ability, "aim_digital": s.aim_digital, "dash": s.dash}
+
+
+## Кнопки меню паузи, утримувані зараз будь-яким пристроєм (меню керує будь-хто, навіть не приєднаний):
+## {up, down, confirm, back, toggle}. Геймпад: хрестовина / лівий стік, A, B, Start. Клавіатура — MENU_KEYS.
+## Читається напряму з Input: меню не належить симуляції й у Sim не потрапляє.
+func menu_buttons() -> Dictionary:
+	var out := {}
+	for b: String in MENU_KEYS:
+		out[b] = _held(MENU_KEYS[b])
+	for d in Input.get_connected_joypads():
+		var y := Input.get_joy_axis(d, JOY_AXIS_LEFT_Y)
+		out.up = out.up or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_UP) or y < -MENU_STICK
+		out.down = out.down or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN) or y > MENU_STICK
+		out.confirm = out.confirm or Input.is_joy_button_pressed(d, JOY_BUTTON_A)
+		out.back = out.back or Input.is_joy_button_pressed(d, JOY_BUTTON_B)
+		out.toggle = out.toggle or Input.is_joy_button_pressed(d, JOY_BUTTON_START)
+	return out
 
 
 func is_active(slot: int) -> bool:

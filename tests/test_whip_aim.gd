@@ -1,6 +1,6 @@
 extends SceneTree
-## Приціл батога легкого (Y): затиснув — стоїть і цілиться, відпустив — удар; автонаведення,
-## швидкий удар коротким натисканням, кімната «Батіг» з геймпада й клавіатури.
+## Приціл батога легкого (Y): затиснув — стоїть і цілиться, відпустив — удар; автонаведення на кільця,
+## швидкий удар коротким натисканням, пауза між ударами. Батіг чіпляє лише кільця @ (ADR-0010).
 ## Запуск: tools/test.sh
 
 const T := LevelData.TILE
@@ -17,12 +17,11 @@ func _init() -> void:
 	_test_assist_snaps()
 	_test_assist_limits()
 	_test_assist_priority()
-	_test_partner_in_air()
 	_test_hand_origin_wall()
+	_test_assist_overhead()
 	_test_tap_forward()
 	_test_preview()
-	_test_room_whip_pad()
-	_test_room_whip_keyboard()
+	_test_cooldown()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
@@ -146,133 +145,101 @@ func _test_digital_turn() -> void:
 			"клавіші вниз-ліворуч — діагональ %s" % str(light.whip_aim))
 
 
-## Ціль у межах кута від прицілу — удар з руки в центр її рамки.
+## Кільце в межах кута від прицілу — удар з руки в центр кільця.
 func _test_assist_snaps() -> void:
-	var w := _bell_out(_flat())
+	# Легкий центром у 12 * T, рука на висоті центру: кільце (15, 10) праворуч-угорі ≈19° над горизонтом
+	var w := _with_rings([Vector2i(15, 10)])
 	var light := w.players[1]
 	_put(w, light, 12 * T)
-	# Гиря висить праворуч-угорі під кутом ≈20° над горизонтом
-	var from := _center(light)
-	var c := from + Vector2(40.0, -14.5)
-	var e := _aimed_at(w, w.bell, c, 1.0, 0.0)
-	_check(not e.is_empty() and e.hit and e.kettlebell, "автонаведення: ціль за ≈20° від прицілу — влучив")
-	_check(not e.is_empty() and e.dir.is_equal_approx((c - _hand(light, 1)).normalized()), "удар — з руки точно в центр цілі")
-	# ≈40° від прицілу — ще в межах ±45°
-	w = _bell_out(_flat())
+	var hand := _hand(light, 1)
+	var e := _aimed_event(w, 1.0, 0.0)
+	_check(not e.is_empty() and e.hit and e.ring == 0, "автонаведення: кільце за ≈19° від прицілу — влучив")
+	_check(not e.is_empty() and e.dir.is_equal_approx((w.ring_center(0) - hand).normalized()),
+			"удар — з руки точно в центр кільця")
+	# Кільце (15, 9) — ≈33° від прицілу, ще в межах ±45°
+	w = _with_rings([Vector2i(15, 9)])
 	light = w.players[1]
 	_put(w, light, 12 * T)
-	from = _center(light)
-	c = _hand(light, 1) + Vector2(30.0, -25.2)
-	e = _aimed_at(w, w.bell, c, 1.0, 0.0)
-	_check(not e.is_empty() and e.hit and e.kettlebell, "ціль за ≈40° від прицілу — ще влучає (межа 45°)")
+	e = _aimed_event(w, 1.0, 0.0)
+	_check(not e.is_empty() and e.hit and e.ring == 0, "кільце за ≈33° від прицілу — ще влучає (межа 45°)")
 
 
-## Поза кутом або за стіною автонаведення не спрацьовує.
+## Поза кутом, за стіною чи далі за дальність автонаведення не спрацьовує.
 func _test_assist_limits() -> void:
-	var w := _bell_out(_flat())
+	var w := _with_rings([Vector2i(13, 9)]) # ≈60° від прицілу
 	var light := w.players[1]
 	_put(w, light, 12 * T)
-	var e := _aimed_at(w, w.bell, _hand(light, 1) + Vector2(25.0, -30.0), 1.0, 0.0) # ≈50° від прицілу
-	_check(not e.is_empty() and not e.hit and e.dir.is_equal_approx(Vector2(1, 0)), "ціль за ≈50° від прицілу — повз")
+	var e := _aimed_event(w, 1.0, 0.0)
+	_check(not e.is_empty() and not e.hit and e.dir.is_equal_approx(Vector2(1, 0)), "кільце за ≈60° від прицілу — повз")
 	# За стіною (стовп у колонці 26)
-	w = _bell_out(_flat())
+	w = _with_rings([Vector2i(27, 10)])
 	light = w.players[1]
 	_put(w, light, 26 * T - 20.0)
-	var from := _center(light)
-	e = _aimed_at(w, w.bell, Vector2(27 * T + 8, from.y - 4.0), 1.0, 0.0)
-	_check(not e.is_empty() and not e.hit and e.to.x <= 26 * T, "за стіною — не наводиться")
-	# Поза дальністю (від центру легкого)
-	w = _bell_out(_flat())
+	e = _aimed_event(w, 1.0, 0.0)
+	_check(not e.is_empty() and not e.hit and e.to.x <= 26 * T, "кільце за стіною — не наводиться")
+	# Поза дальністю (від центру легкого): кільце (17, 10) за ≈85 од. при дальності WHIP_RANGE 64
+	w = _with_rings([Vector2i(17, 10)])
 	light = w.players[1]
 	_put(w, light, 12 * T)
-	from = _center(light)
-	e = _aimed_at(w, w.bell, from + Vector2(Sim.WHIP_RANGE + w.bell.w / 2 + Sim.WHIP_HIT_PAD + 2.0, -8.0), 1.0, 0.0)
-	_check(not e.is_empty() and not e.hit, "далі за дальність — не наводиться")
+	e = _aimed_event(w, 1.0, 0.0)
+	_check(not e.is_empty() and not e.hit and light.ring_pull == -1, "кільце далі за дальність — не наводиться")
 
 
-## Дві цілі в межах кута: перемагає та, що ближча до прицілу за кутом.
+## Два кільця в межах кута: перемагає те, що ближче до прицілу за кутом.
 func _test_assist_priority() -> void:
-	for case in [[50.0, "crate"], [28.0, "bell"]]:
-		var w := _bell_out(_flat_crate())
+	# Легкий центром у 16 * T: від руки кільце 0 (17, 8) ≈68°, кільце 1 (19, 10) ≈19° над горизонталлю
+	for case in [[55.0, 0], [20.0, 1]]:
+		var w := _with_rings([Vector2i(17, 8), Vector2i(19, 10)])
 		var light := w.players[1]
-		var crate: Sim.Crate = w.crates[0]
 		_put(w, light, 16 * T)
-		var from := _center(light)
 		var deg: float = case[0]
-		var aim := Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg)))
-		for i in Sim.WHIP_TAP_STEPS:
-			w.step([IDLE, {"move_x": aim.x, "move_y": aim.y, "ability": true}])
-		# Від руки: ящик під кутом ≈66°, гиря ≈28°
-		_hang(crate, from + Vector2(20.0, -34.6))
-		_hang(w.bell, from + Vector2(36.3, -16.9))
-		w.step([IDLE, {"move_x": aim.x, "move_y": aim.y}])
-		var e := _event(w, "whip")
-		var got := "" if e.is_empty() or not e.hit else ("crate" if e.crate == 0 else ("bell" if e.kettlebell else "?"))
-		_check(got == case[1], "приціл %.0f°: влучив у найближчу до прицілу ціль (%s, очікували %s)" % [deg, got, case[1]])
-
-
-## Напарник у повітрі — не ціль: батіг його не тягне, автонаведення й лінія прицілу його не показують.
-## Гирю й ящик у повітрі батіг тягне (_test_assist_snaps, _test_assist_priority).
-func _test_partner_in_air() -> void:
-	var w := _flat()
-	var heavy := w.players[0]
-	var light := w.players[1]
-	_put(w, light, 12 * T)
-	_put(w, heavy, 4 * T)
-	var c := _hand(light, 1) + Vector2(40.0, -14.5)
-	for i in Sim.WHIP_TAP_STEPS:
-		w.step([IDLE, {"move_x": 1.0, "ability": true}])
-	_hang(heavy, c)
-	var pv := w.whip_preview(light)
-	_check(not pv.is_empty() and pv.target == null and pv.dir.is_equal_approx(Vector2(1, 0)),
-			"лінія прицілу не підсвічує напарника в польоті й не наводиться на нього")
-	_hang(heavy, c)
-	w.step([IDLE, {"move_x": 1.0}])
-	var e := _event(w, "whip")
-	_check(not e.is_empty() and not e.hit and not heavy.pulled(), "напарника в повітрі батіг не тягне")
-	# Той самий напарник, що стоїть на землі на тій самій відстані, — ціль
-	w = _flat()
-	heavy = w.players[0]
-	light = w.players[1]
-	_put(w, light, 12 * T)
-	_put(w, heavy, 12 * T + 40.0)
-	_face(w, light, 1)
-	for i in Sim.WHIP_TAP_STEPS:
-		w.step([IDLE, {"move_x": 1.0, "ability": true}])
-	pv = w.whip_preview(light)
-	_check(not pv.is_empty() and pv.target == heavy, "напарник на землі — лінія прицілу його підсвічує")
-	w.step([IDLE, {"move_x": 1.0}])
-	e = _event(w, "whip")
-	_check(not e.is_empty() and e.hit and e.target == heavy.id and heavy.pulled(), "напарника на землі батіг тягне")
+		var e := _aimed_event(w, cos(deg_to_rad(deg)), -sin(deg_to_rad(deg)))
+		var got: int = -1 if e.is_empty() or not e.hit else int(e.ring)
+		_check(got == case[1], "приціл %.0f°: влучив у найближче до прицілу кільце (%d, очікували %d)" % [deg, got, case[1]])
 
 
 ## Удар з руки: легкий впритул до стіни не б'є крізь неї ні прямо, ні по діагоналі.
 func _test_hand_origin_wall() -> void:
 	for aim in [Vector2(1, 0), Vector2(1, -1).normalized(), Vector2(1, 1).normalized()]:
-		var w := _bell_out(_flat())
+		var w := _with_rings([Vector2i(27, 10)])
 		var light := w.players[1]
 		_put(w, light, 26 * T - light.w / 2 - 0.01)
 		w.step([IDLE, {"move_x": 1.0}]) # притиснувся до стовпа
 		_settle(w, 5)
 		_check(absf(light.x + light.w - 26 * T) < 0.05, "легкий впритул до стовпа (зазор %.2f)" % (26 * T - light.x - light.w))
-		var e := _aimed_at(w, w.bell, Vector2(26 * T + T + 8, _center(light).y + aim.y * 10.0), aim.x, aim.y)
+		var e := _aimed_event(w, aim.x, aim.y)
 		_check(not e.is_empty() and not e.hit and e.to.x <= 26 * T + 0.01,
 				"впритул до стіни приціл %s — крізь стіну не б'є (кінець %.1f)" % [str(aim), e.to.x])
 
 
-## Коротке натискання — удар горизонтально, куди дивиться, навіть якщо стік угору.
+## Кільце майже над головою (центр кільця в межах ширини тіла, але не точно над центром): автонаведення
+## б'є з центру й влучає, і приціл показує саме кільце. Раніше наведення рахувало напрям від бічної руки,
+## а удар брав руку за цим напрямком — другу, тож лінія йшла повз кільце (кільце з плейтесту G6).
+func _test_assist_overhead() -> void:
+	for d: float in [-4.0, -2.5, -1.0, 1.0, 2.5, 4.0]:
+		var w := _with_rings([Vector2i(10, 9)])
+		var light := w.players[1]
+		_put(w, light, w.ring_center(0).x + d)
+		for i in Sim.WHIP_TAP_STEPS:
+			w.step([IDLE, {"move_y": -1.0, "ability": true}])
+		var pv := w.whip_preview(light)
+		_check(not pv.is_empty() and pv.ring == 0, "кільце над головою (зсув %.1f): приціл показує кільце" % d)
+		w.step([IDLE, IDLE])
+		var e := _event(w, "whip")
+		_check(not e.is_empty() and e.hit and light.ring_pull == 0, "кільце над головою (зсув %.1f): батіг влучає" % d)
+
+
+## Коротке натискання — удар горизонтально, куди дивиться (з автонаведенням), навіть якщо стік угору.
 func _test_tap_forward() -> void:
-	var w := _flat()
-	var heavy := w.players[0]
+	var w := _with_rings([Vector2i(9, 10)]) # кільце ліворуч-угорі від легкого, ≈26° над горизонтом
 	var light := w.players[1]
-	_put(w, heavy, 9 * T)
 	_put(w, light, 12 * T)
 	_face(w, light, -1)
 	w.step([IDLE, {"ability": true}])
 	w.step([IDLE, IDLE])
 	var e := _event(w, "whip")
-	_check(not e.is_empty() and e.hit and e.target == heavy.id and e.dir.x < 0.0,
-			"швидкий удар — уперед, у напарника, що стоїть ліворуч")
+	_check(not e.is_empty() and e.hit and e.ring == 0 and e.dir.x < 0.0,
+			"швидкий удар — уперед, у кільце ліворуч")
 	w = _flat()
 	light = w.players[1]
 	_put(w, light, 12 * T)
@@ -285,12 +252,10 @@ func _test_tap_forward() -> void:
 			"відпустив раніше за WHIP_TAP_STEPS — горизонтально вперед, а не за стіком (%s)" % str(e.get("dir")))
 
 
-## Лінія прицілу: з'являється після порогу швидкого удару, обривається на цілі й показує її.
+## Лінія прицілу: з'являється після порогу швидкого удару, обривається на кільці й показує його.
 func _test_preview() -> void:
-	var w := _flat()
-	var heavy := w.players[0]
+	var w := _with_rings([Vector2i(9, 10)])
 	var light := w.players[1]
-	_put(w, heavy, 9 * T)
 	_put(w, light, 12 * T)
 	_face(w, light, -1)
 	w.step([IDLE, {"ability": true}])
@@ -298,121 +263,28 @@ func _test_preview() -> void:
 	for i in Sim.WHIP_TAP_STEPS:
 		w.step([IDLE, {"ability": true}])
 	var pv := w.whip_preview(light)
-	_check(not pv.is_empty() and pv.target == heavy and pv.to.x <= heavy.x + heavy.w + Sim.WHIP_HIT_PAD,
-			"лінія прицілу веде до важкого й підсвічує його")
-	_check(heavy.x == w.players[0].x and not heavy.pulled(), "лінія прицілу не змінює стан")
+	_check(not pv.is_empty() and pv.ring == 0 and pv.to.distance_to(w.ring_center(0)) <= Sim.RING_SIZE + Sim.WHIP_HIT_PAD,
+			"лінія прицілу веде до кільця й підсвічує його")
+	_check(light.ring_pull == -1 and not light.pulled() and light.on_ground, "лінія прицілу не змінює стан")
 
 
-## «Батіг» з геймпада: важкий на гирі під уступом, легкий дійшов до самого краю, затискає Y,
-## стік униз (трохи ліворуч), відпускає — важкий на уступі, обидва у виході.
-func _test_room_whip_pad() -> void:
-	var w := _room(true)
+## Між ударами — пауза WHIP_COOLDOWN: швидкі натискання через кадр дають лише один удар за паузу.
+func _test_cooldown() -> void:
+	var w := _flat()
 	var light := w.players[1]
-	var x0 := light.x
-	for i in 20:
-		w.step([IDLE, {"move_x": -0.35, "move_y": 0.95, "ability": true}])
-	_check(absf(light.x - x0) < 0.01 and light.on_ground, "геймпад: легкий тримає Y на краю й не падає")
-	w.step([IDLE, {"move_x": -0.35, "move_y": 0.95}])
-	_finish_room(w, "геймпад, важкий на гирі")
-	# Важкий підстрибує під уступом: у польоті батіг його не тягне
-	_room_jump_case(false)
-
-
-## З клавіатури: Q затиснуто, A+S повертають приціл на діагональ униз-ліворуч, Q відпущено.
-## Важкий на гирі ≈12° від вертикалі — діагональ (45°) прилипає до нього (межа ±45°).
-func _test_room_whip_keyboard() -> void:
-	var w := _room(true)
-	var light := w.players[1]
-	var x0 := light.x
-	for i in 70:
-		w.step([IDLE, {"move_x": -1.0, "move_y": 1.0, "bump": true, "aim_digital": true, "ability": true}])
-	_check(absf(light.x - x0) < 0.01 and light.on_ground, "клавіатура: легкий тримає Y на краю й не падає")
-	_check(light.whip_aim.is_equal_approx(Vector2(-1, 1).normalized()), "клавіатура: приціл — діагональ униз-ліворуч")
-	w.step([IDLE, {"move_x": -1.0, "move_y": 1.0, "bump": true, "aim_digital": true}])
-	_finish_room(w, "клавіатура, важкий на гирі")
-	_room_jump_case(true)
-
-
-## Важкий стоїть за 3 тайли від стіни під уступом і стрибає; легкий з краю тримає Y з прицілом
-## униз-ліворуч (стік або клавіші A+S) і відпускає у верхній точці стрибка важкого: важкий у польоті,
-## батіг його не тягне (і кімната без гирі не проходиться).
-func _room_jump_case(digital: bool) -> void:
-	var how := "клавіатура" if digital else "геймпад"
-	var w := _room(false)
-	var heavy := w.players[0]
-	var light := w.players[1]
-	var x0 := light.x
-	var aim := {"move_x": -1.0 if digital else -0.7, "move_y": 1.0 if digital else 0.7,
-			"bump": digital, "aim_digital": digital}
-	var jumped := false
-	var held := 0
-	var moved := false
-	for i in 120:
-		var l_in: Dictionary = aim.duplicate()
-		var apex := jumped and heavy.vy >= 0.0
-		l_in.ability = not apex
-		var h_in: Dictionary = IDLE.duplicate()
-		h_in.jump = held >= 20 # важкий стрибає, коли приціл уже наведено
-		w.step([h_in, l_in])
-		held += 1
-		moved = moved or absf(light.x - x0) > 0.01 or not light.on_ground
-		jumped = jumped or not heavy.on_ground
-		if apex:
-			break
-	_check(not moved, "%s: легкий тримає Y на краю й не падає" % how)
-	var e := _event(w, "whip")
-	_check(not e.is_empty() and not e.hit, "%s, важкий у стрибку: батіг його не тягне" % how)
-
-
-## Кімната «Батіг», де легкий уже на уступі на самому краю (не звисаючи), обличчям
-## до прірви. on_bell — важкий стоїть на гирі під краєм, інакше — на підлозі за 3 тайли від стіни.
-func _room(on_bell: bool) -> Sim:
-	var idx := -1
-	for i in Rooms.count():
-		if Rooms.title_key(i) == "room.whip.title":
-			idx = i
-	var w := Sim.new(Rooms.load_room(idx))
-	var heavy := w.players[0]
-	var light := w.players[1]
-	var edge := 20 * T
-	_settle(w)
-	if on_bell:
-		# Важкий кладе гирю впритул до уступу й стає на неї
-		heavy.x = edge - Sim.KETTLEBELL_SIZE - Sim.KETTLEBELL_PLACE_GAP - heavy.w - 1.0
-		heavy.facing = 1
-		_settle(w)
-		w.step([{"ability": true}, IDLE])
-		_settle(w)
-		heavy.x = w.bell.x + 1.0
-		heavy.y = w.bell.y - heavy.h - 1.0
-	else:
-		heavy.x = edge - 3 * T - heavy.w / 2
-	_settle(w)
-	light.x = edge + 2.0
-	light.y = 7 * T - light.h - 1.0
-	_settle(w)
-	_face(w, light, -1)
-	light.x = edge + 0.5
-	_settle(w)
-	_check(heavy.on_ground and light.on_ground and absf(light.bottom() - 7 * T) < 0.01,
-			"кімната «Батіг»: легкий на краю уступу, важкий %s" % ("на гирі" if on_bell else "під уступом"))
-	return w
-
-
-func _finish_room(w: Sim, how: String) -> void:
-	var heavy := w.players[0]
-	var light := w.players[1]
-	var e := _event(w, "whip")
-	_check(not e.is_empty() and e.hit and e.target == heavy.id, "%s: батіг влучив у важкого" % how)
-	_settle(w, 60)
-	_check(heavy.on_ground and absf(heavy.bottom() - 7 * T) < 0.01, "%s: важкого витягнуто на уступ" % how)
-	# Хто лівіше — стає ліворуч від виходу, щоб не впиратися одне в одного
-	var s := -1.0 if heavy.x < light.x else 1.0
-	for i in 900:
-		w.step([_walk(heavy, 26 * T + 8 + 6 * s), _walk(light, 26 * T + 8 - 6 * s)])
-		if w.completed:
-			break
-	_check(w.completed, "%s: кімната «Батіг» пройдена" % how)
+	_put(w, w.players[0], 3 * T)
+	_put(w, light, 10 * T)
+	var ticks: Array[int] = []
+	var frames := roundi(Sim.WHIP_COOLDOWN / Sim.STEP)
+	for i in frames + 6:
+		var inp: Dictionary = IDLE.duplicate()
+		inp.ability = i % 2 == 0 # тисне через кадр
+		w.step([IDLE, inp])
+		if w.events.any(func(e): return e.type == "whip"):
+			ticks.append(i)
+	# Удар — у кроці відпускання (непарні кроки)
+	_check(ticks.size() == 2 and ticks[0] == 1, "за паузу WHIP_COOLDOWN лише один удар (%s)" % str(ticks))
+	_check(ticks.size() == 2 and ticks[1] >= frames + 1 and ticks[1] <= frames + 3, "після паузи батіг знову працює")
 
 
 func _test_determinism() -> void:
@@ -434,12 +306,9 @@ func _test_determinism() -> void:
 
 # --- Допоміжне -----------------------------------------------------------
 
-## Затискає Y зі стіком (mx, my), перед кроком удару підвішує ціль центром у точку c, відпускає.
-func _aimed_at(w: Sim, heavy: Sim.Body, c: Vector2, mx: float, my: float) -> Dictionary:
-	for i in Sim.WHIP_TAP_STEPS:
-		w.step([IDLE, {"move_x": mx, "move_y": my, "ability": true}])
-	_hang(heavy, c)
-	w.step([IDLE, {"move_x": mx, "move_y": my}])
+## Затискає Y зі стіком (mx, my), відпускає; повертає подію удару.
+func _aimed_event(w: Sim, mx: float, my: float) -> Dictionary:
+	_aimed(w, mx, my)
 	return _event(w, "whip")
 
 
@@ -449,37 +318,13 @@ func _aimed(w: Sim, mx: float, my: float) -> void:
 	w.step([IDLE, {"move_x": mx, "move_y": my}])
 
 
-## Підвішує тіло центром у точку (на цей крок, без швидкості).
-func _hang(b: Sim.Body, c: Vector2) -> void:
-	b.x = c.x - b.w / 2
-	b.y = c.y - b.h / 2
-	b.prev_x = b.x
-	b.prev_y = b.y
-	b.vx = 0.0
-	b.vy = 0.0
-	b.on_ground = false
-	b.standing_on = -1
-	b.air_top_y = b.y
-
-
 ## Рука легкого: бічний край тіла на висоті центру, з боку side.
 func _hand(p: Sim.Player, side: int) -> Vector2:
 	return Vector2(p.x + p.w / 2 + side * p.w / 2, p.y + p.h / 2)
 
 
-## Важкий кладе гирю ліворуч на підлозі й відходить: гиря вільна для батога (підвішуємо її в тестах).
-func _bell_out(w: Sim) -> Sim:
-	var heavy := w.players[0]
-	_put(w, heavy, 4 * T)
-	heavy.facing = -1
-	w.step([{"ability": true}, IDLE])
-	_settle(w)
-	_put(w, heavy, 6 * T)
-	return w
-
-
-## Як _flat(), але з ящиком на підлозі в колонці 8.
-func _flat_crate() -> Sim:
+## Як _flat(), але з кільцями @ у клітинках cells (під кожним — повітря).
+func _with_rings(cells: Array[Vector2i]) -> Sim:
 	var rows := PackedStringArray([
 		"##############################",
 		"#............................#",
@@ -492,11 +337,16 @@ func _flat_crate() -> Sim:
 		"#............................#",
 		"#.........................#..#",
 		"#.........................#..#",
-		"#.1.2...O.................#..#",
+		"#.1.2.....................#..#",
 		"##############################",
 		"##############################",
 	])
-	return Sim.new(LevelData.parse(rows))
+	for c in cells:
+		var line := rows[c.y]
+		rows[c.y] = line.substr(0, c.x) + "@" + line.substr(c.x + 1)
+	var lvl := LevelData.parse(rows)
+	_check(lvl.errors.is_empty() and lvl.rings.size() == cells.size(), "карта з кільцями %s розбирається" % str(cells))
+	return Sim.new(lvl)
 
 
 func _center(b: Sim.Body) -> Vector2:
@@ -534,7 +384,7 @@ func _event(w: Sim, type: String) -> Dictionary:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles,
+	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles,
 			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
 
 

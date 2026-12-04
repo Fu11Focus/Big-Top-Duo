@@ -5,12 +5,25 @@ extends RefCounted
 ## паперова стіна-афіша праворуч (розбиває легкий, запущений ударом пузом).
 ## Символи: # — тверде, P — афіша, 1/2 — спавни, K — зона кидка напарника,
 ## S — підкидна дошка (ряд непарної довжини, базово SSSSS: посередині тверда опора, по боках краї;
-## під дошкою має бути підлога), * — зірка (ціль номера), E — вихід, W — гиря важкого лежить тут на старті
-## (без W гиря в руках важкого).
-## Об'єкти світу (P3): a–d — плита-кнопка (клітинка повітря над підлогою; натискає вага героя, гирі
-## чи ящика), A–D — двері (стовпчик тайлів, зачинені на старті; відчиняються, коли натиснуті ВСІ плити
-## тієї ж літери), O — ящик. Плити «на один раз» (фіксуються натиснутими назавжди) задає опис кімнати:
-## список літер latch у parse(), напр. ["b"] — усі плити b такі.
+## під дошкою має бути підлога), * — зірка (ціль номера), E — вихід, . — повітря.
+## Об'єкти світу (P3): a–d — плита-кнопка (клітинка повітря над підлогою; натискає вага героя чи ящика),
+## A–D — двері (стовпчик тайлів, зачинені на старті; відчиняються, коли натиснуті ВСІ плити тієї ж літери;
+## двері тримає лише плита, ADR-0010), O — ящик. Плити «на один раз» (фіксуються натиснутими назавжди)
+## задає опис кімнати: список літер latch у parse(), напр. ["b"] — усі плити b такі.
+## Механіки v2 (ADR-0010, design/abilities.md «Правила v2»): e–h — важка плита літери a–d (e відчиняє
+## двері A, f — B…): тисне лише вага від 2 (важкий, ящик; легкий сам — ні). @ — кільце для батога
+## (клітинка повітря; під ним має бути повітря, там легкий висне).
+## Будь-який інший символ (зокрема W — гиря механік v1, якої більше немає) — помилка розбору (errors).
+## = — крихка полиця: тверда, доки вага на ній менша за Sim.FRAGILE_BREAK_WEIGHT; суцільний ряд «=»
+## у рядку — одна полиця, ламається вся й назавжди.
+## u / v — платформи ліфта-противаги: суцільний ряд «u» у рядку — одна платформа, k-та платформа u
+## (у порядку читання) з'єднана мотузкою з k-ю платформою v. На карті платформа стоїть у положенні
+## рівноваги й ходить на LIFT_REACH тайлів угору й униз. Шахта (усі клітинки, які платформа проходить)
+## має бути порожньою: без тайлів (стін, дверей, афіш, крихких полиць), плит, дошок, кілець і каната.
+## ~ — канат: суцільний ряд «~» у рядку — один канат, поверхня по верху клітинки (клітинка лишається
+## повітрям). T — зона натягу: герой, що стоїть у ній ногами й тримає X, натягує канат. k-тий канат
+## (у порядку читання) пов'язаний з k-ю ділянкою зони T (прямокутник). Натягнутий важким канат тримає лише
+## легкого (Sim.ROPE_*).
 ## На етапі 4 рівні будуватиме генератор.
 
 const TILE := 16
@@ -21,14 +34,32 @@ const SOLID := 1
 const POSTER := 2
 ## Зачинені двері: тверді, як стіна. Відчинені — порожня клітинка (стан дверей міняє лише Sim).
 const DOOR := 3
+## Крихка полиця: тверда, доки не зламана. Зламана — порожня клітинка (стан полиці міняє лише Sim).
+const FRAGILE := 4
+const FRAGILE_CHAR := "="
 ## Літери плит і дверей: індекс літери — «колір» зв'язку (плита a відчиняє двері A).
 const PLATE_CHARS := "abcd"
 const DOOR_CHARS := "ABCD"
+## Важкі плити: та сама літера-«колір», що й у PLATE_CHARS, за тим самим індексом (e ↔ a).
+const HEAVY_PLATE_CHARS := "efgh"
+const RING_CHAR := "@"
+## Ліфт-противага: символи двох платформ однієї пари.
+const LIFT_CHARS := "uv"
+## На скільки тайлів платформа ліфта ходить угору й униз від свого місця на карті (там вона в рівновазі).
+## Повний хід — 2 × LIFT_REACH = 4 тайли (design/mechanics-v2.md 4.1).
+const LIFT_REACH := 2
+## Канат із натягом: символ каната й символ зони натягу.
+const ROPE_CHAR := "~"
+const TENSION_CHAR := "T"
+
+## Символи карти, які знає розбір; решта — помилка (невідомий символ).
+const KNOWN_CHARS := "#.P12KS*EOabcdefghABCD@=uv~T"
 
 ## Зони вмінь (design/abilities.md). Клітинки зон — повітря, герой «у зоні», коли стоїть у ній ногами.
 const ZONE_NONE := 0
 const ZONE_THROW := 2      # кидок напарника: важкий кидає легкого з голови по високій дузі (X)
-const ZONE_CHARS := {"K": ZONE_THROW}
+const ZONE_TENSION := 3    # натяг каната: хто стоїть тут і тримає X, натягує свій канат
+const ZONE_CHARS := {"K": ZONE_THROW, TENSION_CHAR: ZONE_TENSION}
 
 const TEST_LEVEL: PackedStringArray = [
 	"############################################################",
@@ -63,9 +94,12 @@ var exit_cells: Array[Vector2i] = []
 ## Підкидні дошки: [{ "row", "x0" (перша клітинка), "len", "pivot" (клітинка опори) }] у тайлах.
 ## Нахил дошки — стан симуляції (Sim.seesaw_down), тут лише розташування.
 var seesaws: Array[Dictionary] = []
-## Клітинка, де на старті лежить гиря важкого (W), або (-1, -1): тоді гиря в руках важкого.
-var kettlebell_cell := Vector2i(-1, -1)
-## Плити-кнопки: [{ "cell": Vector2i, "letter": 0..3, "latch": bool }] у порядку читання рядків.
+## Кільця для батога, клітинки в порядку читання рядків.
+var rings: Array[Vector2i] = []
+## Помилки розбору карти (невідомий символ, ліфт чи канат, що не складаються). Порожньо — карта коректна.
+var errors: PackedStringArray = []
+## Плити-кнопки: [{ "cell": Vector2i, "letter": 0..3, "latch": bool, "heavy": bool }] у порядку
+## читання рядків. heavy — важка плита (тисне лише вага від 2).
 ## Натиснутість — стан симуляції (Sim.plate_down, Sim.plate_latched).
 var plates: Array[Dictionary] = []
 ## Двері: суцільні вертикальні групи тайлів однієї літери: [{ "letter", "x", "y0", "h" }] у тайлах,
@@ -73,6 +107,17 @@ var plates: Array[Dictionary] = []
 var doors: Array[Dictionary] = []
 ## Клітинки, де на старті стоять ящики (O), у порядку читання рядків.
 var crate_cells: Array[Vector2i] = []
+## Крихкі полиці: суцільні горизонтальні ряди «=»: [{ "row", "x0", "len" }] у тайлах, у порядку
+## читання рядків. Зламаність — стан симуляції (Sim.fragile_broken і тайли FRAGILE/EMPTY).
+var fragiles: Array[Dictionary] = []
+## Ліфти-противаги: [{ "u": { "row", "x0", "len" }, "v": { ... } }] у тайлах, у порядку читання
+## платформ u. row — рядок платформи в рівновазі (верх платформи — верх цієї клітинки). Положення ліфта —
+## стан симуляції (Sim.lift_offset).
+var lifts: Array[Dictionary] = []
+## Канати: суцільні горизонтальні ряди «~»: [{ "row", "x0", "len", "zone": Rect2i (ділянка зони T
+## у тайлах), "anchor": 0 — зона ближче до лівого кінця, 1 — до правого }] у порядку читання рядків.
+## Поверхня каната — верх клітинки row. Натяг — стан симуляції (Sim.rope_tension, Sim.rope_taut).
+var ropes: Array[Dictionary] = []
 
 
 static func parse(rows: PackedStringArray, latch: Array = []) -> LevelData:
@@ -82,10 +127,15 @@ static func parse(rows: PackedStringArray, latch: Array = []) -> LevelData:
 	lvl.tiles.resize(lvl.width * lvl.height)
 	lvl.zones.resize(lvl.width * lvl.height)
 	lvl.spawns.resize(2)
+	var unknown_reported := "" # невідомі символи повідомляємо по одному разу, а не на кожну клітинку
 	for ty in lvl.height:
 		for tx in lvl.width:
 			var ch := rows[ty][tx]
-			if ch == "#":
+			if not KNOWN_CHARS.contains(ch):
+				if not unknown_reported.contains(ch):
+					lvl._error("unknown symbol '%s' at (%d, %d)" % [ch, tx, ty])
+					unknown_reported += ch
+			elif ch == "#":
 				lvl.tiles[ty * lvl.width + tx] = SOLID
 			elif ch == "P":
 				lvl.tiles[ty * lvl.width + tx] = POSTER
@@ -97,18 +147,31 @@ static func parse(rows: PackedStringArray, latch: Array = []) -> LevelData:
 				lvl.stars.append(Vector2i(tx, ty))
 			elif ch == "E":
 				lvl.exit_cells.append(Vector2i(tx, ty))
-			elif ch == "W":
-				lvl.kettlebell_cell = Vector2i(tx, ty)
-			elif PLATE_CHARS.contains(ch):
-				lvl.plates.append({"cell": Vector2i(tx, ty), "letter": PLATE_CHARS.find(ch), "latch": latch.has(ch)})
+			elif ch == RING_CHAR:
+				lvl.rings.append(Vector2i(tx, ty))
+			elif PLATE_CHARS.contains(ch) or HEAVY_PLATE_CHARS.contains(ch):
+				var heavy := HEAVY_PLATE_CHARS.contains(ch)
+				var letter := HEAVY_PLATE_CHARS.find(ch) if heavy else PLATE_CHARS.find(ch)
+				lvl.plates.append({"cell": Vector2i(tx, ty), "letter": letter,
+						"latch": latch.has(PLATE_CHARS[letter]), "heavy": heavy})
 			elif DOOR_CHARS.contains(ch):
 				lvl.tiles[ty * lvl.width + tx] = DOOR
 			elif ch == "O":
 				lvl.crate_cells.append(Vector2i(tx, ty))
+			elif ch == FRAGILE_CHAR:
+				lvl.tiles[ty * lvl.width + tx] = FRAGILE
 	lvl._build_zone_areas()
 	lvl._parse_doors(rows)
 	lvl._parse_seesaws(rows)
+	lvl._parse_fragiles()
+	lvl._parse_ropes(rows)
+	lvl._parse_lifts(rows)
 	return lvl
+
+
+func _error(msg: String) -> void:
+	errors.append(msg)
+	push_error("LevelData: " + msg)
 
 
 ## Дошки: суцільні ряди «S». Опора (середня клітинка) — тверда, краї — повітря:
@@ -130,6 +193,133 @@ func _parse_seesaws(rows: PackedStringArray) -> void:
 			var pivot := start + int(n / 2.0)
 			tiles[ty * width + pivot] = SOLID
 			seesaws.append({"row": ty, "x0": start, "len": n, "pivot": pivot})
+
+
+## Крихкі полиці: кожен рядок зліва направо, суцільний ряд тайлів FRAGILE — одна полиця.
+func _parse_fragiles() -> void:
+	for ty in height:
+		var tx := 0
+		while tx < width:
+			if tiles[ty * width + tx] != FRAGILE:
+				tx += 1
+				continue
+			var start := tx
+			while tx < width and tiles[ty * width + tx] == FRAGILE:
+				tx += 1
+			fragiles.append({"row": ty, "x0": start, "len": tx - start})
+
+
+## Канати: ряди «~» у порядку читання, k-тий у парі з k-ю ділянкою зони T (zone_areas у порядку читання).
+## Канат без зони чи зона без каната — помилка; канат без зони не створюється (його нікому натягнути).
+func _parse_ropes(rows: PackedStringArray) -> void:
+	var runs: Array[Dictionary] = []
+	for ty in height:
+		var tx := 0
+		while tx < width:
+			if rows[ty][tx] != ROPE_CHAR:
+				tx += 1
+				continue
+			var start := tx
+			while tx < width and rows[ty][tx] == ROPE_CHAR:
+				tx += 1
+			runs.append({"row": ty, "x0": start, "len": tx - start})
+	var zones_t: Array[Rect2i] = []
+	for area: Dictionary in zone_areas:
+		if int(area.kind) == ZONE_TENSION:
+			zones_t.append(area.rect)
+	if runs.size() != zones_t.size():
+		_error("ropes: %d ropes and %d tension zones T, each rope needs its zone" % [runs.size(), zones_t.size()])
+	for k in mini(runs.size(), zones_t.size()):
+		var seg := runs[k]
+		var z := zones_t[k]
+		var zc := (Vector2(z.position) + Vector2(z.size) / 2.0) * TILE
+		var left := Vector2(int(seg.x0) * TILE, int(seg.row) * TILE)
+		var right := Vector2((int(seg.x0) + int(seg.len)) * TILE, int(seg.row) * TILE)
+		# Ближчий кінець — до центру зони; рівно — лівий (детерміновано)
+		seg.anchor = 1 if zc.distance_squared_to(right) < zc.distance_squared_to(left) else 0
+		seg.zone = z
+		ropes.append(seg)
+
+
+## Канат, до якого належить клітинка зони T, або -1.
+func rope_of_zone_cell(tx: int, ty: int) -> int:
+	for i in ropes.size():
+		if (ropes[i].zone as Rect2i).has_point(Vector2i(tx, ty)):
+			return i
+	return -1
+
+
+## Ліфти: ряди «u» і «v» у порядку читання, k-та u в парі з k-ю v. Пара з помилкою (немає пари,
+## шахта не порожня, шахти торкаються) не створюється.
+func _parse_lifts(rows: PackedStringArray) -> void:
+	var runs := {"u": [], "v": []}
+	for ty in height:
+		var tx := 0
+		while tx < width:
+			var ch := rows[ty][tx]
+			if not LIFT_CHARS.contains(ch):
+				tx += 1
+				continue
+			var start := tx
+			while tx < width and rows[ty][tx] == ch:
+				tx += 1
+			(runs[ch] as Array).append({"row": ty, "x0": start, "len": tx - start})
+	var nu: int = (runs.u as Array).size()
+	var nv: int = (runs.v as Array).size()
+	if nu != nv:
+		_error("lift platforms: %d u and %d v, each u needs its v" % [nu, nv])
+	var taken: Array[Dictionary] = [] # шахти вже створених ліфтів
+	for k in mini(nu, nv):
+		var pair := {"u": runs.u[k], "v": runs.v[k]}
+		var ok := true
+		for side: String in ["u", "v"]:
+			var problem := _lift_shaft_problem(pair[side])
+			if problem != "":
+				_error("lift %d platform %s: %s" % [k, side, problem])
+				ok = false
+		if ok and (_shafts_touch(pair.u, pair.v) or taken.any(func(t: Dictionary) -> bool:
+				return _shafts_touch(t, pair.u) or _shafts_touch(t, pair.v))):
+			_error("lift %d: shafts of lift platforms must not touch" % k)
+			ok = false
+		if ok:
+			lifts.append(pair)
+			taken.append(pair.u)
+			taken.append(pair.v)
+
+
+## Що не так із шахтою платформи (усі клітинки, які вона проходить), або "" — усе гаразд.
+func _lift_shaft_problem(seg: Dictionary) -> String:
+	var row: int = seg.row
+	if row - LIFT_REACH < 0 or row + LIFT_REACH >= height:
+		return "shaft rows %d..%d leave the map" % [row - LIFT_REACH, row + LIFT_REACH]
+	for ty in range(row - LIFT_REACH, row + LIFT_REACH + 1):
+		for tx in range(int(seg.x0), int(seg.x0) + int(seg.len)):
+			var c := Vector2i(tx, ty)
+			if tiles[ty * width + tx] != EMPTY:
+				return "tile in shaft at (%d, %d)" % [tx, ty]
+			if plates.any(func(pl: Dictionary) -> bool: return pl.cell == c):
+				return "plate in shaft at (%d, %d): plates cannot ride a lift" % [tx, ty]
+			if rings.has(c):
+				return "ring in shaft at (%d, %d)" % [tx, ty]
+			for r: Dictionary in ropes:
+				if int(r.row) == ty and tx >= int(r.x0) and tx < int(r.x0) + int(r.len):
+					return "rope in shaft at (%d, %d)" % [tx, ty]
+			for s: Dictionary in seesaws:
+				if int(s.row) == ty and tx >= int(s.x0) and tx < int(s.x0) + int(s.len):
+					return "seesaw in shaft at (%d, %d)" % [tx, ty]
+	return ""
+
+
+## Шахти двох платформ перетинаються чи стоять упритул (тоді тіло могло б стояти на обох одразу).
+func _shafts_touch(a: Dictionary, b: Dictionary) -> bool:
+	var rows_meet: bool = absi(int(a.row) - int(b.row)) <= 2 * LIFT_REACH
+	var cols_meet: bool = int(a.x0) <= int(b.x0) + int(b.len) and int(b.x0) <= int(a.x0) + int(a.len)
+	return rows_meet and cols_meet
+
+
+## Платформа ліфта i: side 0 — u, 1 — v.
+func lift_seg(i: int, side: int) -> Dictionary:
+	return lifts[i].u if side == 0 else lifts[i].v
 
 
 ## Двері: кожна колонка зверху вниз, суцільні ряди однієї літери — одні двері.
@@ -199,6 +389,12 @@ func poster_at(tx: int, ty: int) -> bool:
 	return tiles[ty * width + tx] == POSTER
 
 
+func fragile_at(tx: int, ty: int) -> bool:
+	if tx < 0 or tx >= width or ty < 0 or ty >= height:
+		return false
+	return tiles[ty * width + tx] == FRAGILE
+
+
 func door_at(tx: int, ty: int) -> bool:
 	if tx < 0 or tx >= width or ty < 0 or ty >= height:
 		return false
@@ -210,6 +406,13 @@ func set_door(i: int, closed: bool) -> void:
 	var d: Dictionary = doors[i]
 	for ty in range(int(d.y0), int(d.y0) + int(d.h)):
 		tiles[ty * width + int(d.x)] = DOOR if closed else EMPTY
+
+
+## Ламає крихку полицю i: її тайли стають порожніми. Викликає лише Sim.
+func break_fragile(i: int) -> void:
+	var f: Dictionary = fragiles[i]
+	for tx in range(int(f.x0), int(f.x0) + int(f.len)):
+		tiles[int(f.row) * width + tx] = EMPTY
 
 
 ## Прибирає тайл (розірвана афіша). Викликає лише Sim: рівень — частина стану симуляції.

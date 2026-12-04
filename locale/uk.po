@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — натисни {buttons}"
 
 msgid "hud.help"
-msgstr "Рух: стік / хрестовина · A/D · ←/→      Стрибок: нижня кнопка · W/Space · ↑/Enter      Здібність: верхня кнопка · Q · .\nДія в зоні: ліва кнопка · E · /      Удар пузом (важкий): права кнопка · S · ↓      Ривок у повітрі (легкий): RB · F · ;\nВийти: Back · Перезапуск: тримати Back · R · Скинути: Esc · Мова: F2 · Кімната: F3"
+msgstr "Рух: стік / хрестовина · A/D · ←/→      Стрибок: нижня кнопка · W/Space · ↑/Enter      Здібність: верхня кнопка · Q · .\nДія в зоні: ліва кнопка · E · /      Удар пузом (важкий): права кнопка · S · ↓      Ривок у повітрі (легкий): RB · F · ;\nВийти: Back · Перезапуск: тримати Back · R · Скинути: Esc · Мова: F2 · Кімната: F3 · Пауза й вибір кімнати: Start · P"
 
 #. Коротке повідомлення після зміни мови, {language} — назва мови
 msgid "hud.language_changed"
@@ -112,5 +112,68 @@ msgstr "Два рейси"
 msgid "room.cannonball.title"
 msgstr "Гарматне ядро"
 
+msgid "room.lift_strongman.title"
+msgstr "Ліфт для силача"
+
+msgid "room.chasm.title"
+msgstr "Провалля"
+
+msgid "room.cannonball_v2.title"
+msgstr "Гарматне ядро II"
+
+msgid "room.living_key.title"
+msgstr "Живий ключ"
+
+msgid "room.big_top.title"
+msgstr "Під куполом"
+
+msgid "room.equilibrists.title"
+msgstr "Еквілібристи"
+
+msgid "room.double_lock.title"
+msgstr "Подвійний замок"
+
+msgid "room.guard_change.title"
+msgstr "Зміна варти"
+
+msgid "room.generated.title"
+msgstr "Шоу №{seed}"
+
 msgid "room.sandbox.title"
 msgstr "Пісочниця"
+
+#. Меню паузи (Start / P): заголовок і пункти
+msgid "menu.pause.title"
+msgstr "Пауза"
+
+msgid "menu.pause.resume"
+msgstr "Продовжити"
+
+msgid "menu.pause.rooms"
+msgstr "Кімнати"
+
+#. Заголовок списку кімнат у меню паузи
+msgid "menu.rooms.title"
+msgstr "Вибір кімнати"
+
+#. Пункт списку кімнат: {number} — номер у грі, {title} — назва кімнати
+msgid "menu.rooms.item"
+msgstr "{number}. {title}"
+
+#. Блоки складності в списку кімнат
+msgid "menu.rooms.block.tutorial"
+msgstr "Навчальні"
+
+msgid "menu.rooms.block.medium"
+msgstr "Середні"
+
+msgid "menu.rooms.block.hard"
+msgstr "Складні"
+
+#. Блок лише для розробника: заморожені пули генератора (атомний і H)
+msgid "menu.rooms.block.frozen"
+msgstr "Архів генератора"
+
+#. Підказка внизу меню: {confirm} і {back} — підписи кнопок геймпада (A і B або ✕ і ○)
+msgid "menu.hint"
+msgstr "{confirm} · Enter — вибрати      {back} · Backspace — назад      Start · P — до гри"

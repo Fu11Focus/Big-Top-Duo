@@ -5,7 +5,6 @@ extends SceneTree
 const T := LevelData.TILE
 const IDLE := {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false, "ability": false}
 const JUMP := {"move_x": 0.0, "move_y": 0.0, "jump": true, "bump": false, "action": false, "ability": false}
-const ABILITY := {"move_x": 0.0, "move_y": 0.0, "jump": false, "bump": false, "action": false, "ability": true}
 const FLOOR := 12 * T # верх підлоги в рівнях нижче
 
 var failures := 0
@@ -14,26 +13,24 @@ var failures := 0
 func _init() -> void:
 	_test_parse()
 	_test_plate_by_hero()
-	_test_plate_by_bell_and_crate()
+	_test_plate_by_crate()
 	_test_plates_same_letter()
 	_test_latch()
 	_test_door_solid()
 	_test_door_blocks_whip()
-	_test_door_safe_close()
 	_test_crate_push_heavy()
 	_test_crate_push_light()
 	_test_crate_wall_for_flight()
 	_test_crate_stand_and_stack()
 	_test_crate_falls()
 	_test_crate_chain_and_riders()
-	_test_crate_whip()
 	_test_crate_seesaw()
 	_test_crate_pit_returns()
 	_test_room_plate_solvable()
-	_test_room_plate_with_bell()
 	_test_room_plate_hold_door_fails()
 	_test_room_plate_sealed()
 	_test_room_two_plates_solvable()
+	_test_room_two_plates_body_cant_pass()
 	_test_room_two_plates_needs_both()
 	_test_room_two_plates_sealed()
 	_test_determinism()
@@ -56,6 +53,25 @@ func _flat() -> Sim:
 		"#............................#",
 		"#............................#",
 		"#................#...........#",
+		"#................A...........#",
+		"#O..1.2....a.....A...........#",
+		"##############################",
+	]))
+
+
+## Як _flat(), але з кільцем @ у клітинці (15, 9), ліворуч від дверей A.
+func _flat_ring() -> Sim:
+	return Sim.new(LevelData.parse([
+		"##############################",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#..............@.#...........#",
 		"#................A...........#",
 		"#O..1.2....a.....A...........#",
 		"##############################",
@@ -197,25 +213,11 @@ func _test_plate_by_hero() -> void:
 	_check(evs.is_empty(), "поки стоїть — повторних подій немає")
 
 
-func _test_plate_by_bell_and_crate() -> void:
-	# Гиря на плиті
+func _test_plate_by_crate() -> void:
+	# Ящик на плиті: важкий штовхає ящик праворуч, поки той не стане на плиту
 	var w := _flat()
 	_settle(w)
 	var heavy := w.players[0]
-	_put(w, w.players[1], 25 * T)
-	# Гиря лягає перед важким із зазором 1: так вона повністю на плиті
-	_walk_to(w, heavy, 11 * T - Sim.KETTLEBELL_PLACE_GAP - heavy.w / 2, 200)
-	_face(w, heavy, 1)
-	var got := _events_until(w, 20, func(e): return e.type == "plate_down", [ABILITY, IDLE])
-	_settle(w, 10)
-	_check(w.plate_down[0] and w.door_open[0], "гиря на плиті тримає її натиснутою (подія %s)" % str(got.size() > 0))
-	_check(got.size() > 0 and got[0].id == -1, "подія plate_down від гирі — id −1")
-	_walk_to(w, heavy, 4 * T, 240)
-	_check(w.plate_down[0] and w.door_open[0], "важкий пішов — гиря далі тримає двері")
-	# Ящик на плиті: важкий штовхає ящик праворуч, поки той не стане на плиту
-	w = _flat()
-	_settle(w)
-	heavy = w.players[0]
 	var crate := w.crates[0]
 	_put_crate(w, crate, 7 * T)
 	_put(w, heavy, 6 * T)
@@ -266,13 +268,6 @@ func _test_door_solid() -> void:
 	var light := w.players[1]
 	_walk_to(w, light, 22 * T, 200)
 	_check(light.x + light.w <= 17 * T + 0.01, "зачинені двері — стіна для героя")
-	var heavy := w.players[0]
-	_put(w, light, 2 * T)
-	# Гирю біля зачинених дверей не покласти в двері: «туп»
-	_walk_to(w, heavy, 16 * T + 4, 300)
-	_face(w, heavy, 1)
-	var evs := _events_until(w, 1, func(e): return true, [ABILITY, IDLE])
-	_check(evs.any(func(e): return e.type == "kettlebell_blocked"), "гиря в зачинені двері не лягає")
 	# Ящик у зачинені двері не заштовхати
 	w = _flat()
 	_settle(w)
@@ -285,46 +280,29 @@ func _test_door_solid() -> void:
 	_check(crate.x + crate.w <= 17 * T + 0.01, "ящик упирається в зачинені двері")
 
 
+## Зачинені двері зупиняють батіг, як стіна: легкий за дверима не дістає кільця по той бік; відчинені — дістає.
 func _test_door_blocks_whip() -> void:
-	# Легкий за дверима цвьохає назад — зачинені двері зупиняють батіг, як стіна
-	var w := _flat()
-	_settle(w)
-	var heavy := w.players[0]
-	var light := w.players[1]
-	heavy.x = 15 * T
-	light.x = 18 * T + 2
-	_settle(w)
-	_face(w, light, -1)
-	var evs := _events_until(w, 2, func(e): return e.type == "whip", [IDLE, {"move_x": -1.0, "ability": true}])
-	_check(evs.size() == 1 and not evs[0].hit, "батіг крізь зачинені двері не дістає важкого")
-
-
-func _test_door_safe_close() -> void:
-	# Легкий тримає плиту, важкий заходить у проріз; легкий сходить — двері не зачиняються на важкому
-	var w := _flat()
-	_settle(w)
-	var heavy := w.players[0]
-	var light := w.players[1]
-	_put(w, light, 11 * T + 8)
-	_put(w, heavy, 15 * T)
-	_walk_to(w, heavy, 17 * T + 8, 300)
-	_check(w.door_open[0] and heavy.x + heavy.w > 17 * T, "важкий у прорізі відчинених дверей")
-	_walk_to(w, light, 7 * T, 150)
-	_check(not w.plate_down[0] and w.door_open[0], "плита відпущена, але двері не зачиняються на важкому")
-	_check(w.door_occupied(0), "двері знають, що в прорізі хтось є")
-	var evs := _walk_collect(w, heavy, 21 * T, 200)
-	_check(not w.door_open[0] and w.level.solid_at(17, 11) and evs.any(func(e): return e.type == "door_close"),
-			"важкий вийшов з прорізу — двері зачинились (подія door_close)")
-	_check(heavy.x >= 18 * T, "важкий пройшов на той бік")
-	# Ящик у прорізі теж тримає двері
-	w = _flat()
-	_settle(w)
-	light = w.players[1]
-	_put(w, light, 11 * T + 8)
-	var crate := w.crates[0]
-	_put_crate(w, crate, 17 * T)
-	_walk_to(w, light, 3 * T, 200)
-	_check(w.door_open[0], "ящик у прорізі — двері не зачиняються")
+	for open in [false, true]:
+		var w := _flat_ring()
+		_settle(w)
+		var heavy := w.players[0]
+		var light := w.players[1]
+		if open:
+			_put(w, heavy, 11 * T + 8) # важкий на плиті a — двері A відчинені
+		light.x = 18 * T + 2
+		_settle(w)
+		_check(w.door_open[0] == open, "двері A %s" % ("відчинені" if open else "зачинені"))
+		# Кільце (15, 9) ліворуч-угорі, лінія від руки до нього йде крізь проріз дверей
+		var aim := (w.ring_center(0) - Vector2(light.x, light.y + light.h / 2)).normalized()
+		for i in Sim.WHIP_TAP_STEPS:
+			w.step([IDLE, {"move_x": aim.x, "move_y": aim.y, "ability": true}])
+		w.step([IDLE, {"move_x": aim.x, "move_y": aim.y}])
+		var e: Array = w.events.filter(func(ev): return ev.type == "whip")
+		if open:
+			_check(e.size() == 1 and e[0].hit and e[0].ring == 0, "крізь відчинені двері батіг дістає кільця")
+		else:
+			_check(e.size() == 1 and not e[0].hit and e[0].to.x >= 18 * T - 0.01,
+					"батіг крізь зачинені двері не дістає кільця (кінець %.1f)" % (e[0].to.x if e.size() > 0 else -1.0))
 
 
 # --- Ящики ---------------------------------------------------------------
@@ -521,25 +499,6 @@ func _test_crate_chain_and_riders() -> void:
 	_check(absf((light.x - l0) - (a.x - a0)) < 0.5 and light.on_crate == 0, "легкий на ящику їде разом із ним")
 
 
-func _test_crate_whip() -> void:
-	var w := _flat()
-	_settle(w)
-	var heavy := w.players[0]
-	var light := w.players[1]
-	var crate := w.crates[0]
-	_put_crate(w, crate, 4 * T)
-	heavy.x = 25 * T
-	light.x = crate.x + crate.w + 2.5 * T
-	_settle(w)
-	_face(w, light, -1)
-	var evs := _events_until(w, 2, func(e): return e.type == "whip", [IDLE, {"move_x": -1.0, "ability": true}])
-	_check(evs.size() == 1 and evs[0].hit and evs[0].crate == 0, "батіг влучає в ящик")
-	_settle(w, 60)
-	_check(crate.on_ground and not crate.pulled() and absf(crate.bottom() - FLOOR) < 0.01 \
-			and absf(crate.x + crate.w - light.x) < Sim.WHIP_LAND_GAP + 1.0,
-			"ящик прилетів і лежить поруч із легким (зазор %.1f)" % (light.x - crate.x - crate.w))
-
-
 func _test_crate_seesaw() -> void:
 	# Ящик, що впав на піднятий край, підкидає легкого з вагою 2 (як гиря)
 	var w := _board()
@@ -652,22 +611,8 @@ func _test_room_plate_solvable() -> void:
 	_check(w.exit_open() and w.completed, "кімната «Кнопка» пройдена з ящиком на плиті")
 
 
-func _test_room_plate_with_bell() -> void:
-	var w := Sim.new(Rooms.load_room(_room("room.plate.title")))
-	_settle(w)
-	var heavy := w.players[0]
-	var plate: Vector2i = w.level.plates[0].cell
-	_walk_to(w, heavy, plate.x * T - 4.0, 300)
-	_face(w, heavy, 1)
-	w.step([ABILITY, IDLE])
-	_settle(w, 10)
-	_check(w.plate_down[0], "гиря на плиті «Кнопки»")
-	_walk_both_to(w, 27 * T + 8, 900)
-	_check(w.completed, "кімната «Кнопка» пройдена з гирею на плиті")
-
-
 ## Без ваги на плиті не пройти: герой на плиті тримає шлюз, але, щойно сходить, брами зачиняються;
-## напарник, що тримає одну браму, стоячи в прорізі, другої не втримає.
+## хто стоїть у прорізі, двері не тримає — зачиняючись, вони його виштовхують (ADR-0010).
 func _test_room_plate_hold_door_fails() -> void:
 	for hold in [0, 1]: # яку браму тримає важкий: першу (0) чи другу (1)
 		var w := Sim.new(Rooms.load_room(_room("room.plate.title")))
@@ -679,13 +624,12 @@ func _test_room_plate_hold_door_fails() -> void:
 		_put(w, light, (plate.x + 0.5) * T)
 		_put(w, heavy, 15 * T)
 		_walk_to(w, heavy, (door_x + 0.5) * T, 600)
-		var holding := w.door_occupied(hold)
 		# Легкий біжить до виходу; важкий стоїть у брамі
 		_walk_to(w, light, 27 * T + 8, 600)
 		# Тримає першу — легкий проштовхує його в шлюз, і обидва застрягають перед другою;
 		# тримає другу — перша зачиняється перед легким
-		_check(holding and light.x + light.w < 23 * T + 0.5 and not (w.door_open[0] and w.door_open[1]),
-				"важкий тримає браму %d, але друга зачинилась — легкий не пройшов шлюз (x=%.1f тайла)" % [
+		_check(light.x + light.w < 23 * T + 0.5 and not (w.door_open[0] and w.door_open[1]),
+				"важкий у брамі %d, легкий зійшов з плити — брами зачинились, легкий не пройшов шлюз (x=%.1f тайла)" % [
 				hold, light.x / T])
 		_check(not w.completed, "без ваги на плиті кімнату не пройти (тримає браму %d)" % hold)
 
@@ -709,8 +653,9 @@ func _test_room_plate_sealed() -> void:
 			"зірка за першою брамою, вихід за другою")
 
 
-## «Дві кнопки»: легкий тримає плиту в лазі, важкий — на помості біля брами B і проходить її;
-## за брамою плита c «на один раз» назавжди відчиняє ворота C — легкий виходить ними.
+## «Дві кнопки»: легкий тримає плиту в лазі, праву плиту b на помості — ящик (хто сходить з плити, того брама
+## виштовхує назад, ADR-0010). Важкий заштовхує ящик на b, перестрибує його й проходить браму B; за нею плита c
+## «на один раз» назавжди відчиняє ворота C — легкий виходить ними.
 func _test_room_two_plates_solvable() -> void:
 	var idx := _room("room.two_plates.title")
 	_check(idx >= 0 and idx == _room("room.swap.title") - 1, "кімната «Дві кнопки» — останній урок, далі головоломки P4")
@@ -723,21 +668,71 @@ func _test_room_two_plates_solvable() -> void:
 	var b2: Vector2i = w.level.plates[0].cell
 	_check(w.level.plates[1].latch and not w.level.plates[0].latch and not w.level.plates[2].latch,
 			"плита c — «на один раз», b — звичайні")
+	_check(w.crates.size() == 1 and w.crates[0].y < 8 * T and w.crates[0].x < b2.x * T, "один ящик на помості, лівіше за b")
 	# Легкий лізе в лаз на плиту
 	_walk_to(w, light, (b1.x + 0.5) * T, 600)
 	_check(w.plate_down[2], "легкий у лазі натиснув плиту b")
-	# Важкий: на сходинку, на поміст, на плиту b2
-	_climb_heavy_to_platform(w, (b2.x + 0.5) * T)
-	_check(w.plate_down[0] and w.door_open[0], "обидві плити b натиснуті — брама B відчинена")
-	# Важкий проходить браму: вона не зачиняється на ньому, а за ним — плита c
-	var evs := _walk_collect(w, heavy, 21 * T, 300)
+	# Важкий: на сходинку, на поміст, заштовхує ящик на плиту b2
+	_climb_heavy_to_platform(w, 14 * T)
+	_tp_push_crate_onto_b2(w)
+	_check(w.plate_down[0] and w.door_open[0], "ящик на b2 і легкий на b1 — брама B відчинена")
+	# Важкий перестрибує ящик і проходить браму, за нею плита c
+	var evs := _tp_hop_crate_to(w, 20.5 * T)
 	_check(w.plate_latched[1] and w.door_open[1], "важкий за брамою натиснув c — ворота C відчинені назавжди")
 	_check(evs.any(func(e): return e.type == "plate_latch" and e.id == heavy.id), "подія plate_latch від важкого")
+	_walk_to(w, heavy, 22.5 * T, 300)
 	# Легкий виходить з лазу (брама B зачиняється), обидва йдуть до виходу
 	_walk_to(w, light, 12 * T, 300)
 	_check(not w.door_open[0] and w.door_open[1], "легкий зійшов з плити: B зачинилась, C відчинені")
-	_walk_both_to(w, 27 * T + 8, 1200)
+	_walk_both_to(w, 27 * T + 8, 1500)
 	_check(w.exit_open() and w.completed, "кімната «Дві кнопки» пройдена")
+
+
+## Важкий штовхає ящик праворуч, доки той не ляже на плиту b2 (лівий край ящика — на лівому краї клітинки).
+func _tp_push_crate_onto_b2(w: Sim) -> void:
+	var b2: Vector2i = w.level.plates[0].cell
+	for i in 400:
+		if w.crates[0].x >= b2.x * T - 0.5:
+			break
+		w.step([{"move_x": 0.5}, IDLE])
+	_settle(w, 10)
+
+
+## Важкий іде до cx і перестрибує ящик, що стоїть перед ним.
+func _tp_hop_crate_to(w: Sim, cx: float) -> Array:
+	var heavy := w.players[0]
+	var evs: Array = []
+	for i in 200:
+		var c := w.crates[0]
+		var inp := _walk(heavy, cx)
+		var gap := c.x - (heavy.x + heavy.w)
+		inp.jump = (heavy.on_ground and gap > -0.5 and gap < 6.0) or (not heavy.on_ground and heavy.vy < 0.0)
+		w.step([inp, IDLE])
+		evs.append_array(w.events)
+	_settle(w, 10)
+	return evs
+
+
+## Обхід 1: без ящика праву плиту тримає важкий, але брама B його не пропускає: щойно він сходить з плити, брама
+## зачиняється (а того, хто встиг у проріз, виштовхує на ближчий бік). Плита c і ворота C лишаються недосяжними.
+func _test_room_two_plates_body_cant_pass() -> void:
+	var w := Sim.new(Rooms.load_room(_room("room.two_plates.title")))
+	_settle(w)
+	var heavy := w.players[0]
+	var light := w.players[1]
+	var b1: Vector2i = w.level.plates[2].cell
+	var b2: Vector2i = w.level.plates[0].cell
+	w.crates[0].x = 2 * T # ящик геть з помосту: на підлогу біля старту
+	w.crates[0].prev_x = w.crates[0].x
+	_settle(w, 30)
+	_walk_to(w, light, (b1.x + 0.5) * T, 600)
+	_climb_heavy_to_platform(w, (b2.x + 0.5) * T)
+	_check(w.plate_down[0] and w.plate_down[2] and w.door_open[0], "важкий на b2, легкий на b1 — брама B відчинена")
+	for i in 300:
+		w.step([_walk(heavy, 21 * T), IDLE])
+	_settle(w, 10)
+	_check(heavy.x + heavy.w <= 19 * T + 0.5 and not w.door_open[0] and not w.plate_latched[1],
+			"важкий зійшов з плити — брама зачинилась перед ним, c не натиснута (x=%.1f тайла)" % (heavy.x / T))
 
 
 ## Важкий заходить на сходинку (колонка 12) і з неї на поміст, далі йде до x на помості.
@@ -753,8 +748,8 @@ func _climb_heavy_to_platform(w: Sim, x: float) -> void:
 	_walk_to(w, heavy, x, 300)
 
 
-## Плита в лазі — лише для легкого (і для гирі, яку туди затягне батіг легкого): важкий у лаз не лізе.
-## Тож брама B одним героєм (з гирею) не відчиняється; ворота C — лише з плити за брамою.
+## Плита в лазі — лише для легкого: важкий у лаз не лізе. Тож брама B одним героєм не відчиняється;
+## ворота C — лише з плити за брамою.
 func _test_room_two_plates_needs_both() -> void:
 	var w := Sim.new(Rooms.load_room(_room("room.two_plates.title")))
 	_settle(w)
@@ -763,11 +758,6 @@ func _test_room_two_plates_needs_both() -> void:
 	_put(w, w.players[1], 16 * T) # легкий осторонь, щоб важкий не заштовхав його в лаз
 	_walk_to(w, heavy, (b1.x + 0.5) * T, 600)
 	_check(heavy.x >= 7 * T - 0.01 and not w.plate_down[2], "важкий у лаз не пролазить і плиту b не натисне")
-	# Гиря, покладена біля входу в лаз, до плити не дістає
-	_face(w, heavy, -1)
-	w.step([ABILITY, IDLE])
-	_settle(w, 20)
-	_check(w.bell.holder == -1 and not w.plate_down[2], "гиря біля входу в лаз до плити не дістає")
 	# Легкий сам: натискає одну плиту, друга відпущена — брама зачинена
 	w = Sim.new(Rooms.load_room(_room("room.two_plates.title")))
 	_settle(w)
@@ -905,7 +895,7 @@ func _events_until(w: Sim, n: int, pred: Callable, inputs := [IDLE, IDLE]) -> Ar
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles,
+	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles,
 			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
 
 

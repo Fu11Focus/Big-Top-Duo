@@ -73,7 +73,6 @@ func _initialize() -> void:
 	var idle := {"move_x": 0.0, "jump": false}
 	for t in 60:
 		_sim.step([idle, idle])
-	_sim.bell.holder = -1
 	_player = _sim.players[Sim.HEAVY]
 	_player.vx = run_speed()
 	_rig = HeavyRig.new()

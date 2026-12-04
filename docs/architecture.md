@@ -13,19 +13,19 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 
 ## Події симуляції
 
-За крок `Sim` збирає список подій (`jump`, `grab`, `land`, `land_on_partner`, `fell`, `bump`, `throw`, `seesaw`, `seesaw_timed`, `kettlebell_place`, `kettlebell_pickup`, `kettlebell_drop`, `kettlebell_land`, `kettlebell_return`, `kettlebell_blocked` (гирю не вдалося покласти, відгук), `whip` (`hit`, `target`, `kettlebell`, `from`, `to`, `dir`), `poster_broken`, `star`, `exit_open`, `room_complete`). Рендер (squash & stretch), вібрація й трясіння камери реагують на них, але стан симуляції не змінюють. Так зворотний зв'язок не порушує детермінізм, а в онлайні кожна сторона відтворює ефекти локально.
+За крок `Sim` збирає список подій (`jump`, `grab`, `land`, `land_on_partner`, `fell`, `bump`, `throw`, `seesaw`, `seesaw_timed`, `seesaw_miss`, `whip` (лише до кілець: `hit`, `from`, `to`, `dir`), `dash`, `dash_go`, `plate_down`/`plate_up`/`plate_latch`, `door_open`/`door_close`/`door_push`, `crate_land`/`crate_return`, `fragile_crack`/`fragile_break`, `lift_start`/`lift_stop`/`lift_push`, `rope_grip`/`rope_release`/`rope_taut`/`rope_slack`, `poster_broken`, `star`, `exit_open`, `room_complete`). Рендер (squash & stretch), вібрація й трясіння камери реагують на них, але стан симуляції не змінюють. Так зворотний зв'язок не порушує детермінізм, а в онлайні кожна сторона відтворює ефекти локально.
 
 Рівень (`LevelData.tiles`) теж частина стану симуляції: афіші розриваються під час гри, тому змінювати тайли може лише `Sim`, а тест детермінізму порівнює й тайли.
 
 ## Кімнати
 
-Кімната — текстова карта (`scripts/rooms.gd`), `LevelData.parse` перетворює її на тайли, зони, зірки й вихід. Легенда: `#` тверде, `P` афіша, `1`/`2` спавни, `W` гиря (стартова клітинка, `LevelData.kettlebell_cell`), `S` підкидна дошка (непарний ряд, центр — опора), `K` зона кидка, `*` зірка, `E` вихід. Зони зберігаються по клітинках (`zones`) і як прямокутники (`zone_areas`, для малювання). Дошки — список `LevelData.seesaws` (ряд, початок, довжина, опора); їхній нахил — стан симуляції `Sim.seesaw_down` (який край внизу, 0 ліво / 1 право), тож входить у тест детермінізму. `main.gd` веде чергу кімнат: після `room_complete` за 2 с вантажить наступну, F3 перемикає вручну (остання — пісочниця з тестовою ареною). Назви кімнат — повні ключі перекладу (`room.seesaw.title`, …, поле `title`, `Rooms.title_key()`), `tests/test_i18n.gd` перевіряє їх у всіх `.po`. Тести проходять кожну кімнату сценарієм гравця (`tests/test_zones.gd`), а перебір обходів `tests/room_bypass.gd` шукає шляхи в обхід задуму (`docs/design/reach.md`); `tests/test_room_audit.gd` проганяє аудит обходів старих кімнат (двері тримає будь-що в прорізі — дозволено, `docs/design/puzzles-p4b.md`).
+Кімната — текстова карта (`scripts/rooms.gd`), `LevelData.parse` перетворює її на тайли, зони, зірки й вихід. Легенда: `#` тверде, `P` афіша, `1`/`2` спавни, `S` підкидна дошка (непарний ряд, центр — опора), `K` зона кидка, `*` зірка, `E` вихід, `O` ящик, `a–d`/`A–D` плити й двері, `e–h` важкі плити, `@` кільце для батога, `=` крихка полиця, `u`/`v` ліфт-противага, `~`/`T` канат і зона натягу. Невідомий символ (зокрема колишня `W`-гиря) — помилка розбору (`LevelData.KNOWN_CHARS`). Правил v1 і перемикача версій більше немає (ADR-0010). Зони зберігаються по клітинках (`zones`) і як прямокутники (`zone_areas`, для малювання). Дошки — список `LevelData.seesaws` (ряд, початок, довжина, опора); їхній нахил — стан симуляції `Sim.seesaw_down` (який край внизу, 0 ліво / 1 право), тож входить у тест детермінізму. `main.gd` веде чергу кімнат: після `room_complete` за 2 с вантажить наступну, F3 перемикає вручну (остання — пісочниця з тестовою ареною). Назви кімнат — повні ключі перекладу (`room.seesaw.title`, …, поле `title`, `Rooms.title_key()`), `tests/test_i18n.gd` перевіряє їх у всіх `.po`. Тести проходять кожну кімнату сценарієм гравця (`tests/test_zones.gd`), а перебір обходів `tests/room_bypass.gd` шукає шляхи в обхід задуму (`docs/design/reach.md`).
 
 ## Тіла й порядок кроку
 
-`Sim.Body` — спільна база того, що рухається тайлами (позиція, швидкість, `on_ground`, `standing_on`, політ від батога). Від неї `Player` (герой) і `Kettlebell` (гиря, `holder`). Гиря — `Sim.bell`, одна на рівень, входить у стан і тест детермінізму. Герої й гиря рухаються одним кодом колізій.
+`Sim.Body` — спільна база того, що рухається тайлами (позиція, швидкість, `on_ground`, `standing_on`, політ до кільця). Від неї `Player` (герой) і `Crate` (ящик). Гирі більше немає (клас `Kettlebell` прибрано, ADR-0010). Герої й ящики рухаються одним кодом колізій.
 
-Порядок `Sim.step()`: ввід → удари пузом → дії (кидок) → здібності (гиря, батіг) → рух гирі → рух героїв → розділення героїв → падіння в прірву → гиря слідує за носієм → падіння гирі в прірву → цілі (зірки, вихід). Гиря рухається раніше за героїв, щоб скинута в повітрі встигла відлетіти з-під ніг.
+Порядок `Sim.step()`: ввід → удари пузом → дії (кидок) → здібності (батіг до кільця) → рух героїв → розділення героїв → падіння в прірву → цілі (зірки, вихід). Порядок кроку для ліфтів, полиць, канатів і плит — у `docs/design/abilities.md` (розділ «Правила»).
 
 ## Детермінована симуляція (ADR-0002)
 
@@ -64,11 +64,27 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 - `Settings` (автозавантаження) вибирає мову: збережена в `user://settings.cfg`, інакше мова системи, інакше англійська. Сигнал `language_changed` оновлює HUD.
 - `tests/test_i18n.gd` стежить за повнотою перекладів і відсутністю тексту в коді.
 
+## Генератор і розв'язувач (P5, `scripts/gen/`)
+
+Офлайн-інструменти прототипу, **не викликаються з `Sim`** і не впливають на нього. Чисті `RefCounted`. Дизайн: [design/generator-p5.md](design/generator-p5.md).
+
+- `ReachTable` (`reach_table.gd`): виміряна таблиця досяжності як числа й теги виконання (`robust`/`tight`/`precision`), консервативний і дозвільний режими.
+- Модель розбито на шари (кожен наслідує попередній): `PuzzleCore` (`puzzle_core.gd`: сітка, ворота, траєкторії, досяжність, вага, двері, осідання), `PuzzleMech` (`puzzle_mech.gd`: полиця, канат, кільця), `PuzzleLift` (`puzzle_lift.gd`: ліфт), `PuzzleRelax` (`puzzle_relax.gd`: послаблення й евристика), `PuzzleModel` (`puzzle_model.gd`: кінцевий клас, упакований стан). Механіки v2. «Ворота» — двері, крихкі полиці й рядки платформ ліфта.
+- Корпус v1 (`V1Corpus`) прибрано, розв'язувач працює на `Rooms.LIST`.
+- `PuzzleSolver` (`puzzle_solver.gd`): A* за значущими кроками, статуси `solved`/`unsolvable`/`limit`/`none_within`.
+- `PuzzleMetrics` (`puzzle_metrics.gd`): метрика складності (L, R, T, V, X, C, D) і підсумковий бал.
+- `GenAtoms` (`atoms.gd`): бібліотека 7 атомів на 17 варіантів (rope, lift, shelf, heavy_plate, throw, pyramid, ring), `VERSION` = 2, шов `join`.
+- `RoomGenerator` (`room_generator.gd`): композитор `generate(seed, target)`; готові кімнати йдуть у пул (ADR-0011).
+- `GraphGenerator` (`graph_generator.gd`): генератор «граф спершу» (ADR-0012): граф залежностей від цілі назад, патерни, розкладка у 2 яруси, перевірка патернів і нокаутів. Основний шлях генерації.
+- `RoomPool` (`scripts/room_pool.gd`): кімнати з пулів у грі. Дані: `data/room_pool.json` (атомний, «Шоу №seed»), `data/room_pool_graph.json` (графовий, середній, «Шоу №G…») і `data/room_pool_graph_hard.json` (графовий, складний, пул H). Збірка: `tools/build_pool.gd` (прапорець `--sim`), `tools/build_graph_pool.gd`. Виконавець розв'язку в Sim: `tests/pool_sim.gd`; тести `tests/test_graph_generator.gd`, `tests/test_room_pool.gd`.
+- `tools/gen_report.gd`: важкі прогони (розв'язки, доведення «не коротше», обходи); окремо від `tools/test.sh`.
+- Тести: `tests/test_puzzle_solver.gd`, `tests/test_solver_lift.gd`; фікстури обходів — `tests/solver_fixtures.gd`; `tests/test_gen_atoms.gd`, `tests/test_generator.gd`, хелпери Sim — `tests/sim_drive.gd`.
+
 ## Структура папок
 
 ```
 scenes/      сцени Godot (.tscn)
-scripts/     код гри
+scripts/     код гри (scripts/gen/ — генератор і розв'язувач P5)
 tests/       headless-тести (test_*.gd, extends SceneTree)
 tools/       скрипти розробки
 locale/      переклади (.po)

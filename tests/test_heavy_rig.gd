@@ -51,7 +51,6 @@ func _init() -> void:
 		sim.step([IDLE, IDLE])
 	var p := sim.players[Sim.HEAVY]
 	var q := sim.players[Sim.LIGHT]
-	sim.bell.holder = -1
 	_check(HeavyRig.body_anim(p) == HeavyRig.ANIM_IDLE, "стоїть — стійка")
 	p.vx = 60.0
 	_check(HeavyRig.body_anim(p) == HeavyRig.ANIM_RUN, "біжить — біг")
@@ -68,8 +67,9 @@ func _init() -> void:
 	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_FREE, "руки вільні")
 	q.standing_on = p.id
 	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_CARRY, "легкий на голові — руки страхують")
-	sim.bell.holder = p.id
-	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_BELL, "гиря в руках")
+	p.grip_rope = 0
+	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_ROPE, "тримає канат — руки вперед, відхилився назад")
+	p.grip_rope = -1
 	p.aiming = true
 	_check(HeavyRig.arms_anim(sim, p) == HeavyRig.ARMS_AIM, "приціл кидка — руки над головою")
 
@@ -91,7 +91,6 @@ func _init() -> void:
 
 	# 6. Ноги на підлозі й у присіді після приземлення, і в бігу
 	p.aiming = false
-	sim.bell.holder = -1
 	q.standing_on = -1
 	rig.reset()
 	rig.on_events([{"type": "land", "id": p.id, "speed": 500.0}] as Array[Dictionary], p.id)
@@ -109,7 +108,7 @@ func _init() -> void:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(pl): return pl.to_array()), w.bell.to_array(), w.tick])
+	return var_to_str([w.players.map(func(pl): return pl.to_array()), w.tick])
 
 
 func _check(cond: bool, msg: String) -> void:

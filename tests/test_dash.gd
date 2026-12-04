@@ -22,7 +22,6 @@ func _init() -> void:
 	_test_restore_floor()
 	_test_restore_partner()
 	_test_restore_seesaw()
-	_test_restore_bell()
 	_test_wall_stops()
 	_test_poster_not_torn()
 	_test_after_bump()
@@ -267,25 +266,6 @@ func _test_restore_seesaw() -> void:
 	_check(_jump_dash(w, light), "з дошки — знову ривок")
 
 
-func _test_restore_bell() -> void:
-	var w := _flat()
-	var heavy := w.players[0]
-	var light := w.players[1]
-	_put(w, heavy, 10 * T)
-	heavy.facing = 1
-	w.step([_ability(), IDLE])
-	_settle(w)
-	_check(w.bell.holder == -1, "важкий поклав гирю")
-	_put(w, light, 4 * T)
-	_jump_dash(w, light)
-	_hang(light, w.bell.x + (w.bell.w - light.w) / 2, w.bell.y - light.h - 4.0)
-	light.dash_ready = false
-	_settle(w, 10)
-	_check(light.on_ground and absf(light.bottom() - w.bell.y) < 0.01 and light.dash_ready,
-			"приземлився на гирю — ривок відновився")
-	_check(_jump_dash(w, light), "з гирі — знову ривок")
-
-
 func _test_wall_stops() -> void:
 	var w := _flat()
 	var light := w.players[1]
@@ -389,13 +369,11 @@ func _test_not_when_held() -> void:
 
 
 func _test_not_when_pulled() -> void:
-	# Батіг легкого тягне інших, тож сам легкий у такому польоті не буває; але правило перевіряємо
+	# Легкий летить до кільця від батога (політ задаємо напряму, без кільця на карті)
 	var w := _flat()
-	var heavy := w.players[0]
 	var light := w.players[1]
-	_put(w, heavy, 6 * T)
 	_put(w, light, 10 * T)
-	w._start_pull(heavy, light)
+	w._launch_pull(light, Vector2(light.x + 2 * T, light.bottom() - 3 * T), float(Sim.BODIES[Sim.LIGHT].gravity))
 	w.step([IDLE, _in(0.0, false, true)])
 	_check(light.pulled() and _event(w, "dash").is_empty(), "у польоті від батога ривка немає")
 
@@ -605,12 +583,6 @@ func _test_determinism() -> void:
 func _in(mx := 0.0, jump := false, dash := false, bump := false, action := false) -> Dictionary:
 	return {"move_x": mx, "move_y": 0.0, "jump": jump, "bump": bump, "action": action, "ability": false,
 			"dash": dash}
-
-
-func _ability() -> Dictionary:
-	var d := IDLE.duplicate()
-	d.ability = true
-	return d
 
 
 func _settle(w: Sim, n := 30) -> void:

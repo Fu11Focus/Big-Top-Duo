@@ -20,6 +20,8 @@ func _init() -> void:
 	_test_room_throw_solvable()
 	_test_room_poster_solvable()
 	_test_rooms_need_combo()
+	_test_room_throw_no_dash()
+	_test_fall_resets_hold()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
@@ -272,6 +274,18 @@ func _test_rooms_are_valid() -> void:
 		var ok := lvl.stars.size() > 0 and lvl.exit_cells.size() > 0 \
 				and lvl.spawns[0] != lvl.spawns[1]
 		_check(ok, "кімната %d (%s): є зірки, вихід і два спавни" % [i, Rooms.LIST[i].title])
+		# Рамка карти суцільна (без дверей і афіш): падати за край нікуди — падіння за низ карти телепортує
+		# героя на голову напарника (Sim._check_fall), і така прірва стала б обходом
+		var closed := true
+		for x in lvl.width:
+			closed = closed and _rock(lvl, x, lvl.height - 1) and _rock(lvl, x, 0)
+		for y in lvl.height:
+			closed = closed and _rock(lvl, 0, y) and _rock(lvl, lvl.width - 1, y)
+		_check(closed, "%s: рамка карти суцільна — падати за край нікуди" % Rooms.title_key(i))
+
+
+func _rock(lvl: LevelData, x: int, y: int) -> bool:
+	return lvl.solid_at(x, y) and not lvl.door_at(x, y) and not lvl.poster_at(x, y)
 
 
 ## Розв'язок кімнати кидка: два прицільні кидки на висоту 6 тайлів — «свічка» назад на ліву полицю
@@ -344,7 +358,7 @@ func _test_room_poster_solvable() -> void:
 
 
 ## Без задуманої дії кімнату не пройти.
-## «Кидок»: жодна інша дія з таблиці досяжності (стрибки, піраміди — зокрема в стрибку й з гирі,
+## «Кидок»: жодна інша дія з таблиці досяжності (стрибки, піраміди — зокрема в стрибку,
 ## удари пузом) не дістає зірок — перебором місця й моменту (tests/room_bypass.gd).
 ## «Афіша»: кімнату перегороджує стіна до стелі з афішею внизу — перелізти нема де, лише крізь афішу.
 func _test_rooms_need_combo() -> void:
@@ -373,6 +387,65 @@ func _test_rooms_need_combo() -> void:
 	_check(spawns_left and goals_right, "кімната афіші: старт ліворуч від афіші, зірка й вихід праворуч")
 
 
+## «Кидок»: після першого кидка легкий на лівій полиці (h 6). Звідти без другого кидка: біжить праворуч, стрибає
+## (чи сходить з краю) і ривком тягнеться до правої платформи. До зсуву платформи на тайл праворуч (колонки 18–23)
+## дотягувався правим краєм тіла (≈0.14 тайла) на ≈18-му кроці польоту — обхід другого кидка. Перебір: 3 старти на
+## полиці × момент стрибка (0–15 кроків бігу) × крок польоту ривка (0–39).
+func _test_room_throw_no_dash() -> void:
+	var lvl := Rooms.load_room(1)
+	var shelf_top := 6 * T
+	var plat_x := -1
+	for x in range(10, lvl.width - 1):
+		if lvl.solid_at(x, 6):
+			plat_x = x
+			break
+	_check(plat_x == 18, "кімната кидка: права платформа з колонки 18 (зсунута на тайл)")
+	var hit := ""
+	var tries := 0
+	for sx: float in [5.5, 7.0, 8.6]:
+		for j in 16:
+			for d in 40:
+				tries += 1
+				if _throw_dash_try(sx * T, shelf_top, plat_x, j, d):
+					hit = "старт %.1f, стрибок %d, ривок %d" % [sx, j, d]
+					break
+			if hit != "":
+				break
+		if hit != "":
+			break
+	_check(hit == "", "кімната кидка: з лівої полиці стрибок + ривок до правої платформи не дістає (%d спроб) %s" % [
+			tries, hit])
+
+
+## Одна спроба: легкий на лівій полиці в cx біжить праворуч, стрибає на кроці j, тримає стрибок і робить ривок
+## праворуч на кроці польоту d. true — став на праву платформу чи взяв праву зірку.
+func _throw_dash_try(cx: float, shelf_top: float, plat_x: int, j: int, d: int) -> bool:
+	var w := Sim.new(Rooms.load_room(1))
+	var light := w.players[1]
+	RB._place(w, w.players[0], 2 * T, 12 * T)
+	RB._place(w, light, cx, shelf_top)
+	RB._settle(w, 6)
+	var air := -1
+	for i in 200:
+		if air >= 0:
+			air += 1
+		elif not light.on_ground:
+			air = 0
+		var lin := RB._in()
+		lin.move_x = 1.0
+		lin.jump = i >= j
+		lin.dash = air == d
+		w.step([RB._in(), lin])
+		if w.star_taken[1]:
+			return true
+		if air > 0 and light.on_ground:
+			return light.x + light.w > plat_x * T and absf(light.bottom() - shelf_top) < 0.5
+		# Нижче платформи — вище вже не злетить
+		if light.vy > 0.0 and light.bottom() > shelf_top + 0.5:
+			return false
+	return false
+
+
 func _test_determinism() -> void:
 	var script := func(t: int) -> Array:
 		return [{"move_x": 1.0 if (t / 50) % 3 != 2 else -1.0, "jump": t % 61 < 6,
@@ -386,6 +459,47 @@ func _test_determinism() -> void:
 			a.step(script.call(t))
 			b.step(script.call(t))
 		_check(_snapshot(a) == _snapshot(b), "детермінізм у кімнаті %d" % i)
+
+
+## Падіння за низ карти скидає хват і політ кидка: тримач, що впав, відпускає легкого; легкий, що впав
+## у польоті після кидка, більше не «летить» (launched скинуто).
+func _test_fall_resets_hold() -> void:
+	var w := Sim.new(LevelData.parse([
+		"##############################",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#............................#",
+		"#.1.2.......KKKK.............#",
+		"##############################",
+	]))
+	var heavy := w.players[0]
+	var light := w.players[1]
+	_settle(w)
+	heavy.x = 13 * T - heavy.w / 2
+	_settle(w)
+	light.x = heavy.x + heavy.w + 2.0
+	_settle(w)
+	w.step([{"move_x": 0.05}, IDLE]) # важкий обертається до легкого
+	_settle(w)
+	w.step([ACTION, IDLE])
+	_check(heavy.aiming and light.held_by == heavy.id, "важкий схопив легкого")
+	# Важкий провалюється за межі рівня (як у прірву), тримаючи легкого
+	heavy.y = w.level.height * T + Sim.FALL_MARGIN + 10.0
+	light.launched = true
+	w.step([ACTION, IDLE])
+	_check(not heavy.aiming and light.held_by == -1, "падіння тримача розриває хват")
+	# Падає сам легкий у польоті після кидка — політ скидається
+	light.launched = true
+	light.y = w.level.height * T + Sim.FALL_MARGIN + 10.0
+	w.step([IDLE, IDLE])
+	_check(not light.launched and light.held_by == -1, "після падіння легкий не «летить» далі (launched скинуто)")
 
 
 # --- Допоміжне -----------------------------------------------------------
@@ -481,7 +595,7 @@ func _walk_both_to(w: Sim, cx: float, ticks: int) -> void:
 
 
 func _snapshot(w: Sim) -> String:
-	return var_to_str([w.players.map(func(p): return p.to_array()), w.bell.to_array(), w.level.tiles,
+	return var_to_str([w.players.map(func(p): return p.to_array()), w.level.tiles,
 			w.star_taken, w.completed, w.seesaw_down, w.world_state()])
 
 
