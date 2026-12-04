@@ -170,7 +170,7 @@ msgstr "Medium"
 msgid "menu.rooms.block.hard"
 msgstr "Hard"
 
-#. Developer-only block: frozen generator pools (atomic and H)
+#. Developer-only block: frozen generator pool (H)
 msgid "menu.rooms.block.frozen"
 msgstr "Generator archive"
 

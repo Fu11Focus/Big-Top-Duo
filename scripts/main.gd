@@ -43,14 +43,14 @@ const NEXT_ROOM_DELAY := 2.0 # скільки секунд святкуємо в
 const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
 const KICK_DECAY := 14.0       # як швидко поштовх камери повертається на місце (1/с; більше — коротший)
-## Для розробника: дописати в кінець послідовності заморожені пули (старий атомний і H, ADR-0013) блоком «Архів».
+## Для розробника: дописати в кінець послідовності заморожений пул H (ADR-0013) блоком «Архів».
 const INCLUDE_FROZEN_POOLS := false
 
 
 func _ready() -> void:
 	var frozen: Array[RoomPool] = []
 	if INCLUDE_FROZEN_POOLS:
-		frozen = [RoomPool.load_file(), RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)]
+		frozen = [RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)]
 	sequence = RoomSequence.build(RoomPool.load_file(RoomPool.GRAPH_PATH), frozen)
 	for e in sequence.errors:
 		push_warning(e)

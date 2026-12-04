@@ -11,7 +11,8 @@ extends RefCounted
 ## досяжній у моделі з його клітинки в стані після кроку. Незбіг — запис у notes (розбіжність модель ↔ Sim), але виконання
 ## триває: висновок робить лише completed.
 ##
-## Не набір тестів (ім'я не test_*): підключають tests/test_generated_rooms.gd і tools/build_pool.gd через preload.
+## Не набір тестів (ім'я не test_*): підключають тести (tests/test_generated_rooms.gd, test_room_*.gd) і
+## tools/build_graph_pool.gd через preload.
 
 const T := LevelData.TILE
 const IDLE := {}

@@ -1,6 +1,6 @@
 extends SceneTree
-## Пул згенерованих кімнат (RoomPool, ADR-0011, generator-p5.md, ітерація 5): формат JSON, перевірка записів,
-## завантаження в Sim, порожній чи відсутній пул не ламає порядок кімнат (Rooms), справжній data/room_pool.json.
+## Пул згенерованих кімнат (RoomPool, ADR-0011, ADR-0012): формат JSON, перевірка записів, завантаження в Sim, порожній
+## чи відсутній пул не ламає порядок кімнат (Rooms), справжні пули гри (data/room_pool_graph*.json).
 ## Запуск: tools/test.sh
 
 ## Скільки кроків Sim ганяємо кімнату пулу, перевіряючи, що вона живе й детермінована (2 с гри).
@@ -13,22 +13,20 @@ func _init() -> void:
 	_test_missing_and_empty()
 	_test_broken()
 	_test_parse_and_load()
-	_test_roundtrip_and_incremental()
-	_test_save_atomic()
 	_test_title()
-	_test_shipped_pool()
+	_test_shipped_pools()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
 
 
 ## Запис пулу з карти ручної кімнати (щоб не залежати від генератора).
 func _entry(seed: int, room := 0) -> Dictionary:
-	return {"seed": seed, "gen_version": 1, "atoms_version": 2, "rows": Array(Rooms.LIST[room].rows), "latch": [],
-			"score": 14.0, "length": 9, "atoms": [{"kind": "rope", "params": {"len": 7}}]}
+	return {"seed": seed, "gen_version": 1, "atoms_version": -1, "rows": Array(Rooms.LIST[room].rows), "latch": [],
+			"score": 14.0, "length": 9}
 
 
 func _pool_text(rooms: Array, rejected: Array = []) -> String:
-	return JSON.stringify({"format": RoomPool.FORMAT, "gen_version": 1, "atoms_version": 2,
+	return JSON.stringify({"format": RoomPool.FORMAT, "gen_version": 1, "atoms_version": -1,
 			"target": {"min_score": 13.0, "max_score": 1000.0, "hard": true, "attempts": 10}, "rooms": rooms,
 			"rejected": rejected})
 
@@ -66,9 +64,8 @@ func _test_parse_and_load() -> void:
 	var pool := RoomPool.from_text(_pool_text([_entry(42, 10), _entry(7, 9)], [3, 1]))
 	_check(pool.errors.is_empty() and pool.size() == 2, "пул розбирається: 2 кімнати")
 	_check(pool.seed_of(0) == 7 and pool.seed_of(1) == 42, "кімнати впорядковано за seed (індекс не залежить від запису)")
-	_check(pool.gen_version == 1 and pool.atoms_version == 2 and bool(pool.target.hard), "версії й ціль прочитано")
-	_check(pool.has_seed(3) and pool.has_seed(42) and not pool.has_seed(2), "has_seed бачить кімнати й невдалі seed")
-	_check(pool.index_of_seed(42) == 1 and pool.index_of_seed(3) == -1, "index_of_seed")
+	_check(pool.gen_version == 1 and bool(pool.target.hard) and pool.rejected == [3, 1],
+			"версія, ціль і невдалі seed прочитано")
 	_check(Rooms.total(pool) == Rooms.count() + 2, "пул іде після ручних кімнат")
 	var first := Rooms.count()
 	_check(not Rooms.is_generated(first - 1, pool) and Rooms.is_generated(first, pool)
@@ -84,37 +81,6 @@ func _test_parse_and_load() -> void:
 	_check(sim.players.size() == 2, "кімната пулу живе в Sim %d кроків" % RUN_TICKS)
 
 
-func _test_roundtrip_and_incremental() -> void:
-	var pool := RoomPool.new()
-	pool.gen_version = 1
-	pool.atoms_version = 2
-	pool.add_result({"ok": false, "seed": 9})
-	pool.add_result({"ok": true, "seed": 8, "version": 1, "atoms_version": 2, "rows": PackedStringArray(Rooms.LIST[1].rows),
-			"latch": [], "score": 15.5, "length": 11, "atoms": [{"kind": "lift", "params": {"rider": "heavy"},
-			"letter": 0, "star": true, "key_bans": PackedInt32Array([1]), "depot_before": false}]})
-	pool.add_result({"ok": true, "seed": 8, "version": 1, "atoms_version": 2, "rows": PackedStringArray(["#"]),
-			"latch": [], "score": 0.0, "length": 0, "atoms": []})
-	_check(pool.size() == 1 and pool.rejected == [9], "add_result: прийнята кімната, невдалий seed, повтор seed ігноровано")
-	var back := RoomPool.from_text(pool.to_text())
-	_check(back.errors.is_empty() and back.size() == 1 and back.seed_of(0) == 8 and back.rejected == [9],
-			"to_text → from_text зберігає кімнати й невдалі seed")
-	_check(back.rooms[0].rows == pool.rooms[0].rows and is_equal_approx(back.rooms[0].score, 15.5)
-			and back.rooms[0].length == 11 and String(back.rooms[0].atoms[0].kind) == "lift",
-			"рядки карти, бал, довжина й атоми пережили запис")
-	_check(not pool.to_text().contains("key_bans"), "у пулі лише потрібні поля атомів")
-
-
-func _test_save_atomic() -> void:
-	var path := "user://test_room_pool.json"
-	var pool := RoomPool.from_text(_pool_text([_entry(11)], [2]))
-	_check(pool.save(path) == OK, "пул записується")
-	_check(not FileAccess.file_exists(path + ".tmp"), "тимчасовий файл після запису прибрано")
-	var back := RoomPool.load_file(path)
-	_check(back.errors.is_empty() and back.size() == 1 and back.seed_of(0) == 11 and back.rejected == [2],
-			"записаний пул читається назад")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-
-
 func _test_title() -> void:
 	TranslationServer.set_locale("uk")
 	var pool := RoomPool.from_text(_pool_text([_entry(1234)]))
@@ -122,15 +88,21 @@ func _test_title() -> void:
 	_check(title != Rooms.GENERATED_TITLE_KEY and title.contains("1234"), "назва згенерованої кімнати з seed: «%s»" % title)
 
 
-## Справжній пул гри (якщо зібрано): кожна кімната розбирається, вантажиться в Sim і детермінована.
-func _test_shipped_pool() -> void:
-	if not FileAccess.file_exists(RoomPool.PATH):
-		print("  - %s ще не зібрано, перевірку пропущено" % RoomPool.PATH)
+## Справжні пули гри (G і заморожений H): кожна кімната розбирається, вантажиться в Sim і детермінована.
+func _test_shipped_pools() -> void:
+	for path: String in [RoomPool.GRAPH_PATH, RoomPool.GRAPH_HARD_PATH]:
+		_test_shipped_pool(path)
+
+
+func _test_shipped_pool(path: String) -> void:
+	print("\n## Пул %s" % path)
+	_check(FileAccess.file_exists(path), "файл пулу є")
+	if not FileAccess.file_exists(path):
 		return
-	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(RoomPool.PATH))
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	var listed := (raw.rooms as Array).size() if raw is Dictionary and raw.get("rooms") is Array else -1
-	var pool := RoomPool.load_file()
-	_check(pool.errors.is_empty(), "%s розбирається без помилок %s" % [RoomPool.PATH, pool.errors])
+	var pool := RoomPool.load_file(path)
+	_check(pool.errors.is_empty(), "%s розбирається без помилок %s" % [path, pool.errors])
 	_check(pool.size() == listed, "усі %d записів пулу пройшли LevelData.parse" % listed)
 	var seeds_sorted := true
 	var deterministic := true

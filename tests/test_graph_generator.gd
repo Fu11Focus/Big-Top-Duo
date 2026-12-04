@@ -433,21 +433,16 @@ func _test_pool_file(path: String, prefix: String, diff: String) -> void:
 			_check(real.missing.is_empty(), "%s: патерни в розв'язку (%s)" % [label, ", ".join(real.kinds)])
 
 
-## У грі: основний пул, за ним середній «граф спершу» (G), за ним складний (H); назва — той самий ключ із seed з
-## префіксом; по одній кімнаті кожного графового пулу виконується в Sim.
+## Пули разом: середній «граф спершу» (G), за ним складний (H); назва — той самий ключ із seed з префіксом; по одній
+## кімнаті кожного графового пулу виконується в Sim.
 func _test_pool_in_game() -> void:
-	var base := RoomPool.load_file()
 	var graph := RoomPool.load_file(RoomPool.GRAPH_PATH)
 	var hard := RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)
-	var pool := RoomPool.load_file()
-	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_PATH))
+	var pool := RoomPool.load_file(RoomPool.GRAPH_PATH)
 	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_HARD_PATH))
-	_check(pool.size() == base.size() + graph.size() + hard.size(), "у грі три пули: %d + %d + %d" % [base.size(),
-			graph.size(), hard.size()])
+	_check(pool.size() == graph.size() + hard.size(), "два пули разом: %d + %d" % [graph.size(), hard.size()])
 	_check(Rooms.total(pool) == Rooms.count() + pool.size(), "кімнат у грі разом із пулами")
-	if base.size() > 0:
-		_check(Rooms.seed_text(Rooms.count(), pool) == str(base.seed_of(0)), "основний пул — seed без префікса")
-	for pk: Array in [[graph, "G", Rooms.count() + base.size()], [hard, "H", Rooms.count() + base.size() + graph.size()]]:
+	for pk: Array in [[graph, "G", Rooms.count()], [hard, "H", Rooms.count() + graph.size()]]:
 		var gp: RoomPool = pk[0]
 		var prefix: String = pk[1]
 		var gi: int = pk[2]

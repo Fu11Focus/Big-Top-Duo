@@ -67,7 +67,6 @@ func _test_every_hand_room_once() -> void:
 
 
 func _test_frozen_only_on_request() -> void:
-	var atomic := RoomPool.load_file()
 	var hard := RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)
 	var seq := RoomSequence.build(_graph())
 	var prefixes := {}
@@ -75,13 +74,13 @@ func _test_frozen_only_on_request() -> void:
 		if seq.is_generated(i):
 			prefixes[seq.seed_text(i).left(1)] = true
 	_check(prefixes.keys() == ["G"], "без запиту в послідовності лише пул G (%s)" % str(prefixes.keys()))
-	var dev := RoomSequence.build(_graph(), [atomic, hard] as Array[RoomPool])
-	_check(dev.size() == seq.size() + atomic.size() + hard.size(), "заморожені пули дописано для розробника")
+	var dev := RoomSequence.build(_graph(), [hard] as Array[RoomPool])
+	_check(dev.size() == seq.size() + hard.size(), "заморожений пул H дописано для розробника")
 	var tail_ok := true
 	for i in range(seq.size(), dev.size()):
 		tail_ok = tail_ok and dev.block(i) == RoomSequence.Block.FROZEN and dev.is_generated(i)
 	_check(tail_ok and (dev.size() == seq.size() or dev.block(seq.size() - 1) == RoomSequence.Block.HARD),
-			"заморожені пули — окремим блоком у самому кінці")
+			"заморожений пул — окремим блоком у самому кінці")
 	var empty := RoomSequence.build(RoomPool.load_file("res://data/__no_such_pool__.json"))
 	_check(empty.size() == Rooms.count() and empty.errors.is_empty(), "без пулу G — лише ручні кімнати, без помилок")
 	_check(RoomSequence.build(null).size() == Rooms.count(), "пул null — лише ручні кімнати")
