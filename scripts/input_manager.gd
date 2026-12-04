@@ -237,14 +237,15 @@ func _step() -> float:
 	return 1.0 / Engine.physics_ticks_per_second
 
 
+## Ввід гравця для Sim: канонічний (NetProtocol.quantize_input) — рівно ключі Sim.EMPTY_INPUT, осі квантовані до int8.
 func player_input(slot: int) -> Dictionary:
 	var id := slots[slot]
 	var s: Dictionary = _devices.get(id, {})
 	# У кадрі приєднання не передаємо стрибок, щоб персонаж не підскакував
 	if s.is_empty() or s.get("joined_now", false):
-		return Sim.EMPTY_INPUT.duplicate()
-	return {"move_x": s.move_x, "move_y": s.move_y, "jump": s.jump, "bump": s.bump, "action": s.action,
-			"ability": s.ability, "aim_digital": s.aim_digital, "dash": s.dash}
+		return NetProtocol.quantize_input(Sim.EMPTY_INPUT)
+	# Квантування після мертвої зони й розтягування (_axis) — єдине місце: осі стають q/127, як і в онлайні (ADR-0014)
+	return NetProtocol.quantize_input(s)
 
 
 ## Кнопки меню паузи, утримувані зараз будь-яким пристроєм (меню керує будь-хто, навіть не приєднаний):
