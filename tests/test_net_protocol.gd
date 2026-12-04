@@ -243,4 +243,13 @@ func _test_data_hash() -> void:
 	var shas2: Array[String] = shas.duplicate()
 	shas2[0] = "0".repeat(64)
 	_check(NetProtocol.data_hash_of(Rooms.LIST, pools, shas2) != base, "зміна sim.gd змінює data_hash")
+	# Немає скрипту (експорт із бінарними токенами: get_sha256 дає "") чи пулу — явна помилка, а не тихий хеш
+	print("  (далі два очікувані ERROR від data_hash)")
+	var no_script: Array[String] = ["res://scripts/sim.gd", "res://scripts/__missing_for_test__.gd"]
+	_check(NetProtocol.data_hash([RoomPool.GRAPH_PATH], no_script) == NetProtocol.DATA_HASH_ERROR,
+			"data_hash без SHA-256 скрипту → DATA_HASH_ERROR")
+	_check(NetProtocol.data_hash(["res://data/__missing_pool_for_test__.json"]) == NetProtocol.DATA_HASH_ERROR,
+			"data_hash без файлу пулу → DATA_HASH_ERROR")
+	_check(NetProtocol.data_hash([RoomPool.GRAPH_PATH], NetProtocol.DATA_SCRIPTS) == h1,
+			"явні шляхи скриптів дають той самий хеш")
 	print("  data_hash = %08x%08x" % [(h1 >> 32) & 0xffffffff, h1 & 0xffffffff])

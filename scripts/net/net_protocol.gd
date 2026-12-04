@@ -25,6 +25,8 @@ const MAX_FRAMES_PER_PACKET := 16
 const NO_FRAME := 0xFFFFFFFF
 ## Межа квантованої осі стіка: вісь −1..1 передається цілим −127..127 (крок 1/127 ≈ 0,8% ходу стіка).
 const AXIS_STEPS := 127
+## Хеш даних «не вдалося порахувати» (data_hash): справжній хеш ніколи не дорівнює 0.
+const DATA_HASH_ERROR := 0
 ## Найдовший рядок у повідомленні (версія Godot), байтів UTF-8.
 const MAX_STRING := 255
 
@@ -274,14 +276,23 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 ## Хеш даних гри для HELLO: обидва ПК мають однакові кімнати, пули послідовності й логіку симуляції.
 ## Rooms.LIST (JSON із відсортованими ключами) + тексти JSON пулів RoomSequence + SHA-256 файлів DATA_SCRIPTS.
 ## pool_paths — пули, що входять у RoomSequence (у грі — пул G; заморожені — лише якщо main.gd їх вмикає).
-static func data_hash(pool_paths: Array[String] = [RoomPool.GRAPH_PATH]) -> int:
+## DATA_HASH_ERROR (0) — хеш порахувати не вдалося (немає пулу чи скрипту: в експорті з бінарними токенами .gd
+## get_sha256 дає порожній рядок). Тоді push_error, а рукостискання має відмовити з причиною, а не грати наосліп.
+static func data_hash(pool_paths: Array[String] = [RoomPool.GRAPH_PATH],
+		script_paths: Array[String] = DATA_SCRIPTS) -> int:
 	var pools: Array[String] = []
 	for path in pool_paths:
+		if not FileAccess.file_exists(path):
+			push_error("NetProtocol.data_hash: немає пулу %s" % path)
+			return DATA_HASH_ERROR
 		pools.append(FileAccess.get_file_as_string(path))
 	var shas: Array[String] = []
-	for path in DATA_SCRIPTS:
-		# В експорті з бінарними токенами .gd може не бути — тоді порожній рядок (див. звіт кроку 4)
-		shas.append(FileAccess.get_sha256(path))
+	for path in script_paths:
+		var sha := FileAccess.get_sha256(path)
+		if sha.is_empty():
+			push_error("NetProtocol.data_hash: немає SHA-256 для %s (експорт без вихідних .gd?)" % path)
+			return DATA_HASH_ERROR
+		shas.append(sha)
 	return data_hash_of(Rooms.LIST, pools, shas)
 
 
@@ -294,7 +305,8 @@ static func data_hash_of(rooms: Array, pool_texts: Array[String], script_shas: A
 		_hash_part(ctx, t)
 	for s in script_shas:
 		_hash_part(ctx, s)
-	return ctx.finish().decode_s64(0)
+	var h := ctx.finish().decode_s64(0)
+	return h if h != DATA_HASH_ERROR else 1 # 0 зарезервовано під помилку
 
 
 ## Частина хешу з довжиною попереду: межі частин однозначні («ab»+«c» ≠ «a»+«bc»).
