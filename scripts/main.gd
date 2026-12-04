@@ -27,12 +27,17 @@ var toast_label: Label
 var restart_indicator: HoldIndicator
 ## Seed згенерованої кімнати в куті екрана: гравець може сказати, яку кімнату грав.
 var seed_label: Label
-## Пул згенерованих кімнат (ADR-0011): після ручних кімнат, за ним пул «граф спершу». Немає файлу — порожній, гра як раніше.
-var pool: RoomPool
+## Послідовність кімнат гри (крива складності, RoomSequence): навчальні → пул G і «Живий ключ» → складні ручні.
+var sequence: RoomSequence
+## Меню паузи з вибором кімнати (Start / P): логіка й малювання.
+var menu := RoomMenu.new()
+var menu_view: RoomMenuView
+## Меню щойно закрили, а кнопку закриття (A / B / Start) ще тримають: гра чекає, щоб вона не стала стрибком чи ударом.
+var _menu_release_wait := false
 var _toast_time := 0.0
 var _shake := 0.0
 var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
-## Поточна кімната: 0..Rooms.count()-1 — уроки, далі кімнати пулу, Rooms.total(pool) — пісочниця (тестова арена).
+## Поточна кімната: номер у sequence (0..sequence.size()-1); sequence.size() — пісочниця (тестова арена, лише F3).
 var room_index := 0
 var _next_room_in := -1.0 # відлік до наступної кімнати після виконання номера, с
 
@@ -40,14 +45,16 @@ const NEXT_ROOM_DELAY := 2.0 # скільки секунд святкуємо в
 const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
 const KICK_DECAY := 14.0       # як швидко поштовх камери повертається на місце (1/с; більше — коротший)
+## Для розробника: дописати в кінець послідовності заморожені пули (старий атомний і H, ADR-0013) блоком «Архів».
+const INCLUDE_FROZEN_POOLS := false
 
 
 func _ready() -> void:
-	pool = RoomPool.load_file()
-	# Пули «граф спершу» (генератор P5): середній (seed з префіксом G), за ним складний (H) — після основного пулу
-	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_PATH))
-	pool.append_pool(RoomPool.load_file(RoomPool.GRAPH_HARD_PATH))
-	for e in pool.errors:
+	var frozen: Array[RoomPool] = []
+	if INCLUDE_FROZEN_POOLS:
+		frozen = [RoomPool.load_file(), RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)]
+	sequence = RoomSequence.build(RoomPool.load_file(RoomPool.GRAPH_PATH), frozen)
+	for e in sequence.errors:
 		push_warning(e)
 	sim = Sim.new(_load_level(room_index))
 
@@ -80,13 +87,17 @@ func _add_atmosphere() -> void:
 
 
 func _load_level(index: int) -> LevelData:
-	return Rooms.load_any(index, pool) if index < Rooms.total(pool) else LevelData.test_level()
+	return sequence.load_level(index) if index < sequence.size() else LevelData.test_level()
 
 
 func _room_title(index: int) -> String:
-	if Rooms.is_generated(index, pool):
-		return tr(Rooms.GENERATED_TITLE_KEY).format({"seed": Rooms.seed_text(index, pool)})
-	return tr(Rooms.title_key(index) if index < Rooms.count() else "room.sandbox.title")
+	if index >= sequence.size():
+		return tr("room.sandbox.title")
+	return tr(sequence.title_key(index)).format(sequence.title_params(index))
+
+
+func _is_generated(index: int) -> bool:
+	return index < sequence.size() and sequence.is_generated(index)
 
 
 func _start_room(index: int) -> void:
@@ -126,17 +137,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match (event as InputEventKey).physical_keycode:
 		KEY_F2:
 			Settings.cycle_language()
-		KEY_F3: # тимчасово для розробки: наступна кімната (з пісочницею в кінці)
-			_start_room((room_index + 1) % (Rooms.total(pool) + 1))
+		KEY_F3: # тимчасово для розробки: наступна кімната послідовності (з пісочницею в кінці)
+			_start_room((room_index + 1) % (sequence.size() + 1))
 
 
 func _on_language_changed() -> void:
 	_update_hud()
+	_update_menu_texts()
 	_update_seed_label()
 	_toast(tr("hud.language_changed").format({"language": tr("lang.name")}), 1.5)
 
 
 func _physics_process(_delta: float) -> void:
+	if _update_menu():
+		return
 	input.poll()
 	sim.step([input.player_input(0), input.player_input(1)])
 	view.on_events(sim.events)
@@ -243,10 +257,10 @@ func _feedback(events: Array[Dictionary]) -> void:
 
 
 func _process(delta: float) -> void:
-	if _next_room_in > 0.0:
+	if _next_room_in > 0.0 and not menu.is_open():
 		_next_room_in -= delta
 		if _next_room_in <= 0.0:
-			_start_room((room_index + 1) % Rooms.total(pool))
+			_start_room((room_index + 1) % sequence.size())
 	view.active = [input.is_active(0), input.is_active(1)]
 	view.action_labels = [input.action_label(0), input.action_label(1)]
 	var tracked := _tracked_players()
@@ -346,12 +360,61 @@ func _build_hud() -> void:
 	seed_label.offset_bottom = -SEED_LABEL_BOTTOM
 	hud.add_child(seed_label)
 
+	var menu_layer := CanvasLayer.new()
+	menu_layer.layer = hud.layer + 1
+	add_child(menu_layer)
+	menu_view = RoomMenuView.new()
+	menu_layer.add_child(menu_view)
+	_update_menu_texts()
+
+
+## Кадр меню паузи (60 Гц, до вводу гравців). true — гра цього кадру стоїть: меню відкрите або ще тримають кнопку,
+## якою його закрили. Sim у паузі просто не крокує, тож детермінізм не страждає.
+func _update_menu() -> bool:
+	var buttons := input.menu_buttons()
+	var action := menu.update(buttons, mini(room_index, sequence.size() - 1), sequence.size())
+	match action.type:
+		"opened":
+			_update_menu_texts()
+		"resume":
+			_menu_release_wait = true
+		"select":
+			_menu_release_wait = true
+			_start_room(int(action.room))
+	menu_view.show_menu(menu)
+	if menu.is_open():
+		return true
+	if _menu_release_wait:
+		_menu_release_wait = menu.any_held(buttons)
+	return _menu_release_wait
+
+
+## Перекладені тексти меню: пункти паузи, список кімнат послідовності з блоками, підказка з кнопками геймпада.
+func _update_menu_texts() -> void:
+	if menu_view == null:
+		return
+	var pause_items: Array[String] = []
+	for key in RoomMenu.PAUSE_KEYS:
+		pause_items.append(tr(key))
+	var pads := Input.get_connected_joypads()
+	var pad := pads[0] if not pads.is_empty() else -1
+	var hint := tr("menu.hint").format({
+		"confirm": input.pad_button_label(pad, JOY_BUTTON_A) if pad >= 0 else "A",
+		"back": input.pad_button_label(pad, JOY_BUTTON_B) if pad >= 0 else "B"})
+	menu_view.set_texts(tr("menu.pause.title"), tr("menu.rooms.title"), pause_items, hint)
+	var items: Array[String] = []
+	var blocks: Array[String] = []
+	for i in sequence.size():
+		items.append(tr("menu.rooms.item").format({"number": i + 1, "title": _room_title(i)}))
+		blocks.append(tr(RoomSequence.BLOCK_KEYS[sequence.block(i)]))
+	menu_view.set_rooms(items, blocks)
+
 
 ## Назва згенерованої кімнати з seed у куті екрана весь час, поки її граємо; у ручних кімнатах — порожньо.
 func _update_seed_label() -> void:
 	if seed_label == null:
 		return
-	seed_label.text = _room_title(room_index) if Rooms.is_generated(room_index, pool) else ""
+	seed_label.text = _room_title(room_index) if _is_generated(room_index) else ""
 
 
 func _update_hud() -> void:
