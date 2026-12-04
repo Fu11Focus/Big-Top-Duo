@@ -1,0 +1,54 @@
+# Повільний прогін tools/test.sh з DUO_SLOW_TESTS=1: кожна кімната пулів проходиться в Sim і відтворюється за seed,
+# золоті кімнати — з повним перебором обходів. Звичайний прогін (tests.yml) перевіряє лише одну кімнату на пул,
+# тож зміну механіки, яка ламає кімнату пулу, ловить саме цей прогін.
+# Раз на добу й вручну (кнопка «Run workflow»), щоб не гальмувати кожен push.
+name: Повільні тести
+
+on:
+  schedule:
+    # Щодня о 03:17 UTC. Розклад GitHub працює лише для гілки за замовчуванням.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slow-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Має збігатися з локальною `godot --version` (4.7.2.stable) і з config/features у project.godot (4.7).
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  slow-test:
+    name: DUO_SLOW_TESTS=1 (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    # Локально на Apple Silicon повільний прогін триває близько 82 хвилин; раннери повільніші.
+    # 350 хвилин — трохи менше за межу GitHub для одного завдання (6 годин).
+    timeout-minutes: 350
+    strategy:
+      # Не зупиняти інші ОС, коли одна впала: відтворення пулу за seed на ARM і x86 — перевірка для lockstep.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-latest
+          - name: Windows x64
+            os: windows-latest
+          - name: Linux x64
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Встановити Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ env.GODOT_VERSION }}
+
+      - name: Запустити тести в повільному режимі
+        shell: bash
+        env:
+          DUO_SLOW_TESTS: "1"
+        run: bash tools/test.sh

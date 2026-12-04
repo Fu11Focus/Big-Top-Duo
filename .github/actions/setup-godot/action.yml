@@ -1,0 +1,84 @@
+# Ставить офіційну збірку Godot з релізів godotengine/godot на GitHub і кладе шлях до неї в змінну GODOT,
+# яку читає tools/test.sh. Архів звіряється з SHA512-SUMS.txt того ж релізу.
+name: Встановити Godot
+description: Завантажує офіційний Godot потрібної версії для ОС раннера й експортує змінну GODOT
+
+inputs:
+  version:
+    description: Версія Godot без суфікса, наприклад 4.7.2 (має збігатися з локальною `godot --version`)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Завантажити й розпакувати Godot
+      shell: bash
+      env:
+        GODOT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        tag="${GODOT_VERSION}-stable"
+        base="https://github.com/godotengine/godot/releases/download/${tag}"
+        # Назви архівів і шлях до виконуваного файлу всередині — як в офіційному релізі.
+        case "$RUNNER_OS" in
+          Linux)
+            archive="Godot_v${tag}_linux.x86_64.zip"
+            binary="Godot_v${tag}_linux.x86_64"
+            ;;
+          macOS)
+            archive="Godot_v${tag}_macos.universal.zip"
+            binary="Godot.app/Contents/MacOS/Godot"
+            ;;
+          Windows)
+            # Консольна обгортка: звичайний .exe — віконна програма й не віддає вивід у конвеєр.
+            archive="Godot_v${tag}_win64.exe.zip"
+            binary="Godot_v${tag}_win64_console.exe"
+            ;;
+          *)
+            echo "Непідтримувана ОС раннера: $RUNNER_OS" >&2
+            exit 1
+            ;;
+        esac
+
+        dir="$RUNNER_TEMP/godot"
+        mkdir -p "$dir"
+        cd "$dir"
+        curl -fsSL --retry 3 -o "$archive" "$base/$archive"
+        curl -fsSL --retry 3 -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+
+        # Контрольна сума: на macOS немає sha512sum, там shasum.
+        expected=$(awk -v f="$archive" '$2 == f || $2 == "*" f { print $1 }' SHA512-SUMS.txt)
+        if command -v sha512sum >/dev/null 2>&1; then
+          actual=$(sha512sum "$archive" | awk '{ print $1 }')
+        else
+          actual=$(shasum -a 512 "$archive" | awk '{ print $1 }')
+        fi
+        if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+          echo "Контрольна сума $archive не збігається з SHA512-SUMS.txt" >&2
+          exit 1
+        fi
+
+        unzip -q "$archive"
+        if [ ! -f "$dir/$binary" ]; then
+          echo "У архіві немає очікуваного файлу $binary" >&2
+          ls -la "$dir" >&2
+          exit 1
+        fi
+        chmod +x "$dir/$binary" || true
+        echo "GODOT=$dir/$binary" >> "$GITHUB_ENV"
+
+    - name: Перевірити версію Godot
+      shell: bash
+      env:
+        GODOT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        actual=$("$GODOT" --version | tr -d '\r')
+        echo "Godot: $actual"
+        case "$actual" in
+          "${GODOT_VERSION}.stable"*) ;;
+          *)
+            echo "Очікувалась версія ${GODOT_VERSION}.stable, отримано $actual" >&2
+            exit 1
+            ;;
+        esac

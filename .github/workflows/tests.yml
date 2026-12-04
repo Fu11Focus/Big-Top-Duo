@@ -1,0 +1,50 @@
+# Звичайний прогін tools/test.sh на трьох ОС: на кожен push у main і на кожен pull request.
+# Навіщо три ОС: онлайн буде lockstep, тож Sim мусить давати однаковий стан на ARM (macOS) і x86 (Windows, Linux).
+name: Тести
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Новий push у ту саму гілку чи PR скасовує попередній прогін.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Має збігатися з локальною `godot --version` (4.7.2.stable) і з config/features у project.godot (4.7).
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  test:
+    name: tools/test.sh (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    # Локально на Apple Silicon прогін триває близько 10 хвилин; раннери повільніші, запас — утричі й більше.
+    timeout-minutes: 60
+    strategy:
+      # Не зупиняти інші ОС, коли одна впала: розбіжність між платформами — саме те, що шукаємо.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-latest
+          - name: Windows x64
+            os: windows-latest
+          - name: Linux x64
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Встановити Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ env.GODOT_VERSION }}
+
+      - name: Запустити тести
+        # bash на Windows-раннері — це Git Bash; tools/test.sh читає шлях до Godot зі змінної GODOT.
+        shell: bash
+        run: bash tools/test.sh
