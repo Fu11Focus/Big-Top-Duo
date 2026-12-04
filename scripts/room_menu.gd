@@ -16,8 +16,6 @@ const REPEAT_DELAY := 24
 const REPEAT_EVERY := 6
 ## Кнопки меню: up, down — навігація; confirm (A), back (B), toggle (Start) — дії.
 const BUTTONS: Array[String] = ["up", "down", "confirm", "back", "toggle"]
-## Кнопки, якими меню закривають: у грі A — стрибок, B — удар пузом, тож main.gd після закриття чекає, доки їх відпустять.
-const CLOSE_BUTTONS: Array[String] = ["confirm", "back", "toggle"]
 
 var page := Page.CLOSED
 var pause_cursor := 0
@@ -26,6 +24,9 @@ var room_cursor := 0
 var room_count := 0
 var _prev := {}
 var _held_frames := 0
+## Меню щойно закрили, а якусь його кнопку ще тримають. У грі A — стрибок, B — удар пузом, а на клавіатурі
+## W/↑ і S/↓ — теж стрибок і удар, тож гра стоїть, доки не відпустять усі кнопки меню (див. blocks_game).
+var _release_wait := false
 
 
 func is_open() -> bool:
@@ -43,14 +44,13 @@ func open(current_room: int, count: int) -> void:
 
 func close() -> void:
 	page = Page.CLOSED
+	_release_wait = true
 
 
-## Чи ще утримується кнопка, якою закрили меню (main.gd не віддає гру гравцям, доки її не відпустять).
-func any_held(buttons: Dictionary) -> bool:
-	for b in CLOSE_BUTTONS:
-		if buttons.get(b, false):
-			return true
-	return false
+## Чи гра цього кадру стоїть і не отримує ввід: меню відкрите або після закриття ще тримають будь-яку його кнопку
+## (вибір, назад, Start чи навігацію). Питати після update() того ж кадру.
+func blocks_game() -> bool:
+	return is_open() or _release_wait
 
 
 ## Один кадр: стан кнопок → що зробити грі. {"type": "none" | "opened" | "resume" | "select", "room": номер}.
@@ -61,6 +61,8 @@ func update(buttons: Dictionary, current_room: int, count: int) -> Dictionary:
 		var now: bool = buttons.get(b, false)
 		pressed[b] = now and not _prev.get(b, false)
 		_prev[b] = now
+	if _release_wait and not is_open():
+		_release_wait = _any_held(buttons)
 	var none := {"type": "none"}
 	if pressed.toggle:
 		if is_open():
@@ -92,6 +94,13 @@ func update(buttons: Dictionary, current_room: int, count: int) -> Dictionary:
 				close()
 				return {"type": "select", "room": room_cursor}
 	return none
+
+
+func _any_held(buttons: Dictionary) -> bool:
+	for b in BUTTONS:
+		if buttons.get(b, false):
+			return true
+	return false
 
 
 ## Крок курсора цього кадру: −1, 0 чи +1 (натискання — одразу, утримання — з автоповтором).

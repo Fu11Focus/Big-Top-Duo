@@ -32,8 +32,6 @@ var sequence: RoomSequence
 ## Меню паузи з вибором кімнати (Start / P): логіка й малювання.
 var menu := RoomMenu.new()
 var menu_view: RoomMenuView
-## Меню щойно закрили, а кнопку закриття (A / B / Start) ще тримають: гра чекає, щоб вона не стала стрибком чи ударом.
-var _menu_release_wait := false
 var _toast_time := 0.0
 var _shake := 0.0
 var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
@@ -138,6 +136,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F2:
 			Settings.cycle_language()
 		KEY_F3: # тимчасово для розробки: наступна кімната послідовності (з пісочницею в кінці)
+			if menu.is_open():
+				return # у меню кімнату вибирають зі списку; F3 під ним не діє
 			_start_room((room_index + 1) % (sequence.size() + 1))
 
 
@@ -368,25 +368,17 @@ func _build_hud() -> void:
 	_update_menu_texts()
 
 
-## Кадр меню паузи (60 Гц, до вводу гравців). true — гра цього кадру стоїть: меню відкрите або ще тримають кнопку,
-## якою його закрили. Sim у паузі просто не крокує, тож детермінізм не страждає.
+## Кадр меню паузи (60 Гц, до вводу гравців). true — гра цього кадру стоїть: меню відкрите або після закриття
+## ще тримають якусь його кнопку (RoomMenu.blocks_game). Sim у паузі просто не крокує, тож детермінізм не страждає.
 func _update_menu() -> bool:
-	var buttons := input.menu_buttons()
-	var action := menu.update(buttons, mini(room_index, sequence.size() - 1), sequence.size())
+	var action := menu.update(input.menu_buttons(), mini(room_index, sequence.size() - 1), sequence.size())
 	match action.type:
 		"opened":
 			_update_menu_texts()
-		"resume":
-			_menu_release_wait = true
 		"select":
-			_menu_release_wait = true
 			_start_room(int(action.room))
 	menu_view.show_menu(menu)
-	if menu.is_open():
-		return true
-	if _menu_release_wait:
-		_menu_release_wait = menu.any_held(buttons)
-	return _menu_release_wait
+	return menu.blocks_game()
 
 
 ## Перекладені тексти меню: пункти паузи, список кімнат послідовності з блоками, підказка з кнопками геймпада.

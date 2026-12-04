@@ -1,6 +1,6 @@
 extends SceneTree
 ## Меню паузи з вибором кімнати (RoomMenu) на рівні логіки: відкриття Start, навігація з автоповтором і переходом
-## через край, вибір A, назад B, закриття, очікування відпускання кнопки закриття.
+## через край, вибір A, назад B, закриття, очікування відпускання всіх кнопок меню після закриття.
 ## Запуск: tools/test.sh
 
 const COUNT := 24
@@ -92,11 +92,55 @@ func _test_repeat() -> void:
 	_check(m.room_cursor == 4, "вгору й вниз разом — курсор стоїть")
 
 
+## Після закриття гра стоїть, доки не відпустять усі кнопки меню: і ту, якою закрили (A — стрибок, B — удар пузом),
+## і навігацію (на клавіатурі W/↑ і S/↓ — теж стрибок і удар).
 func _test_release_wait() -> void:
 	var m := RoomMenu.new()
-	_check(m.any_held({"confirm": true}) and m.any_held({"back": true}) and m.any_held({"toggle": true}),
-			"A, B і Start утримуються — гра чекає (інакше A стане стрибком)")
-	_check(not m.any_held({}) and not m.any_held({"up": true, "down": true}), "навігацію не чекаємо")
+	_check(not m.blocks_game(), "на старті гра не заблокована")
+	m.update({"down": true}, 0, COUNT)
+	_check(not m.blocks_game(), "меню не відкривали — навігація лишається вводом гри")
+	m.update({}, 0, COUNT)
+	# Кнопка закриття утримується: A на «Продовжити», B на паузі, Start
+	for button: String in ["confirm", "back", "toggle"]:
+		_tap(m, "toggle")
+		_check(m.blocks_game(), "меню відкрите — гра стоїть (%s)" % button)
+		var a := m.update({button: true}, 0, COUNT)
+		_check(a.type == "resume" and m.blocks_game(), "%s закрила меню й ще утримується — гра чекає" % button)
+		m.update({button: true}, 0, COUNT)
+		_check(m.blocks_game() and not m.is_open(), "%s утримується далі — гра чекає, меню закрите" % button)
+		m.update({}, 0, COUNT)
+		_check(not m.blocks_game(), "%s відпущено — гра отримує ввід" % button)
+	# Вибір кімнати з затиснутим «вниз» (S на клавіатурі — удар пузом важкого)
+	_tap(m, "toggle")
+	_tap(m, "down")
+	_tap(m, "confirm")
+	m.update({"down": true}, 0, COUNT)
+	var room := m.room_cursor
+	var sel := m.update({"down": true, "confirm": true}, 0, COUNT)
+	_check(sel.type == "select" and int(sel.room) == room and m.blocks_game(), "вибір кімнати з затиснутим «вниз» — гра чекає")
+	m.update({"down": true}, 0, COUNT)
+	_check(m.blocks_game() and not m.is_open(), "A відпущено, «вниз» ще тримають — гра чекає далі")
+	m.update({}, 0, COUNT)
+	_check(not m.blocks_game(), "«вниз» відпущено — гра отримує ввід")
+	m.update({"down": true}, 0, COUNT)
+	_check(not m.blocks_game(), "після відпускання «вниз» — знову ввід гри, а не блокування")
+	m.update({}, 0, COUNT)
+	# «Назад» на паузі з затиснутим «вгору» (W на клавіатурі — стрибок і приєднання)
+	_tap(m, "toggle")
+	m.update({"up": true}, 0, COUNT)
+	var back := m.update({"up": true, "back": true}, 0, COUNT)
+	_check(back.type == "resume" and m.blocks_game(), "B на паузі з затиснутим «вгору» — гра чекає")
+	m.update({"up": true}, 0, COUNT)
+	_check(m.blocks_game(), "B відпущено, «вгору» ще тримають — гра чекає далі")
+	m.update({}, 0, COUNT)
+	_check(not m.blocks_game(), "«вгору» відпущено — гра отримує ввід")
+	# Під час очікування Start знову відкриває меню
+	_tap(m, "toggle")
+	m.update({"down": true}, 0, COUNT)
+	m.update({"down": true, "toggle": true}, 0, COUNT)
+	_check(m.update({"down": true}, 0, COUNT).type == "none" and m.blocks_game(), "Start з затиснутим «вниз» закрив меню — гра чекає")
+	_check(m.update({"down": true, "toggle": true}, 0, COUNT).type == "opened" and m.is_open(),
+			"Start під час очікування знову відкриває меню")
 	_check(RoomMenu.PAUSE_KEYS.size() == RoomMenu.PauseItem.size(), "кожен пункт паузи має ключ перекладу")
 
 
