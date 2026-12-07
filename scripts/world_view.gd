@@ -1058,7 +1058,10 @@ func _draw_whip_preview(ci: CanvasItem, p: Sim.Player) -> void:
 
 
 ## Кулька-підказка над героєм з кнопкою, яку можна натиснути.
+## Без підпису (онлайн над героєм напарника, або слот без пристрою) кульку не малюємо зовсім.
 func _draw_prompt(ci: CanvasItem, p: Sim.Player, label: String, zone := LevelData.ZONE_THROW) -> void:
+	if label == "":
+		return
 	var pos := interpolated_pos(p)
 	var center := Vector2(pos.x + p.w / 2, pos.y - 30.0 + sin(_time * 6.0) * 0.8)
 	ci.draw_circle(center, 5.0, Color(1, 1, 1, 0.92), true, -1.0, true)

@@ -531,11 +531,8 @@ func _update_restart_indicator() -> void:
 func _action_labels() -> Array[String]:
 	if not _online():
 		return [input.action_label(0), input.action_label(1)]
-	var out: Array[String] = ["", ""]
 	var slot := input.local_slot()
-	if slot >= 0:
-		out[session.local_role] = input.action_label(slot)
-	return out
+	return InputManager.online_action_labels(session.local_role, input.action_label(slot) if slot >= 0 else "")
 
 
 ## Налагоджувальний рядок онлайну: RTT, затримка вводу, кадр сесії (повний HUD — крок 10).

@@ -28,6 +28,11 @@ func _init() -> void:
 	_check(Sim.EMPTY_INPUT.has("dash") and Sim.EMPTY_INPUT.dash == false, "у вводі є ключ dash")
 	_check(InputManager.KEYBOARDS.kb1.dash == [KEY_F] and InputManager.KEYBOARDS.kb2.dash == [KEY_SEMICOLON],
 			"ривок: F для WASD, «;» для стрілок")
+	# Онлайн-підказка над героями: кнопка лише над своїм героєм, над напарником порожньо (кульки немає)
+	_check(InputManager.online_action_labels(0, "X") == ["X", ""], "онлайн, роль 0: кнопка лише над героєм 0")
+	_check(InputManager.online_action_labels(1, "□") == ["", "□"], "онлайн, роль 1: кнопка лише над героєм 1")
+	_check(InputManager.online_action_labels(-1, "X") == ["", ""], "онлайн до START (роль -1): підписів немає")
+	_check(InputManager.online_action_labels(1, "") == ["", ""], "онлайн без пристрою: підписів немає")
 	var used := {}
 	var clash := false
 	for id: String in InputManager.KEYBOARDS:

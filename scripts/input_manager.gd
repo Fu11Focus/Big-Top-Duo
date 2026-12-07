@@ -330,6 +330,15 @@ func action_label(slot: int) -> String:
 	return ""
 
 
+## Онлайн: підписи кнопки дії над героями [роль 0, роль 1] — лише над своїм героєм (local_role),
+## над героєм напарника порожньо (кульку там не малюємо). Роль поза 0..1 (ще немає START) — обидва порожні.
+static func online_action_labels(local_role: int, local_label: String) -> Array[String]:
+	var out: Array[String] = ["", ""]
+	if local_role == 0 or local_role == 1:
+		out[local_role] = local_label
+	return out
+
+
 ## Підказка, як приєднатися: кнопки підключених, але ще не зайнятих геймпадів + клавіатура.
 func join_hint() -> String:
 	var parts: Array[String] = []
