@@ -21,6 +21,7 @@ func _init() -> void:
 	_test_input_packet_roundtrip()
 	_test_control_messages()
 	_test_malformed()
+	_test_role_messages()
 	_test_sim_same_behaviour()
 	_test_data_hash()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
@@ -180,6 +181,42 @@ func _test_malformed() -> void:
 	var d := P.decode(hello)
 	_check(d.get("type") == P.Msg.HELLO and d.version == P.PROTOCOL_VERSION + 1 and d.godot == "4.9" and d.data_hash == 5,
 			"HELLO іншої версії читається")
+
+
+## Повідомлення вибору ролі (крок 7): туди й назад для всіх комбінацій, точні байти, відкидання хибних значень.
+func _test_role_messages() -> void:
+	var P := NetProtocol
+	var ok := true
+	for role in 2:
+		for lock in [false, true]:
+			var d := P.decode(P.encode_role_pick(role, lock))
+			ok = ok and d.type == P.Msg.ROLE_PICK and d.role == role and d.lock == lock and d.version == P.PROTOCOL_VERSION
+	_check(ok, "ROLE_PICK: усі ролі й прапорці туди й назад")
+	ok = true
+	for bits in 16:
+		var hr := bits & 1
+		var hl := (bits >> 1) & 1 == 1
+		var gr := (bits >> 2) & 1
+		var gl := (bits >> 3) & 1 == 1
+		var d := P.decode(P.encode_role_state(hr, hl, gr, gl))
+		ok = ok and d.type == P.Msg.ROLE_STATE and d.host_role == hr and d.host_locked == hl and d.guest_role == gr \
+				and d.guest_locked == gl
+	_check(ok, "ROLE_STATE: усі 16 комбінацій туди й назад")
+	var dn := P.decode(P.encode_role_denied(Sim.LIGHT))
+	_check(dn.type == P.Msg.ROLE_DENIED and dn.role == Sim.LIGHT, "ROLE_DENIED")
+	_check(P.encode_role_pick(Sim.LIGHT, true) == PackedByteArray([0x44, 0x55, P.PROTOCOL_VERSION, P.Msg.ROLE_PICK, 1, 1]),
+			"ROLE_PICK: точні байти")
+	_check(P.decode(P.encode_role_pick(2, false)).is_empty(), "ROLE_PICK з роллю 2 відкидається")
+	var bad_lock := P.encode_role_pick(0, true)
+	bad_lock[5] = 2
+	_check(P.decode(bad_lock).is_empty(), "ROLE_PICK з прапорцем 2 відкидається")
+	var bad_state := P.encode_role_state(0, false, 1, true)
+	bad_state[6] = 7
+	_check(P.decode(bad_state).is_empty(), "ROLE_STATE з хибним значенням відкидається")
+	_check(P.decode(P.encode_role_denied(5)).is_empty(), "ROLE_DENIED з роллю 5 відкидається")
+	var st := P.encode_role_state(0, true, 1, false)
+	_check(P.decode(st.slice(0, st.size() - 1)).is_empty(), "обрізаний ROLE_STATE відкидається")
+	_check(P.PROTOCOL_VERSION >= 2, "нові повідомлення — нова версія протоколу")
 
 
 ## Ввід із клавіш і хрестовини (−1, 0, 1) квантування не змінює: прогін Sim з квантуванням і без дає той самий хеш.

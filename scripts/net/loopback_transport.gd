@@ -84,6 +84,8 @@ class Link:
 
 var _link: Link
 var _side := 0
+## Стан з'єднання цього кінця: у пам'яті кінці з'єднані одразу; тест може «розірвати» з'єднання (set_peer_connected).
+var _connected := true
 
 
 func _init(link: Link, side: int) -> void:
@@ -108,7 +110,24 @@ func link() -> Link:
 
 
 func send(bytes: PackedByteArray, reliable: bool) -> void:
+	if not _connected:
+		return
 	_link._send(1 - _side, bytes, reliable)
+
+
+func is_peer_connected() -> bool:
+	return _connected
+
+
+## Для тестів: розриває (false) або відновлює (true) з'єднання цього кінця й випромінює відповідний сигнал.
+func set_peer_connected(value: bool) -> void:
+	if value == _connected:
+		return
+	_connected = value
+	if value:
+		connected.emit()
+	else:
+		disconnected.emit()
 
 
 func poll() -> Array[PackedByteArray]:

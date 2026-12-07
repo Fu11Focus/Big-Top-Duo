@@ -14,7 +14,8 @@ extends RefCounted
 ## аргумент команди (2, u16). Розмір фіксований: простіше розбирати пакет із кількома кадрами підряд.
 
 ## Версія протоколу: збільшувати при будь-якій зміні формату, крім тіла HELLO (його не міняти ніколи).
-const PROTOCOL_VERSION := 1
+## 2 — повідомлення вибору ролі (ROLE_PICK, ROLE_STATE, ROLE_DENIED), крок 7.
+const PROTOCOL_VERSION := 2
 ## Магія на початку кожного пакета: «D», «U». Чужий пакет на тому ж порту відкидаємо одразу.
 const MAGIC := 0x5544
 const HEADER_SIZE := 4
@@ -31,7 +32,10 @@ const DATA_HASH_ERROR := 0
 const MAX_STRING := 255
 
 ## Типи повідомлень. INPUT іде ненадійним каналом 0, решта — надійним каналом 1.
-enum Msg { HELLO = 1, WELCOME = 2, REJECT = 3, START = 4, READY = 5, INPUT = 6, PING = 7, PONG = 8, BYE = 9 }
+## Вибір ролі (крок 7) — арбітр хост: ROLE_PICK (гість → хост: курсор гостя і чи хоче він закріпити роль),
+## ROLE_STATE (хост → гість: знімок вибору обох), ROLE_DENIED (хост → гість: роль уже закріпив хост).
+enum Msg { HELLO = 1, WELCOME = 2, REJECT = 3, START = 4, READY = 5, INPUT = 6, PING = 7, PONG = 8, BYE = 9,
+		ROLE_PICK = 10, ROLE_STATE = 11, ROLE_DENIED = 12 }
 ## Команди сесії, вбудовані в кадр вводу: застосовуються на кадрі F+delay на обох ПК (логіка — у кроці 8).
 ## SELECT_ROOM несе аргумент — номер кімнати в RoomSequence.
 enum Cmd { NONE = 0, PAUSE = 1, RESUME = 2, RESTART = 3, SELECT_ROOM = 4, NEXT_ROOM = 5 }
@@ -208,10 +212,38 @@ static func encode_bye(reason: int = Bye.QUIT) -> PackedByteArray:
 	return buf.data_array
 
 
+## ROLE_PICK (гість → хост): роль під курсором гостя (u8: Sim.HEAVY / Sim.LIGHT) і прапорець «закріпити» (u8 0/1).
+## lock = false — просто показати напарнику, куди дивиться курсор, або скасувати закріплення.
+static func encode_role_pick(role: int, lock: bool) -> PackedByteArray:
+	var buf := _header(Msg.ROLE_PICK)
+	buf.put_u8(role)
+	buf.put_u8(1 if lock else 0)
+	return buf.data_array
+
+
+## ROLE_STATE (хост → гість): знімок вибору — роль і закріплення хоста, роль і закріплення гостя (u8 кожне).
+static func encode_role_state(host_role: int, host_locked: bool, guest_role: int, guest_locked: bool) -> PackedByteArray:
+	var buf := _header(Msg.ROLE_STATE)
+	buf.put_u8(host_role)
+	buf.put_u8(1 if host_locked else 0)
+	buf.put_u8(guest_role)
+	buf.put_u8(1 if guest_locked else 0)
+	return buf.data_array
+
+
+## ROLE_DENIED (хост → гість): гість хотів закріпити роль role (u8), але її вже закріпив хост.
+static func encode_role_denied(role: int) -> PackedByteArray:
+	var buf := _header(Msg.ROLE_DENIED)
+	buf.put_u8(role)
+	return buf.data_array
+
+
 ## Розбирає будь-який пакет. Завжди повертає {"type", "version"} і поля тіла; {} — якщо це не наш пакет, тіло обрізане,
 ## у кінці зайві байти або версія протоколу інша (крім HELLO: його тіло читаємо за будь-якої версії, щоб відповісти REJECT).
 ## Поля: HELLO {godot, data_hash}; REJECT {reason}; START {room_index, input_delay, host_role, guest_role};
-## INPUT {from_frame, frames: Array[Dictionary], ack_frame, hash_frame, hash}; PING/PONG {stamp}; BYE {reason}.
+## INPUT {from_frame, frames: Array[Dictionary], ack_frame, hash_frame, hash}; PING/PONG {stamp}; BYE {reason};
+## ROLE_PICK {role, lock: bool}; ROLE_STATE {host_role, host_locked, guest_role, guest_locked}; ROLE_DENIED {role}.
+## Ролі — лише 0 або 1, прапорці — лише 0 або 1, інакше пакет зламаний ({}).
 static func decode(bytes: PackedByteArray) -> Dictionary:
 	if bytes.size() < HEADER_SIZE:
 		return {}
@@ -264,6 +296,33 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 			out["ack_frame"] = buf.get_u32()
 			out["hash_frame"] = buf.get_u32()
 			out["hash"] = buf.get_64()
+		Msg.ROLE_PICK:
+			if buf.get_available_bytes() < 2:
+				return {}
+			var role := buf.get_u8()
+			var lock := buf.get_u8()
+			if role > 1 or lock > 1:
+				return {}
+			out["role"] = role
+			out["lock"] = lock == 1
+		Msg.ROLE_STATE:
+			if buf.get_available_bytes() < 4:
+				return {}
+			var vals: Array[int] = [buf.get_u8(), buf.get_u8(), buf.get_u8(), buf.get_u8()]
+			for v in vals:
+				if v > 1:
+					return {}
+			out["host_role"] = vals[0]
+			out["host_locked"] = vals[1] == 1
+			out["guest_role"] = vals[2]
+			out["guest_locked"] = vals[3] == 1
+		Msg.ROLE_DENIED:
+			if buf.get_available_bytes() < 1:
+				return {}
+			var denied_role := buf.get_u8()
+			if denied_role > 1:
+				return {}
+			out["role"] = denied_role
 		_:
 			return {}
 	if buf.get_available_bytes() != 0 and not (type == Msg.HELLO and version != PROTOCOL_VERSION):

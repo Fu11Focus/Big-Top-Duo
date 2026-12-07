@@ -177,3 +177,103 @@ msgstr "Архів генератора"
 #. Підказка внизу меню: {confirm} і {back} — підписи кнопок геймпада (A і B або ✕ і ○)
 msgid "menu.hint"
 msgstr "{confirm} · Enter — вибрати      {back} · Backspace — назад      Start · P — до гри"
+
+#. Онлайн (P6): заголовок вікна гри, щоб розрізнити два вікна на одному ПК
+msgid "hud.net.window.host"
+msgstr "Duo — хост"
+
+msgid "hud.net.window.guest"
+msgstr "Duo — гість"
+
+#. Онлайн: екран вибору ролі
+msgid "hud.net.roles.title"
+msgstr "Оберіть героя"
+
+#. Позначки під роллю: хто на ній стоїть і чи закріпив
+msgid "hud.net.roles.you"
+msgstr "ви"
+
+msgid "hud.net.roles.you_locked"
+msgstr "ви ✓"
+
+msgid "hud.net.roles.partner"
+msgstr "напарник"
+
+msgid "hud.net.roles.partner_locked"
+msgstr "напарник ✓"
+
+#. Підказка внизу екрана ролей: {confirm} і {back} — підписи кнопок геймпада
+msgid "hud.net.roles.hint"
+msgstr "← → — вибір      {confirm} · Enter — підтвердити      {back} · Backspace — скасувати"
+
+#. Рядок стану під вибором ролі. {address} — адреса хоста, {port} — порт
+msgid "hud.net.status.connecting"
+msgstr "Під'єднуємося до {address}…"
+
+msgid "hud.net.status.waiting_guest"
+msgstr "Чекаємо напарника на порту {port}…"
+
+msgid "hud.net.status.handshake"
+msgstr "Звіряємо версії гри…"
+
+msgid "hud.net.status.pick"
+msgstr "Оберіть героя й підтвердіть"
+
+msgid "hud.net.status.pending"
+msgstr "Чекаємо відповіді напарника…"
+
+msgid "hud.net.status.locked"
+msgstr "Готово! Чекаємо, поки напарник обере свого героя…"
+
+msgid "hud.net.status.denied"
+msgstr "Цю роль уже зайняв напарник — оберіть іншу"
+
+msgid "hud.net.status.starting"
+msgstr "Починаємо…"
+
+#. Чому онлайн-сесія скінчилась (після цього гра йде локально)
+msgid "hud.net.end.partner_quit"
+msgstr "Напарник вийшов. Граємо локально."
+
+msgid "hud.net.end.timeout"
+msgstr "Зв'язок з напарником втрачено. Граємо локально."
+
+msgid "hud.net.end.connect_failed"
+msgstr "Не вдалося під'єднатися до хоста. Граємо локально."
+
+msgid "hud.net.end.disconnected"
+msgstr "З'єднання розірвано. Граємо локально."
+
+msgid "hud.net.end.partner_desync"
+msgstr "У напарника розсинхрон. Граємо локально."
+
+msgid "hud.net.end.bad_start"
+msgstr "Хост надіслав хибний старт. Граємо локально."
+
+msgid "hud.net.end.reject.protocol"
+msgstr "Відмова: різні версії мережевого протоколу."
+
+msgid "hud.net.end.reject.godot"
+msgstr "Відмова: різні версії Godot."
+
+msgid "hud.net.end.reject.data"
+msgstr "Відмова: різні дані гри (кімнати чи логіка). Оновіть гру на обох ПК."
+
+msgid "hud.net.end.reject.busy"
+msgstr "Відмова: хост зайнятий."
+
+#. {address} — адреса чи порт, які не вдалося відкрити
+msgid "hud.net.end.socket"
+msgstr "Не вдалося відкрити з'єднання ({address}). Граємо локально."
+
+#. Розсинхрон: {frame} — номер кадру сесії
+msgid "hud.net.desync"
+msgstr "Розсинхрон на кадрі {frame}! Гру зупинено."
+
+#. Плашка героя напарника в онлайні, {role} — роль
+msgid "hud.slot.remote"
+msgstr "{role} — напарник онлайн"
+
+#. Налагоджувальний рядок онлайну: {rtt} — затримка туди й назад, мс; {delay} — затримка вводу, кадрів; {frame} — кадр
+msgid "hud.net.debug"
+msgstr "Онлайн · RTT {rtt} мс · затримка {delay} кадр. · кадр {frame}"

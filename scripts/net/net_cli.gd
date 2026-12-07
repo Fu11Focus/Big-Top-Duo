@@ -1,0 +1,91 @@
+class_name NetCli
+extends RefCounted
+## Аргументи командного рядка онлайну P6 (ADR-0014: підключення в прототипі лише з CLI — тимчасовий виняток із
+## правила «геймпад спершу»). Читаються після «--»: godot --path . -- --host 7777 --device kb1
+##
+##   --host [PORT]          стати хостом на порту (типово DEFAULT_PORT)
+##   --join HOST[:PORT]     під'єднатися до хоста
+##   --device ID            читати лише цей пристрій: kb1 (WASD), kb2 (стрілки), pad0, pad1…
+##                          (щоб два вікна на одному ПК не керувалися тим самим геймпадом)
+##   --lag MS --jitter MS   штучна затримка відправлення пакетів і її розкид, мс
+##   --loss P               частка загублених ненадійних пакетів, 0..1
+##   --room N               хост: номер кімнати в послідовності, з якої почати (з 0)
+##
+## Невідомі аргументи пропускаємо мовчки: інші інструменти (tools/screenshot.gd) теж читають аргументи після «--».
+
+## Порт за замовчуванням.
+const DEFAULT_PORT := 7777
+
+
+## Розбирає аргументи. Повертає {mode: "" | "host" | "join", address, port, device, lag_ms, jitter_ms, loss, room,
+## errors: Array[String]}. mode "" — локальна гра.
+static func parse(args: PackedStringArray) -> Dictionary:
+	var out := {"mode": "", "address": "", "port": DEFAULT_PORT, "device": "", "lag_ms": 0.0, "jitter_ms": 0.0,
+			"loss": 0.0, "room": 0, "errors": [] as Array[String]}
+	var errors: Array[String] = out.errors
+	var i := 0
+	while i < args.size():
+		var a := args[i]
+		var next := args[i + 1] if i + 1 < args.size() else ""
+		var has_value := next != "" and not next.begins_with("--")
+		match a:
+			"--host":
+				out.mode = "host"
+				if has_value:
+					i += 1
+					if not next.is_valid_int() or not _port_ok(next.to_int()):
+						errors.append("--host: хибний порт «%s»" % next)
+					else:
+						out.port = next.to_int()
+			"--join":
+				out.mode = "join"
+				if not has_value:
+					errors.append("--join: потрібна адреса HOST[:PORT]")
+				else:
+					i += 1
+					var parts := next.rsplit(":", true, 1)
+					out.address = parts[0]
+					if parts.size() == 2:
+						if not parts[1].is_valid_int() or not _port_ok(parts[1].to_int()):
+							errors.append("--join: хибний порт «%s»" % parts[1])
+						else:
+							out.port = parts[1].to_int()
+					if String(out.address).is_empty():
+						errors.append("--join: порожня адреса")
+			"--device":
+				i += 1
+				if not has_value or not is_valid_device(next):
+					errors.append("--device: очікується kb1, kb2 або padN, а не «%s»" % next)
+				else:
+					out.device = next
+			"--lag", "--jitter":
+				i += 1
+				if not has_value or not next.is_valid_float() or next.to_float() < 0.0:
+					errors.append("%s: очікується число мс ≥ 0" % a)
+				else:
+					out["lag_ms" if a == "--lag" else "jitter_ms"] = next.to_float()
+			"--loss":
+				i += 1
+				if not has_value or not next.is_valid_float() or next.to_float() < 0.0 or next.to_float() > 1.0:
+					errors.append("--loss: очікується частка 0..1")
+				else:
+					out.loss = next.to_float()
+			"--room":
+				i += 1
+				if not has_value or not next.is_valid_int() or next.to_int() < 0:
+					errors.append("--room: очікується номер кімнати ≥ 0")
+				else:
+					out.room = next.to_int()
+		i += 1
+	return out
+
+
+## Чи є id пристроєм InputManager: kb1, kb2 або padN.
+static func is_valid_device(id: String) -> bool:
+	if id == "kb1" or id == "kb2":
+		return true
+	return id.begins_with("pad") and id.length() > 3 and id.substr(3).is_valid_int() and id.substr(3).to_int() >= 0
+
+
+static func _port_ok(port: int) -> bool:
+	return port >= 1 and port <= 65535

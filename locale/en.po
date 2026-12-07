@@ -177,3 +177,103 @@ msgstr "Generator archive"
 #. Hint at the bottom of the menu: {confirm} and {back} — gamepad button labels (A and B or ✕ and ○)
 msgid "menu.hint"
 msgstr "{confirm} · Enter — select      {back} · Backspace — back      Start · P — back to game"
+
+#. Online (P6): window title, to tell two windows on one PC apart
+msgid "hud.net.window.host"
+msgstr "Duo — host"
+
+msgid "hud.net.window.guest"
+msgstr "Duo — guest"
+
+#. Online: role selection screen
+msgid "hud.net.roles.title"
+msgstr "Choose your hero"
+
+#. Marks under a role: who is on it and whether they confirmed
+msgid "hud.net.roles.you"
+msgstr "you"
+
+msgid "hud.net.roles.you_locked"
+msgstr "you ✓"
+
+msgid "hud.net.roles.partner"
+msgstr "partner"
+
+msgid "hud.net.roles.partner_locked"
+msgstr "partner ✓"
+
+#. Hint at the bottom of the role screen: {confirm} and {back} — gamepad button labels
+msgid "hud.net.roles.hint"
+msgstr "← → — choose      {confirm} · Enter — confirm      {back} · Backspace — cancel"
+
+#. Status line under the role choice. {address} — host address, {port} — port
+msgid "hud.net.status.connecting"
+msgstr "Connecting to {address}…"
+
+msgid "hud.net.status.waiting_guest"
+msgstr "Waiting for a partner on port {port}…"
+
+msgid "hud.net.status.handshake"
+msgstr "Checking game versions…"
+
+msgid "hud.net.status.pick"
+msgstr "Pick a hero and confirm"
+
+msgid "hud.net.status.pending"
+msgstr "Waiting for the partner to answer…"
+
+msgid "hud.net.status.locked"
+msgstr "Ready! Waiting for the partner to pick a hero…"
+
+msgid "hud.net.status.denied"
+msgstr "Your partner already took this role — pick the other one"
+
+msgid "hud.net.status.starting"
+msgstr "Starting…"
+
+#. Why the online session ended (the game continues locally)
+msgid "hud.net.end.partner_quit"
+msgstr "Your partner left. Playing locally."
+
+msgid "hud.net.end.timeout"
+msgstr "Lost connection to the partner. Playing locally."
+
+msgid "hud.net.end.connect_failed"
+msgstr "Could not connect to the host. Playing locally."
+
+msgid "hud.net.end.disconnected"
+msgstr "Connection closed. Playing locally."
+
+msgid "hud.net.end.partner_desync"
+msgstr "Your partner's game went out of sync. Playing locally."
+
+msgid "hud.net.end.bad_start"
+msgstr "The host sent an invalid start. Playing locally."
+
+msgid "hud.net.end.reject.protocol"
+msgstr "Rejected: different network protocol versions."
+
+msgid "hud.net.end.reject.godot"
+msgstr "Rejected: different Godot versions."
+
+msgid "hud.net.end.reject.data"
+msgstr "Rejected: different game data (rooms or logic). Update the game on both PCs."
+
+msgid "hud.net.end.reject.busy"
+msgstr "Rejected: the host is busy."
+
+#. {address} — address or port that could not be opened
+msgid "hud.net.end.socket"
+msgstr "Could not open a connection ({address}). Playing locally."
+
+#. Desync: {frame} — session frame number
+msgid "hud.net.desync"
+msgstr "Out of sync at frame {frame}! Game stopped."
+
+#. Partner's hero plate when online, {role} — role
+msgid "hud.slot.remote"
+msgstr "{role} — online partner"
+
+#. Online debug line: {rtt} — round trip, ms; {delay} — input delay, frames; {frame} — frame
+msgid "hud.net.debug"
+msgstr "Online · RTT {rtt} ms · delay {delay} fr. · frame {frame}"

@@ -13,7 +13,27 @@ const RESTART_INDICATOR_TOP := 140.0
 const RESTART_TOAST_TIME := 1.5
 ## Відступ підпису з seed згенерованої кімнати від нижнього краю, px: на рівні рядка допомоги.
 const SEED_LABEL_BOTTOM := 16.0
-const ROLE_KEYS := ["hud.role.heavy", "hud.role.light"]
+const ROLE_KEYS: Array[String] = ["hud.role.heavy", "hud.role.light"]
+## Скільки секунд висить повідомлення про кінець онлайн-сесії (відмова, тайм-аут, вихід напарника).
+const NET_MESSAGE_TIME := 6.0
+## Відступ налагоджувального рядка онлайну від верхнього краю, px: посередині між плашками героїв, над тостом.
+const NET_LABEL_TOP := UiTokens.SPACE_6
+## Тексти кінця онлайн-сесії (NetSession.End → ключ перекладу); відмова — окремо за причиною.
+const NET_END_KEYS := {
+	NetSession.End.PARTNER_QUIT: "hud.net.end.partner_quit",
+	NetSession.End.TIMEOUT: "hud.net.end.timeout",
+	NetSession.End.CONNECT_FAILED: "hud.net.end.connect_failed",
+	NetSession.End.DISCONNECTED: "hud.net.end.disconnected",
+	NetSession.End.PARTNER_DESYNC: "hud.net.end.partner_desync",
+	NetSession.End.BAD_START: "hud.net.end.bad_start",
+}
+const NET_REJECT_KEYS := {
+	NetProtocol.Reject.PROTOCOL: "hud.net.end.reject.protocol",
+	NetProtocol.Reject.GODOT: "hud.net.end.reject.godot",
+	NetProtocol.Reject.DATA: "hud.net.end.reject.data",
+	NetProtocol.Reject.FULL: "hud.net.end.reject.busy",
+	NetProtocol.Reject.BUSY: "hud.net.end.reject.busy",
+}
 const PX := WorldView.PX_PER_UNIT
 
 ## Поточна симуляція (= flow.sim; оновлюється, коли кімната починається заново).
@@ -42,6 +62,15 @@ var _shake := 0.0
 var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
 ## Чи меню паузи зараз тримає гру (RoomMenu.blocks_game) — зміна цього стану стає командою PAUSE / RESUME.
 var _menu_blocking := false
+## Онлайн (крок 7 P6): аргументи CLI (NetCli.parse), сесія (null — локальна гра), екран ролей, налагоджувальний рядок.
+var net_cli: Dictionary
+var session: NetSession
+var role_view: RoleSelectView
+var net_label: Label
+## Кнопки екрана ролей минулого кадру (для фронтів натискання).
+var _role_prev := {}
+## Онлайн-гру зупинено розсинхроном.
+var _desynced := false
 
 const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
@@ -60,11 +89,16 @@ func _ready() -> void:
 	flow = GameFlow.from_sequence(sequence)
 	sim = flow.sim
 
+	net_cli = NetCli.parse(OS.get_cmdline_user_args())
+	for e: String in net_cli.errors:
+		push_error(e)
+
 	input = InputManager.new()
+	input.device_filter = net_cli.device
 	input.slots_changed.connect(_update_hud)
 	input.restart_requested.connect(_request_restart)
 	add_child(input)
-	frames = LocalFrameSource.new(func() -> Array: return [input.player_input(0), input.player_input(1)])
+	frames = _local_frames()
 	Input.joy_connection_changed.connect(func(_d, _c): _update_hud())
 
 	view = WorldView.new()
@@ -80,6 +114,190 @@ func _ready() -> void:
 	_update_hud()
 	Settings.language_changed.connect(_on_language_changed)
 	_on_room_started()
+	if net_cli.mode != "":
+		_start_net()
+
+
+func _local_frames() -> LocalFrameSource:
+	return LocalFrameSource.new(func() -> Array: return [input.player_input(0), input.player_input(1)])
+
+
+# --- Онлайн (крок 7 P6, ADR-0014) ---
+
+## Запуск онлайн-сесії з CLI: транспорт ENet (за потреби — зі штучною мережею), рукостискання, екран ролей.
+## Поки сесія не дійшла до гри, кадрів немає (FrameSource без кадрів): локальна гра стоїть.
+func _start_net() -> void:
+	var host: bool = net_cli.mode == "host"
+	var transport: NetTransport
+	if host:
+		transport = ENetTransport.create_host(net_cli.port)
+	else:
+		transport = ENetTransport.create_client(net_cli.address, net_cli.port)
+	if transport == null:
+		var where := str(net_cli.port) if host else "%s:%d" % [net_cli.address, net_cli.port]
+		_toast(tr("hud.net.end.socket").format({"address": where}), NET_MESSAGE_TIME)
+		return
+	if net_cli.lag_ms > 0.0 or net_cli.jitter_ms > 0.0 or net_cli.loss > 0.0:
+		transport = LagTransport.new(transport, net_cli.lag_ms, net_cli.jitter_ms, net_cli.loss)
+	var pools: Array[String] = [RoomPool.GRAPH_PATH]
+	if INCLUDE_FROZEN_POOLS:
+		pools.append(RoomPool.GRAPH_HARD_PATH)
+	var start_room := clampi(int(net_cli.room), 0, maxi(0, sequence.size() - 1))
+	session = NetSession.new(transport, host, Engine.get_version_info().string, NetProtocol.data_hash(pools), start_room)
+	session.log_enabled = true
+	session.started.connect(_on_net_started)
+	session.ended.connect(_on_net_ended)
+	session.state_changed.connect(_on_net_state)
+	frames = FrameSource.new()
+	_desynced = false
+	_role_prev = input.menu_buttons()
+	DisplayServer.window_set_title(tr("hud.net.window.host" if host else "hud.net.window.guest"))
+	session.start(Time.get_ticks_usec())
+	_update_role_texts()
+	_update_hud()
+
+
+## Сесія ще не грає (з'єднання, рукостискання, вибір ролей, очікування READY): показуємо екран ролей.
+func _in_role_screen() -> bool:
+	return session != null and not session.is_playing()
+
+
+## Онлайн-гра йде (кадри з Lockstep).
+func _online() -> bool:
+	return session != null and session.is_playing()
+
+
+## START: кімната з нуля (кадр 0 на обох ПК), джерело кадрів — Lockstep сесії.
+func _on_net_started() -> void:
+	flow = GameFlow.from_sequence(sequence, session.room_index)
+	menu.close()
+	_menu_blocking = false
+	var source := LockstepFrameSource.new(session, _online_input)
+	source.desync.connect(_on_desync)
+	frames = source
+	_on_room_started()
+	_update_hud()
+
+
+## Стан сесії змінився: гра почалась — сховати екран ролей, плашки героїв — в онлайн-вигляд.
+func _on_net_state(_state: int) -> void:
+	role_view.visible = _in_role_screen()
+	_update_hud()
+
+
+## Ввід свого героя для Lockstep: поки меню паузи тримає гру, — нейтральний (меню не повинне рухати героя).
+func _online_input() -> Dictionary:
+	if _menu_blocking:
+		return NetProtocol.quantize_input(Sim.EMPTY_INPUT)
+	return input.local_input()
+
+
+func _on_desync(frame: int) -> void:
+	_desynced = true
+	_toast(tr("hud.net.desync").format({"frame": frame}), 1.0e6)
+
+
+## Сесія скінчилась: повідомлення й повернення в локальну гру в тій самій кімнаті (пауза напарника знімається).
+func _on_net_ended(reason: int) -> void:
+	var key: String = NET_END_KEYS.get(reason, "")
+	if reason == NetSession.End.REJECTED:
+		key = NET_REJECT_KEYS.get(session.reject_reason, "hud.net.end.disconnected")
+	session = null
+	_desynced = false
+	frames = _local_frames()
+	if flow.paused:
+		flow.apply_command(NetProtocol.Cmd.RESUME)
+	menu.close()
+	_menu_blocking = false
+	role_view.visible = false
+	if key != "":
+		_toast(tr(key), NET_MESSAGE_TIME)
+	_update_hud()
+
+
+## Кадр екрана ролей: ←/→ (хрестовина, стік, A/D, стрілки) — курсор, A — закріпити, B — скасувати.
+func _update_role_screen() -> void:
+	var buttons := input.menu_buttons()
+	var pressed := {}
+	for b: String in buttons:
+		pressed[b] = buttons[b] and not _role_prev.get(b, false)
+	_role_prev = buttons
+	if session.state == NetSession.State.ROLES:
+		if pressed.left or pressed.up:
+			session.set_role_cursor(Sim.HEAVY)
+		elif pressed.right or pressed.down:
+			session.set_role_cursor(Sim.LIGHT)
+		if pressed.confirm:
+			session.confirm_role()
+		elif pressed.back:
+			session.cancel_role()
+	_show_role_screen()
+
+
+func _show_role_screen() -> void:
+	role_view.visible = _in_role_screen()
+	if not role_view.visible:
+		return
+	var st := session.state
+	var choosing := st == NetSession.State.ROLES or st == NetSession.State.STARTING
+	var marks: Array[String] = ["", ""]
+	var status := ""
+	match st:
+		NetSession.State.CONNECTING:
+			status = tr("hud.net.status.waiting_guest").format({"port": net_cli.port}) if session.is_host \
+					else tr("hud.net.status.connecting").format({"address": "%s:%d" % [net_cli.address, net_cli.port]})
+		NetSession.State.HANDSHAKE:
+			status = tr("hud.net.status.handshake")
+		NetSession.State.ROLES:
+			if session.denied:
+				status = tr("hud.net.status.denied")
+			elif session.lock_pending:
+				status = tr("hud.net.status.pending")
+			elif session.my_locked():
+				status = tr("hud.net.status.locked")
+			else:
+				status = tr("hud.net.status.pick")
+		NetSession.State.STARTING:
+			status = tr("hud.net.status.starting")
+	if choosing:
+		var mine := session.my_role()
+		var theirs := session.partner_cursor()
+		var you := tr("hud.net.roles.you_locked" if session.my_locked() else "hud.net.roles.you")
+		var partner := tr("hud.net.roles.partner_locked" if session.partner_locked() else "hud.net.roles.partner")
+		marks[mine] = you
+		marks[theirs] = partner if theirs != mine else "%s · %s" % [you, partner]
+	role_view.show_state(session.my_role() if choosing else -1, marks, status, not choosing)
+
+
+func _update_role_texts() -> void:
+	if role_view == null:
+		return
+	var names: Array[String] = [tr(ROLE_KEYS[0]), tr(ROLE_KEYS[1])]
+	var pad := _hint_pad()
+	var hint := tr("hud.net.roles.hint").format({
+		"confirm": input.pad_button_label(pad, JOY_BUTTON_A) if pad >= 0 else "A",
+		"back": input.pad_button_label(pad, JOY_BUTTON_B) if pad >= 0 else "B"})
+	role_view.set_texts(tr("hud.net.roles.title"), names, hint)
+
+
+## Закриття вікна: попередити напарника (BYE), а не змусити його чекати тайм-аут.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and session != null:
+		session.close()
+
+
+## Чи присутній герой слота: локально — приєднаний пристрій; онлайн — обидва (свій тут, напарник у сесії).
+func _slot_active(id: int) -> bool:
+	return true if _online() else input.is_active(id)
+
+
+## Вібрація героя слота: онлайн — лише якщо це наш герой (на геймпаді гравця цього ПК).
+func _rumble(id: int, strength: float, seconds: float) -> void:
+	if _online():
+		if id == session.local_role:
+			input.rumble_local(strength, seconds)
+	else:
+		input.rumble_slot(id, strength, seconds)
 
 
 ## Світло, фон і частинки (лише рендер, сам стежить за зміною кімнати й подіями Sim).
@@ -117,8 +335,8 @@ func _request_restart() -> void:
 
 ## Відгук на перезапуск: вібрація обом і тост поверх назви кімнати.
 func _on_restarted() -> void:
-	input.rumble_slot(0, 0.3, 0.1)
-	input.rumble_slot(1, 0.3, 0.1)
+	_rumble(0, 0.3, 0.1)
+	_rumble(1, 0.3, 0.1)
 	_toast(tr("hud.room_restarted"), RESTART_TOAST_TIME)
 
 
@@ -148,19 +366,30 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _on_language_changed() -> void:
 	_update_hud()
 	_update_menu_texts()
+	_update_role_texts()
+	if session != null:
+		DisplayServer.window_set_title(tr("hud.net.window.host" if session.is_host else "hud.net.window.guest"))
 	_update_seed_label()
 	_toast(tr("hud.language_changed").format({"language": tr("lang.name")}), 1.5)
 
 
 ## Тік 60 Гц: меню (локальний UI, його рішення — команди), опитування вводу, кадр із джерела кадрів → GameFlow.
 ## Поки меню тримає гру, ввід не опитуємо (як і раніше): гравці не приєднуються, перезапуск не спрацьовує.
+## Онлайн: спершу сесія (прийом пакетів, тайм-аути); поки ролі не обрано — лише екран ролей.
 func _physics_process(_delta: float) -> void:
+	if session != null:
+		session.update(Time.get_ticks_usec())
+	if _in_role_screen():
+		input.poll()
+		_update_role_screen()
+		return
 	if not _update_menu():
 		input.poll()
 	var frame: Variant = frames.next_frame()
 	if frame == null:
-		return # онлайн: кадру напарника ще немає — чекаємо
+		return # онлайн: кадру напарника ще немає (або розсинхрон) — чекаємо
 	var result := flow.step_frame(frame)
+	frames.on_frame_applied(flow)
 	if result.room_started:
 		_on_room_started()
 		if result.restarted:
@@ -177,100 +406,101 @@ func _feedback(events: Array[Dictionary]) -> void:
 		match e.type:
 			"land":
 				if e.heavy:
-					input.rumble_slot(id, 0.6 if id == Sim.HEAVY else 0.35, 0.12)
+					_rumble(id, 0.6 if id == Sim.HEAVY else 0.35, 0.12)
 					if id == Sim.HEAVY:
 						_shake = maxf(_shake, 10.0)
 			"land_on_partner":
-				input.rumble_slot(id, 0.25, 0.08)
+				_rumble(id, 0.25, 0.08)
 				var partner := 1 - id
-				input.rumble_slot(partner, 0.45, 0.1)
+				_rumble(partner, 0.45, 0.1)
 			"fell":
-				input.rumble_slot(id, 0.8, 0.25)
+				_rumble(id, 0.8, 0.25)
 			"seesaw":
 				if id >= 0: # гиря (id −1) нікого не трусить, лише підкинутого
-					input.rumble_slot(id, 0.35, 0.1)
+					_rumble(id, 0.35, 0.1)
 				if e.target != -1:
 					# Підкинутому сильніше; впіймав ритм — ще сильніше й трусне камеру
-					input.rumble_slot(e.target, 0.95 if e.timed else 0.6, 0.18 if e.timed else 0.12)
+					_rumble(e.target, 0.95 if e.timed else 0.6, 0.18 if e.timed else 0.12)
 					if e.timed:
 						_shake = maxf(_shake, 4.0)
 			"seesaw_timed":
-				input.rumble_slot(id, 0.95, 0.18)
+				_rumble(id, 0.95, 0.18)
 				_shake = maxf(_shake, 4.0)
 			"grab":
-				input.rumble_slot(id, 0.3, 0.08)
-				input.rumble_slot(e.target, 0.3, 0.08)
+				_rumble(id, 0.3, 0.08)
+				_rumble(e.target, 0.3, 0.08)
 			"throw":
-				input.rumble_slot(id, 0.6, 0.12)
-				input.rumble_slot(e.target, 0.4, 0.1)
+				_rumble(id, 0.6, 0.12)
+				_rumble(e.target, 0.4, 0.1)
 			"star":
-				input.rumble_slot(id, 0.3, 0.08)
+				_rumble(id, 0.3, 0.08)
 			"exit_open":
 				_toast(tr("hud.exit_open"), 1.5)
 			"room_complete":
-				input.rumble_slot(0, 0.5, 0.3)
-				input.rumble_slot(1, 0.5, 0.3)
+				_rumble(0, 0.5, 0.3)
+				_rumble(1, 0.5, 0.3)
 				_toast(tr("hud.room_complete"), GameFlow.NEXT_ROOM_FRAMES * Sim.STEP)
 			"bump":
 				if e.target != -1:
-					input.rumble_slot(id, 0.5, 0.1)
-					input.rumble_slot(e.target, 0.7, 0.15)
+					_rumble(id, 0.5, 0.1)
+					_rumble(e.target, 0.7, 0.15)
 					_shake = maxf(_shake, 6.0)
 			"poster_broken":
-				input.rumble_slot(id, 0.3, 0.06)
+				_rumble(id, 0.3, 0.06)
 				_shake = maxf(_shake, 4.0)
 			"dash_go": # легкий рушає з завмирання (на спуску — одразу)
-				input.rumble_slot(id, 0.4, 0.09) # короткий різкий «вжух»
+				_rumble(id, 0.4, 0.09) # короткий різкий «вжух»
 				_kick = Vector2(DASH_KICK * float(e.dir), 0.0)
 			"plate_down":
 				if id >= 0:
-					input.rumble_slot(id, 0.2, 0.06) # легкий «клац» плити під ногами
+					_rumble(id, 0.2, 0.06) # легкий «клац» плити під ногами
 			"plate_latch":
 				if id >= 0:
-					input.rumble_slot(id, 0.45, 0.12) # плита «на один раз» клацнула назавжди
+					_rumble(id, 0.45, 0.12) # плита «на один раз» клацнула назавжди
 				_shake = maxf(_shake, 2.0)
 			"door_open":
-				input.rumble_slot(0, 0.12, 0.08)
-				input.rumble_slot(1, 0.12, 0.08)
+				_rumble(0, 0.12, 0.08)
+				_rumble(1, 0.12, 0.08)
 			"door_push":
 				if id >= 0:
-					input.rumble_slot(id, 0.35, 0.1) # двері (v2) виштовхнули з прорізу
+					_rumble(id, 0.35, 0.1) # двері (v2) виштовхнули з прорізу
 			"fragile_crack":
 				if id >= 0:
-					input.rumble_slot(id, 0.15, 0.06) # полиця (v2) тріснула під ногами, але тримає
+					_rumble(id, 0.15, 0.06) # полиця (v2) тріснула під ногами, але тримає
 			"fragile_break":
-				input.rumble_slot(0, 0.5, 0.15) # полиця (v2) зламалась: відчувають обоє
-				input.rumble_slot(1, 0.5, 0.15)
+				_rumble(0, 0.5, 0.15) # полиця (v2) зламалась: відчувають обоє
+				_rumble(1, 0.5, 0.15)
 				_shake = maxf(_shake, 5.0)
 			"lift_start":
 				for r: int in e.riders:
-					input.rumble_slot(r, 0.15, 0.06) # ліфт (v2) рушив під ногами
+					_rumble(r, 0.15, 0.06) # ліфт (v2) рушив під ногами
 			"lift_stop":
 				for r: int in e.riders:
-					input.rumble_slot(r, 0.35 if e.blocked else 0.25, 0.08) # доїхав або вперся
+					_rumble(r, 0.35 if e.blocked else 0.25, 0.08) # доїхав або вперся
 			"lift_push":
 				if id >= 0:
-					input.rumble_slot(id, 0.35, 0.1) # ліфт виштовхнув зі шляху
+					_rumble(id, 0.35, 0.1) # ліфт виштовхнув зі шляху
 			"rope_grip":
-				input.rumble_slot(id, 0.12, 0.05) # узявся за трос натягу (v2)
+				_rumble(id, 0.12, 0.05) # узявся за трос натягу (v2)
 			"rope_taut":
 				if id >= 0:
-					input.rumble_slot(id, 0.25, 0.08) # канат натягнувся в руках
+					_rumble(id, 0.25, 0.08) # канат натягнувся в руках
 			"rope_slack":
 				for r: int in e.riders:
-					input.rumble_slot(r, 0.5, 0.15) # канат провис під ногами — падаєш
+					_rumble(r, 0.5, 0.15) # канат провис під ногами — падаєш
 				if id >= 0 and not (e.riders as Array).is_empty():
-					input.rumble_slot(id, 0.3, 0.1) # відпустив, поки напарник ішов
+					_rumble(id, 0.3, 0.1) # відпустив, поки напарник ішов
 			"crate_land":
 				if e.drop >= CRATE_SHAKE_DROP:
 					_shake = maxf(_shake, 2.0)
 			"whip":
-				input.rumble_slot(id, 0.4 if e.hit else 0.15, 0.08)
+				_rumble(id, 0.4 if e.hit else 0.15, 0.08)
 
 
 func _process(delta: float) -> void:
-	view.active = [input.is_active(0), input.is_active(1)]
-	view.action_labels = [input.action_label(0), input.action_label(1)]
+	view.active = [_slot_active(0), _slot_active(1)]
+	view.action_labels = _action_labels()
+	_update_net_label()
 	var tracked := _tracked_players()
 	var velocity := Vector2.ZERO
 	for p in tracked:
@@ -297,11 +527,32 @@ func _update_restart_indicator() -> void:
 		restart_indicator.position = Vector2(roundf((screen.x - restart_indicator.size.x) * 0.5), RESTART_INDICATOR_TOP)
 
 
+## Підписи кнопки дії над героями: онлайн — лише над своїм героєм (з пристрою гравця цього ПК).
+func _action_labels() -> Array[String]:
+	if not _online():
+		return [input.action_label(0), input.action_label(1)]
+	var out: Array[String] = ["", ""]
+	var slot := input.local_slot()
+	if slot >= 0:
+		out[session.local_role] = input.action_label(slot)
+	return out
+
+
+## Налагоджувальний рядок онлайну: RTT, затримка вводу, кадр сесії (повний HUD — крок 10).
+func _update_net_label() -> void:
+	if not _online():
+		net_label.text = ""
+		return
+	var source := frames as LockstepFrameSource
+	net_label.text = tr("hud.net.debug").format({"rtt": session.rtt_ms, "delay": session.input_delay,
+			"frame": source.last_frame() if source != null else 0})
+
+
 ## Герої, за якими стежить камера: активні гравці (якщо ніхто не приєднався — обидва).
 func _tracked_players() -> Array[Sim.Player]:
 	var tracked: Array[Sim.Player] = []
 	for p in sim.players:
-		if input.is_active(p.id):
+		if _slot_active(p.id):
 			tracked.append(p)
 	if tracked.is_empty():
 		tracked.assign(sim.players)
@@ -368,11 +619,21 @@ func _build_hud() -> void:
 	seed_label.offset_bottom = -SEED_LABEL_BOTTOM
 	hud.add_child(seed_label)
 
+	net_label = Label.new()
+	net_label.theme_type_variation = &"HudHelp"
+	net_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	net_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	net_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	net_label.offset_top = NET_LABEL_TOP
+	hud.add_child(net_label)
+
 	var menu_layer := CanvasLayer.new()
 	menu_layer.layer = hud.layer + 1
 	add_child(menu_layer)
 	menu_view = RoomMenuView.new()
 	menu_layer.add_child(menu_view)
+	role_view = RoleSelectView.new()
+	menu_layer.add_child(role_view)
 	_update_menu_texts()
 
 
@@ -401,8 +662,7 @@ func _update_menu_texts() -> void:
 	var pause_items: Array[String] = []
 	for key in RoomMenu.PAUSE_KEYS:
 		pause_items.append(tr(key))
-	var pads := Input.get_connected_joypads()
-	var pad := pads[0] if not pads.is_empty() else -1
+	var pad := _hint_pad()
 	var hint := tr("menu.hint").format({
 		"confirm": input.pad_button_label(pad, JOY_BUTTON_A) if pad >= 0 else "A",
 		"back": input.pad_button_label(pad, JOY_BUTTON_B) if pad >= 0 else "B"})
@@ -413,6 +673,18 @@ func _update_menu_texts() -> void:
 		items.append(tr("menu.rooms.item").format({"number": i + 1, "title": _room_title(i)}))
 		blocks.append(tr(RoomSequence.BLOCK_KEYS[sequence.block(i)]))
 	menu_view.set_rooms(items, blocks)
+
+
+## Геймпад, чиї підписи кнопок показувати в підказках меню: з фільтром --device — лише він (клавіатурний фільтр —
+## жоден, підписи типові), без фільтра — перший підключений. −1 — немає.
+func _hint_pad() -> int:
+	var pads := Input.get_connected_joypads()
+	var filter := input.device_filter
+	if filter == "":
+		return pads[0] if not pads.is_empty() else -1
+	if filter.begins_with("pad") and pads.has(filter.substr(3).to_int()):
+		return filter.substr(3).to_int()
+	return -1
 
 
 ## Назва згенерованої кімнати з seed у куті екрана весь час, поки її граємо; у ручних кімнатах — порожньо.
@@ -427,8 +699,20 @@ func _update_hud() -> void:
 	help_label.text = tr("hud.help")
 	restart_indicator.set_text(tr("hud.restart_hold"))
 	for i in 2:
-		var device := input.slot_name(i)
 		var role := tr(ROLE_KEYS[i])
+		if _online():
+			# Онлайн: свій герой — пристрій гравця цього ПК, герой напарника — «напарник онлайн»
+			if i != session.local_role:
+				slot_labels[i].text = tr("hud.slot.remote").format({"role": role})
+				continue
+			var slot := input.local_slot()
+			var mine := input.slot_name(slot) if slot >= 0 else ""
+			if mine != "":
+				slot_labels[i].text = tr("hud.slot.joined").format({"role": role, "device": mine})
+			else:
+				slot_labels[i].text = tr("hud.slot.waiting").format({"role": role, "buttons": hint})
+			continue
+		var device := input.slot_name(i)
 		if device != "":
 			slot_labels[i].text = tr("hud.slot.joined").format({"role": role, "device": device})
 		else:

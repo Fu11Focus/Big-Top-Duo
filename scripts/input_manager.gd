@@ -53,6 +53,8 @@ const MENU_KEYS := {
 	"toggle": [KEY_P],
 	"up": [KEY_UP, KEY_W],
 	"down": [KEY_DOWN, KEY_S],
+	"left": [KEY_LEFT, KEY_A],
+	"right": [KEY_RIGHT, KEY_D],
 	"confirm": [KEY_ENTER, KEY_SPACE],
 	"back": [KEY_BACKSPACE],
 }
@@ -66,6 +68,9 @@ const KEYBOARDS := {
 }
 
 var slots: Array[String] = ["", ""]
+## Фільтр пристроїв (CLI --device, онлайн на одному ПК): "" — усі; інакше лише цей пристрій (kb1, kb2, padN) керує
+## героєм і меню. Відфільтрований пристрій сам займає слот 0, щойно з'являється (без натискання стрибка).
+var device_filter := ""
 var _devices := {}
 var _prev := {}
 var _prev_escape := false
@@ -88,6 +93,8 @@ func poll() -> void:
 	var devices := _read_all()
 	var restart := false
 	_frame += 1
+	if device_filter != "" and devices.has(device_filter) and slots[0] == "" and slots[1] == "":
+		slots[0] = device_filter
 	_update_shadows(devices)
 	# Спершу фіксуємо всі натискання стрибка цього кадру, щоб дублікат розпізнавався незалежно від порядку
 	var pressed_jump := {}
@@ -132,7 +139,8 @@ func poll() -> void:
 		if not devices.has(id):
 			_prev.erase(id)
 			_jump_pressed_at.erase(id)
-	if _restart_key.update(Input.is_physical_key_pressed(RESTART_KEY), _step()) == HoldButton.Event.HOLD:
+	var restart_key := _keyboard_allowed() and Input.is_physical_key_pressed(RESTART_KEY)
+	if _restart_key.update(restart_key, _step()) == HoldButton.Event.HOLD:
 		restart = true
 
 	# Геймпад відключився — звільняємо слот
@@ -248,17 +256,22 @@ func player_input(slot: int) -> Dictionary:
 	return NetProtocol.quantize_input(s)
 
 
-## Кнопки меню паузи, утримувані зараз будь-яким пристроєм (меню керує будь-хто, навіть не приєднаний):
-## {up, down, confirm, back, toggle}. Геймпад: хрестовина / лівий стік, A, B, Start. Клавіатура — MENU_KEYS.
-## Читається напряму з Input: меню не належить симуляції й у Sim не потрапляє.
+## Кнопки меню, утримувані зараз будь-яким пристроєм (меню керує будь-хто, навіть не приєднаний; з фільтром
+## --device — лише він): {up, down, left, right, confirm, back, toggle}. Геймпад: хрестовина / лівий стік, A, B, Start.
+## Клавіатура — MENU_KEYS. Читається напряму з Input: меню не належить симуляції й у Sim не потрапляє.
 func menu_buttons() -> Dictionary:
 	var out := {}
 	for b: String in MENU_KEYS:
-		out[b] = _held(MENU_KEYS[b])
+		out[b] = _keyboard_allowed() and _held(MENU_KEYS[b])
 	for d in Input.get_connected_joypads():
+		if not _device_allowed("pad%d" % d):
+			continue
+		var x := Input.get_joy_axis(d, JOY_AXIS_LEFT_X)
 		var y := Input.get_joy_axis(d, JOY_AXIS_LEFT_Y)
 		out.up = out.up or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_UP) or y < -MENU_STICK
 		out.down = out.down or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN) or y > MENU_STICK
+		out.left = out.left or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT) or x < -MENU_STICK
+		out.right = out.right or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_RIGHT) or x > MENU_STICK
 		out.confirm = out.confirm or Input.is_joy_button_pressed(d, JOY_BUTTON_A)
 		out.back = out.back or Input.is_joy_button_pressed(d, JOY_BUTTON_B)
 		out.toggle = out.toggle or Input.is_joy_button_pressed(d, JOY_BUTTON_START)
@@ -267,6 +280,34 @@ func menu_buttons() -> Dictionary:
 
 func is_active(slot: int) -> bool:
 	return slots[slot] != ""
+
+
+## Онлайн: на цьому ПК один гравець — перший зайнятий слот (−1 — ніхто ще не приєднався).
+func local_slot() -> int:
+	return 0 if slots[0] != "" else (1 if slots[1] != "" else -1)
+
+
+## Онлайн: ввід гравця цього ПК (першого зайнятого слота), канонічний; нейтральний, якщо ніхто не приєднався.
+func local_input() -> Dictionary:
+	var slot := local_slot()
+	return player_input(slot) if slot >= 0 else NetProtocol.quantize_input(Sim.EMPTY_INPUT)
+
+
+## Онлайн: вібрація геймпада гравця цього ПК.
+func rumble_local(strength: float, seconds: float) -> void:
+	var slot := local_slot()
+	if slot >= 0:
+		rumble_slot(slot, strength, seconds)
+
+
+## Чи читаємо пристрій id з урахуванням фільтра --device.
+func _device_allowed(id: String) -> bool:
+	return device_filter == "" or device_filter == id
+
+
+## Чи читаємо клавіатуру взагалі (для спільних клавіш: меню, R): без фільтра або з фільтром kb1/kb2.
+func _keyboard_allowed() -> bool:
+	return device_filter == "" or KEYBOARDS.has(device_filter)
 
 
 ## Перекладена назва пристрою слота або "" для вільного слота.
@@ -293,13 +334,13 @@ func action_label(slot: int) -> String:
 func join_hint() -> String:
 	var parts: Array[String] = []
 	for d in Input.get_connected_joypads():
-		if slots.has("pad%d" % d) or _shadows.has("pad%d" % d):
+		if slots.has("pad%d" % d) or _shadows.has("pad%d" % d) or not _device_allowed("pad%d" % d):
 			continue
 		var label := pad_button_label(d, JOY_BUTTON_A)
 		if not parts.has(label):
 			parts.append(label)
 	for id: String in KEYBOARDS:
-		if not slots.has(id):
+		if not slots.has(id) and _device_allowed(id):
 			parts.append(KEYBOARDS[id].jump_label)
 	return " / ".join(parts)
 
@@ -348,6 +389,8 @@ func rumble_slot(slot: int, strength: float, seconds: float) -> void:
 func _read_all() -> Dictionary:
 	var out := {}
 	for id: String in KEYBOARDS:
+		if not _device_allowed(id):
+			continue
 		var map: Dictionary = KEYBOARDS[id]
 		var move := (1.0 if _held(map.right) else 0.0) - (1.0 if _held(map.left) else 0.0)
 		# Вертикаль клавіатури (для прицілу кидка): клавіша стрибка — вгору, клавіша удару — вниз
@@ -357,6 +400,8 @@ func _read_all() -> Dictionary:
 				"action": _held(map.action), "ability": _held(map.ability), "aim_digital": true, "dash": _held(map.dash), "leave": false}
 
 	for d in Input.get_connected_joypads():
+		if not _device_allowed("pad%d" % d):
+			continue
 		var move := _axis(d, JOY_AXIS_LEFT_X)
 		var dpad := false # хрестовина, як і клавіші, — цифровий напрямок
 		if Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT):

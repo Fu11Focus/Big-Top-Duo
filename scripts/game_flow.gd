@@ -97,6 +97,21 @@ func _apply(cmd: int, arg: int, result: Dictionary) -> void:
 			result.restarted = false
 
 
+## Хеш стану сесії для звірки двох ПК (онлайн, Lockstep.record_hash): хеш Sim плюс кімната, пауза й відлік до
+## наступної кімнати. Свій формат байтів і SHA-256 (перші 8 байтів), без hash() рушія: однаково на будь-якому ПК.
+func state_hash() -> int:
+	var buf := StreamPeerBuffer.new()
+	buf.big_endian = false
+	buf.put_64(sim.state_hash())
+	buf.put_32(room_index)
+	buf.put_8(1 if paused else 0)
+	buf.put_32(next_room_in)
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(buf.data_array)
+	return ctx.finish().decode_s64(0)
+
+
 func _start_room(index: int) -> void:
 	room_index = index
 	sim = Sim.new(level_loader.call(index))
