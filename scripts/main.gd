@@ -16,7 +16,12 @@ const SEED_LABEL_BOTTOM := 16.0
 const ROLE_KEYS := ["hud.role.heavy", "hud.role.light"]
 const PX := WorldView.PX_PER_UNIT
 
+## Поточна симуляція (= flow.sim; оновлюється, коли кімната починається заново).
 var sim: Sim
+## Стан сесії: кімната, пауза, відлік переходу, команди (GameFlow, без вузлів).
+var flow: GameFlow
+## Звідки беремо кадри (ввід героїв і команди сесії): локально — LocalFrameSource, онлайн — через Lockstep (крок 7).
+var frames: FrameSource
 var input: InputManager
 var view: WorldView
 var camera: GameCamera
@@ -35,11 +40,9 @@ var menu_view: RoomMenuView
 var _toast_time := 0.0
 var _shake := 0.0
 var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
-## Поточна кімната: номер у sequence (0..sequence.size()-1); sequence.size() — пісочниця (тестова арена, лише F3).
-var room_index := 0
-var _next_room_in := -1.0 # відлік до наступної кімнати після виконання номера, с
+## Чи меню паузи зараз тримає гру (RoomMenu.blocks_game) — зміна цього стану стає командою PAUSE / RESUME.
+var _menu_blocking := false
 
-const NEXT_ROOM_DELAY := 2.0 # скільки секунд святкуємо виконаний номер
 const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
 const KICK_DECAY := 14.0       # як швидко поштовх камери повертається на місце (1/с; більше — коротший)
@@ -54,12 +57,14 @@ func _ready() -> void:
 	sequence = RoomSequence.build(RoomPool.load_file(RoomPool.GRAPH_PATH), frozen)
 	for e in sequence.errors:
 		push_warning(e)
-	sim = Sim.new(_load_level(room_index))
+	flow = GameFlow.from_sequence(sequence)
+	sim = flow.sim
 
 	input = InputManager.new()
 	input.slots_changed.connect(_update_hud)
-	input.restart_requested.connect(_restart_room)
+	input.restart_requested.connect(_request_restart)
 	add_child(input)
+	frames = LocalFrameSource.new(func() -> Array: return [input.player_input(0), input.player_input(1)])
 	Input.joy_connection_changed.connect(func(_d, _c): _update_hud())
 
 	view = WorldView.new()
@@ -74,7 +79,7 @@ func _ready() -> void:
 	_build_hud()
 	_update_hud()
 	Settings.language_changed.connect(_on_language_changed)
-	_start_room(room_index)
+	_on_room_started()
 
 
 ## Світло, фон і частинки (лише рендер, сам стежить за зміною кімнати й подіями Sim).
@@ -82,10 +87,6 @@ func _add_atmosphere() -> void:
 	var atmosphere := Atmosphere.new()
 	atmosphere.view = view
 	add_child(atmosphere)
-
-
-func _load_level(index: int) -> LevelData:
-	return sequence.load_level(index) if index < sequence.size() else LevelData.test_level()
 
 
 func _room_title(index: int) -> String:
@@ -98,21 +99,24 @@ func _is_generated(index: int) -> bool:
 	return index < sequence.size() and sequence.is_generated(index)
 
 
-func _start_room(index: int) -> void:
-	room_index = index
-	sim = Sim.new(_load_level(index))
+## Кімната почалась заново (вхід, вибір, перехід, перезапуск): GameFlow уже створив новий Sim, тут лише рендер і HUD.
+func _on_room_started() -> void:
+	sim = flow.sim
 	view.sim = sim
 	view.reset()
 	camera.snap(_tracked_boxes(), _room_size(), get_viewport_rect().size)
-	_next_room_in = -1.0
 	_kick = Vector2.ZERO
 	_update_seed_label()
-	_toast(tr("hud.room_title").format({"number": index + 1, "title": _room_title(index)}), 2.5)
+	_toast(tr("hud.room_title").format({"number": flow.room_index + 1, "title": _room_title(flow.room_index)}), 2.5)
 
 
-## Перезапуск поточної кімнати (утримання Back / R): той самий стан, що й при вході.
-func _restart_room() -> void:
-	_start_room(room_index)
+## Перезапуск поточної кімнати (утримання Back / R): команда RESTART на найближчій межі кадру.
+func _request_restart() -> void:
+	frames.queue_command(NetProtocol.Cmd.RESTART)
+
+
+## Відгук на перезапуск: вібрація обом і тост поверх назви кімнати.
+func _on_restarted() -> void:
 	input.rumble_slot(0, 0.3, 0.1)
 	input.rumble_slot(1, 0.3, 0.1)
 	_toast(tr("hud.room_restarted"), RESTART_TOAST_TIME)
@@ -138,7 +142,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F3: # тимчасово для розробки: наступна кімната послідовності (з пісочницею в кінці)
 			if menu.is_open():
 				return # у меню кімнату вибирають зі списку; F3 під ним не діє
-			_start_room((room_index + 1) % (sequence.size() + 1))
+			frames.queue_command(NetProtocol.Cmd.SELECT_ROOM, (flow.room_index + 1) % (flow.sandbox_index() + 1))
 
 
 func _on_language_changed() -> void:
@@ -148,13 +152,22 @@ func _on_language_changed() -> void:
 	_toast(tr("hud.language_changed").format({"language": tr("lang.name")}), 1.5)
 
 
+## Тік 60 Гц: меню (локальний UI, його рішення — команди), опитування вводу, кадр із джерела кадрів → GameFlow.
+## Поки меню тримає гру, ввід не опитуємо (як і раніше): гравці не приєднуються, перезапуск не спрацьовує.
 func _physics_process(_delta: float) -> void:
-	if _update_menu():
-		return
-	input.poll()
-	sim.step([input.player_input(0), input.player_input(1)])
-	view.on_events(sim.events)
-	_feedback(sim.events)
+	if not _update_menu():
+		input.poll()
+	var frame: Variant = frames.next_frame()
+	if frame == null:
+		return # онлайн: кадру напарника ще немає — чекаємо
+	var result := flow.step_frame(frame)
+	if result.room_started:
+		_on_room_started()
+		if result.restarted:
+			_on_restarted()
+	if result.stepped:
+		view.on_events(sim.events)
+		_feedback(sim.events)
 
 
 ## Вібрація й трясіння камери у відповідь на події симуляції.
@@ -197,8 +210,7 @@ func _feedback(events: Array[Dictionary]) -> void:
 			"room_complete":
 				input.rumble_slot(0, 0.5, 0.3)
 				input.rumble_slot(1, 0.5, 0.3)
-				_toast(tr("hud.room_complete"), NEXT_ROOM_DELAY)
-				_next_room_in = NEXT_ROOM_DELAY
+				_toast(tr("hud.room_complete"), GameFlow.NEXT_ROOM_FRAMES * Sim.STEP)
 			"bump":
 				if e.target != -1:
 					input.rumble_slot(id, 0.5, 0.1)
@@ -257,10 +269,6 @@ func _feedback(events: Array[Dictionary]) -> void:
 
 
 func _process(delta: float) -> void:
-	if _next_room_in > 0.0 and not menu.is_open():
-		_next_room_in -= delta
-		if _next_room_in <= 0.0:
-			_start_room((room_index + 1) % sequence.size())
 	view.active = [input.is_active(0), input.is_active(1)]
 	view.action_labels = [input.action_label(0), input.action_label(1)]
 	var tracked := _tracked_players()
@@ -369,16 +377,21 @@ func _build_hud() -> void:
 
 
 ## Кадр меню паузи (60 Гц, до вводу гравців). true — гра цього кадру стоїть: меню відкрите або після закриття
-## ще тримають якусь його кнопку (RoomMenu.blocks_game). Sim у паузі просто не крокує, тож детермінізм не страждає.
+## ще тримають якусь його кнопку (RoomMenu.blocks_game). Меню — локальний UI; його рішення стають командами сесії:
+## гра стала — PAUSE, знову йде — RESUME, вибір кімнати — SELECT_ROOM. GameFlow на паузі просто не крокує Sim.
 func _update_menu() -> bool:
-	var action := menu.update(input.menu_buttons(), mini(room_index, sequence.size() - 1), sequence.size())
+	var action := menu.update(input.menu_buttons(), mini(flow.room_index, sequence.size() - 1), sequence.size())
 	match action.type:
 		"opened":
 			_update_menu_texts()
 		"select":
-			_start_room(int(action.room))
+			frames.queue_command(NetProtocol.Cmd.SELECT_ROOM, int(action.room))
 	menu_view.show_menu(menu)
-	return menu.blocks_game()
+	var blocking := menu.blocks_game()
+	if blocking != _menu_blocking:
+		frames.queue_command(NetProtocol.Cmd.PAUSE if blocking else NetProtocol.Cmd.RESUME)
+		_menu_blocking = blocking
+	return blocking
 
 
 ## Перекладені тексти меню: пункти паузи, список кімнат послідовності з блоками, підказка з кнопками геймпада.
@@ -406,7 +419,7 @@ func _update_menu_texts() -> void:
 func _update_seed_label() -> void:
 	if seed_label == null:
 		return
-	seed_label.text = _room_title(room_index) if _is_generated(room_index) else ""
+	seed_label.text = _room_title(flow.room_index) if _is_generated(flow.room_index) else ""
 
 
 func _update_hud() -> void:
