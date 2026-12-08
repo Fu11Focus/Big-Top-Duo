@@ -81,6 +81,12 @@ func _flush(now: int) -> void:
 		inner.send(item.bytes, item.reliable)
 
 
+## Досилає те, чому вже час, і просить справжній транспорт відправити чергу одразу.
+func flush() -> void:
+	_flush(clock.call())
+	inner.flush()
+
+
 ## Скільки пакетів ще в дорозі.
 func in_flight() -> int:
 	return _queue.size()

@@ -1,0 +1,131 @@
+class_name FrameSync
+extends RefCounted
+## Вирівнювання годинників двох ПК (крок 10 P6) за схемою GGPO time sync (github.com/pond3r/ggpo, MIT):
+## src/lib/ggpo/timesync.cpp, network/udp_proto.cpp, backends/p2p.cpp. Чиста логіка: без вузлів і без часу рушія —
+## переваги кадрів подає власник (LockstepFrameSource), номер кадру — Lockstep.
+##
+## Перевага кадрів (frame advantage) у GGPO — на скільки кадрів МИ ПОЗАДУ напарника (знак «навпаки», udp_proto.cpp:
+## SetLocalFrameNumber): local = кадр_напарника_за_оцінкою − свій_кадр. Додатна — ми відстаємо, від'ємна — ми попереду.
+## Кожен ПК рахує свою local і шле напарнику (у нас — у PING, як GGPO у quality report); отримане від напарника —
+## remote. Якщо ми попереду на d кадрів: local ≈ −d, remote ≈ +d (сталі зсуви оцінки однакові в обох і скорочуються).
+##
+## Алгоритм (timesync.cpp, дослівно):
+## - advance_frame: на кожен свій кадр вводу пам'ятаємо local і remote у кільцях на FRAME_WINDOW_SIZE (індекс —
+##   номер кадру за модулем; на старті кільця заповнені нулями, як memset у GGPO).
+## - recommend_frame_wait_duration: середнє кожного кільця; якщо local_avg >= remote_avg — 0 (ми не попереду, або
+##   ПК не згодні, хто попереду); інакше sleep = int((remote_avg − local_avg) / 2 + 0,5) — половина різниці, бо
+##   напарник за той самий час «наздоганяє» другу половину; менше MIN_FRAME_ADVANTAGE — 0; більше MAX — MAX.
+## - Опитування (p2p.cpp DoPoll): коли current_frame > next_recommended_sleep, питаємо рекомендацію; якщо вона > 0 —
+##   віддаємо її грі й наступну даємо не раніше ніж через RECOMMENDATION_INTERVAL кадрів. Якщо 0 — питаємо знову на
+##   наступному кадрі.
+## - Застосування (vectorwar.cpp, GGPO_EVENTCODE_TIMESYNC): гра «спить» frames_ahead кадрів поспіль. У нас — стільки
+##   тіків без кроку Sim (LockstepFrameSource), рендер і інтерполяція живуть далі.
+## require_idle_input у p2p завжди false (udp_proto.cpp RecommendFrameDelay), тож перевірку «ввід не змінювався» не
+## переносимо.
+##
+## Адаптація під lockstep (у GGPO — rollback): MIN_FRAME_ADVANTAGE 2 замість 3 і RECOMMENDATION_INTERVAL 60 замість 240,
+## пояснення — біля констант. Усе інше — як у GGPO.
+##
+## Детермінізм: FrameSync впливає лише на те, КОЛИ ПК ступає кадр, а не на те, що в ньому.
+
+## Скільки останніх кадрів усереднюємо переваги (GGPO FRAME_WINDOW_SIZE = 40, timesync.h:14): ≈0,67 с гри, згладжує
+## розкид RTT і рідкі звіти напарника.
+const FRAME_WINDOW_SIZE := 40
+## Менший «сон» не рекомендуємо, кадрів: сон починається, коли ми попереду в середньому на 1,5 кадру й більше.
+## GGPO MIN_FRAME_ADVANTAGE = 3 (timesync.h:16). Адаптовано до 2: у rollback бути попереду на 1–2 кадри майже нічого не
+## коштує (кілька кадрів перерахунку), а в lockstep кожен кадр переваги з'їдає запас на розкид мережі
+## (input_delay − RTT/2 ≈ 2–3 кадри): той, хто попереду на 2,5 кадру, уже стоїть на межі й ловить зупинку від кожного
+## запізнілого пакета, тож поріг GGPO 3 (перевага ≥ 2,5) у нас не спрацьовує ніколи (tests/test_net_sync.gd: жодного
+## сну навіть за різниці годинників 3%). 1 — замало: оцінка переваги цілочисельна, звіт напарника приходить раз на
+## 250 мс, і шум у ±1 кадр давав хибні сни в обидва боки (гойдання: хто поспав, той потім «позаду», і спить напарник).
+const MIN_FRAME_ADVANTAGE := 2
+## Більший «сон» за раз не рекомендуємо, кадрів (GGPO MAX_FRAME_ADVANTAGE = 9, timesync.h:17): ≈150 мс завмирання
+## максимум. У lockstep більше ніж на input_delay + 1 кадр ніхто й не забіжить.
+const MAX_FRAME_ADVANTAGE := 9
+## Після рекомендованого сну наступна — не раніше ніж через стільки кадрів (1 с). GGPO RECOMMENDATION_INTERVAL = 240
+## (p2p.cpp:10, 4 с). Адаптовано до 60: у rollback між снами годинник може «відпливти» на кілька кадрів без жодної
+## зупинки (вікно передбачення 8 кадрів), а в lockstep запас лише ≈ input_delay − RTT/2 кадрів: що далі між снами
+## відпливає швидший ПК, то більше він стоїть на межі зупинками. За звичайних годинників (розбіжність у мільйонних)
+## різниці між 60 і 240 немає; за різниці частот 3% з інтервалом 240 зупинок майже стільки ж, як без вирівнювання.
+## Інваріант GGPO зберігається: інтервал більший за вікно (40), тож кожна рекомендація бачить наслідки попереднього сну.
+const RECOMMENDATION_INTERVAL := 60
+
+## Параметри алгоритму (за замовчуванням — константи вище; тест підміняє їх, щоб порівняти з оригінальними GGPO).
+var min_frame_advantage := MIN_FRAME_ADVANTAGE
+var max_frame_advantage := MAX_FRAME_ADVANTAGE
+var recommendation_interval := RECOMMENDATION_INTERVAL
+
+## Остання ненульова рекомендація сну (кадрів) і кадр, на якому її дано (−1 — ще не було); для HUD.
+var last_recommendation := 0
+var last_recommendation_frame := -1
+## Скільки разів рекомендували сон і скільки кадрів усього (для HUD і тестів).
+var recommendations := 0
+var recommended_frames := 0
+
+## Кільця local і remote переваг за номером кадру (GGPO _local, _remote).
+var _local := PackedInt32Array()
+var _remote := PackedInt32Array()
+## Наступна рекомендація — лише коли current_frame більший за це (GGPO _next_recommended_sleep).
+var _next_recommended_sleep := 0
+
+
+func _init() -> void:
+	_local.resize(FRAME_WINDOW_SIZE)
+	_remote.resize(FRAME_WINDOW_SIZE)
+	_local.fill(0)
+	_remote.fill(0)
+
+
+## Замір на свій кадр вводу frame (GGPO TimeSync::advance_frame, викликається з SendInput): своя перевага local і
+## остання отримана від напарника remote (кадрів, знак GGPO: додатна — ми позаду).
+func advance_frame(frame: int, local_advantage: int, remote_advantage: int) -> void:
+	var i := posmod(frame, FRAME_WINDOW_SIZE)
+	_local[i] = local_advantage
+	_remote[i] = remote_advantage
+
+
+## Середня своя перевага по вікну (з нулями, поки вікно не заповнилось, як у GGPO).
+func local_average() -> float:
+	return _average(_local)
+
+
+## Середня перевага напарника по вікну.
+func remote_average() -> float:
+	return _average(_remote)
+
+
+## Скільки кадрів поспати зараз (GGPO TimeSync::recommend_frame_wait_duration без require_idle_input), без інтервалу.
+func recommend_frame_wait_duration() -> int:
+	var advantage := local_average()
+	var radvantage := remote_average()
+	# Гальмує лише той, хто попереду, і лише якщо обидва ПК згодні, хто саме
+	if advantage >= radvantage:
+		return 0
+	# Половина різниці: поки ми спимо, напарник ступає й закриває другу половину
+	var sleep_frames := int((radvantage - advantage) / 2.0 + 0.5)
+	if sleep_frames < min_frame_advantage:
+		return 0
+	return mini(sleep_frames, max_frame_advantage)
+
+
+## Опитування раз на тік із поточним кадром сесії (GGPO Peer2PeerBackend::DoPoll). Повертає, скільки кадрів поспати
+## (0 — не треба або ще не час).
+func poll(current_frame: int) -> int:
+	if current_frame <= _next_recommended_sleep:
+		return 0
+	var sleep_frames := recommend_frame_wait_duration()
+	if sleep_frames <= 0:
+		return 0
+	_next_recommended_sleep = current_frame + recommendation_interval
+	last_recommendation = sleep_frames
+	last_recommendation_frame = current_frame
+	recommendations += 1
+	recommended_frames += sleep_frames
+	return sleep_frames
+
+
+func _average(ring: PackedInt32Array) -> float:
+	var sum := 0
+	for v in ring:
+		sum += v
+	return float(sum) / float(ring.size())

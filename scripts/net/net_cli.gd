@@ -10,18 +10,21 @@ extends RefCounted
 ##   --lag MS --jitter MS   штучна затримка відправлення пакетів і її розкид, мс
 ##   --loss P               частка загублених ненадійних пакетів, 0..1
 ##   --room N               хост: номер кімнати в послідовності, з якої почати (з 0)
+##   --delay N              хост: затримка вводу N кадрів замість автовибору за RTT (1..MAX_DELAY)
 ##
 ## Невідомі аргументи пропускаємо мовчки: інші інструменти (tools/screenshot.gd) теж читають аргументи після «--».
 
 ## Порт за замовчуванням.
 const DEFAULT_PORT := 7777
+## Найбільша затримка вводу, яку можна задати вручну, кадрів (більше не вміщається в пакет INPUT із надлишком).
+const MAX_DELAY := NetProtocol.MAX_FRAMES_PER_PACKET - 1
 
 
 ## Розбирає аргументи. Повертає {mode: "" | "host" | "join", address, port, device, lag_ms, jitter_ms, loss, room,
-## errors: Array[String]}. mode "" — локальна гра.
+## delay (0 — автовибір за RTT), errors: Array[String]}. mode "" — локальна гра.
 static func parse(args: PackedStringArray) -> Dictionary:
 	var out := {"mode": "", "address": "", "port": DEFAULT_PORT, "device": "", "lag_ms": 0.0, "jitter_ms": 0.0,
-			"loss": 0.0, "room": 0, "errors": [] as Array[String]}
+			"loss": 0.0, "room": 0, "delay": 0, "errors": [] as Array[String]}
 	var errors: Array[String] = out.errors
 	var i := 0
 	while i < args.size():
@@ -76,6 +79,12 @@ static func parse(args: PackedStringArray) -> Dictionary:
 					errors.append("--room: очікується номер кімнати ≥ 0")
 				else:
 					out.room = next.to_int()
+			"--delay":
+				i += 1
+				if not has_value or not next.is_valid_int() or next.to_int() < 1 or next.to_int() > MAX_DELAY:
+					errors.append("--delay: очікується кількість кадрів 1..%d" % MAX_DELAY)
+				else:
+					out.delay = next.to_int()
 		i += 1
 	return out
 

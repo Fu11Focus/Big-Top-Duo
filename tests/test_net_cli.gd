@@ -1,5 +1,5 @@
 extends SceneTree
-## Аргументи командного рядка онлайну (P6 крок 7): --host, --join, --device, --lag/--jitter/--loss, --room;
+## Аргументи командного рядка онлайну (P6 крок 7): --host, --join, --device, --lag/--jitter/--loss, --room, --delay;
 ## хибні значення дають помилку, невідомі аргументи пропускаються, без аргументів — локальна гра.
 ## Запуск: godot --headless --path . --script res://tests/test_net_cli.gd
 
@@ -24,9 +24,13 @@ func _init() -> void:
 	_check(jp.address == "100.64.0.7" and jp.port == NetCli.DEFAULT_PORT and jp.errors.is_empty(), "--join без порту")
 	var r := NetCli.parse(PackedStringArray(["--host", "--room", "5"]))
 	_check(r.room == 5 and r.errors.is_empty(), "--room 5")
+	_check(r.delay == 0, "без --delay — автовибір затримки за RTT (0)")
+	var dl := NetCli.parse(PackedStringArray(["--host", "--delay", "6"]))
+	_check(dl.delay == 6 and dl.errors.is_empty(), "--delay 6")
 	var bad := [
 		["--host", "70000"], ["--join"], ["--join", "host:abc"], ["--device", "kb3"], ["--device", "pad"],
-		["--lag", "-5"], ["--loss", "1.5"], ["--room", "x"], ["--jitter"],
+		["--lag", "-5"], ["--loss", "1.5"], ["--room", "x"], ["--jitter"], ["--delay", "0"], ["--delay", "16"],
+		["--delay"],
 	]
 	for args: Array in bad:
 		var res := NetCli.parse(PackedStringArray(args))

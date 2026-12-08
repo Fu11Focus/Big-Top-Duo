@@ -20,7 +20,18 @@ extends RefCounted
 ##   ENDED       BYE, REJECT, тайм-аут чи розрив — end_reason; гра повертається в локальний режим.
 ##
 ## Тайм-аут: TIMEOUT_USEC без жодного пакета після з'єднання — BYE(TIMEOUT) і кінець. Щоб тиша не була нормою,
-## PING іде кожні PING_INTERVAL_USEC (він же міряє RTT).
+## PING іде кожні PING_INTERVAL_USEC (до старту гри — частіше, PING_INTERVAL_SETUP_USEC). Уже після WAIT_NOTICE_USEC
+## тиші гра показує «Чекаємо напарника…» (silence_usec), але сесію не рве: вікно напарника могли просто тягнути.
+##
+## Затримка вводу (крок 10): хост, створений з AUTO_INPUT_DELAY, обирає її на START за RTT і його розкидом, виміряними
+## PING-ами під час вибору ролей (choose_input_delay), і передає в START — тож на обох ПК вона однакова. START не
+## відправляється, доки немає MIN_RTT_SAMPLES замірів. Посеред гри затримка не змінюється.
+##
+## RTT: PING/PONG ідуть ненадійним каналом. На надійному загублений чи затриманий пакет керування (ENet перевідправляє
+## його лише за тайм-аутом, ≈ сотні мс) затримує й усі наступні, і замір роздувається до 500+ мс — а на старті сесії
+## одна така втрата виводила б автозатримку в максимум на всю гру. На ненадійному загублений PING просто не дає заміру.
+## Повтори й запізнілі PONG (мітка не новіша за останню прийняту) відкидаються. Типовий RTT і розкид — стійкі: медіана
+## й медіанне абсолютне відхилення (rtt_stats), тож поодинокі сплески їх не зсувають.
 
 ## Стан змінився (State).
 signal state_changed(state: int)
@@ -33,12 +44,38 @@ enum State { CONNECTING, HANDSHAKE, ROLES, STARTING, PLAYING, ENDED }
 ## Чому сесія скінчилась (для повідомлення гравцю).
 enum End { NONE, LOCAL_QUIT, PARTNER_QUIT, TIMEOUT, CONNECT_FAILED, DISCONNECTED, PARTNER_DESYNC, REJECTED, BAD_START }
 
-## Скільки чекати хоч якогось пакета від напарника, перш ніж вважати зв'язок втраченим (5 с).
-const TIMEOUT_USEC := 5_000_000
+## Скільки чекати хоч якогось пакета від напарника, перш ніж вважати зв'язок втраченим і грати далі локально (10 с):
+## довше, ніж будь-яке гикання Wi-Fi чи перетягування вікна, але гравець не сидить перед завислою грою вічно.
+const TIMEOUT_USEC := 10_000_000
+## Після скількох мкс тиші показувати «Чекаємо напарника…» (1 с): коротші паузи гравець і так сприймає як гикання.
+const WAIT_NOTICE_USEC := 1_000_000
 ## Скільки гість чекає з'єднання з хостом (5 с).
 const CONNECT_TIMEOUT_USEC := 5_000_000
-## Як часто слати PING (0,5 с): і для RTT, і щоб напарник не вважав нас зниклими, поки обирають ролі чи пауза.
-const PING_INTERVAL_USEC := 500_000
+## Як часто слати PING під час гри (0,25 с): RTT і розкид для HUD і вирівнювання годинників, і щоб напарник не вважав
+## нас зниклими.
+const PING_INTERVAL_USEC := 250_000
+## Як часто слати PING до старту гри (0,1 с): за кілька секунд вибору ролей набирається досить замірів для затримки.
+const PING_INTERVAL_SETUP_USEC := 100_000
+## Скільки останніх замірів RTT тримаємо для медіани й розкиду (≈4 с гри, 1,6 с до старту).
+const RTT_HISTORY := 16
+## Значення затримки для конструктора: «обрати за RTT на START» (лише хост).
+const AUTO_INPUT_DELAY := 0
+## Без скількох замірів RTT хост не відправляє START при автозатримці (≈0,8 с PING-ів до старту, поки гравці ще на
+## екрані ролей): з восьми замірів медіана витримує до трьох сплесків.
+const MIN_RTT_SAMPLES := 8
+## Множник, що переводить медіанне абсолютне відхилення в оцінку стандартного відхилення (для нормального розподілу
+## σ ≈ 1,4826 × MAD): розкид RTT у тих самих одиницях, що й раніше «середнє відхилення».
+const MAD_TO_SIGMA := 1.4826
+## Автозатримка: менше не обираємо навіть у чудовій мережі (3 кадри ≈ 50 мс). Wi-Fi час від часу дає сплески на
+## десятки мс, і на 1–2 кадрах гра б смикалась зупинками частіше, ніж гравець помітить зайві 17 мс відгуку.
+const MIN_AUTO_INPUT_DELAY := 3
+## Автозатримка: більше не обираємо (10 кадрів ≈ 167 мс): далі керування стає «ватним»; у такій мережі хай краще
+## будуть зупинки, а гравці побачать RTT у HUD.
+const MAX_AUTO_INPUT_DELAY := 10
+## Автозатримка: скільки розкидів RTT (стійких σ) додаємо до RTT/2 як запас на запізнілі пакети.
+const JITTER_MARGIN := 2.0
+## Автозатримка: ще стільки кадрів запасу — вирівнювання годинників тримає перевагу лише в межах ≈±1 кадру.
+const INPUT_DELAY_SLACK_FRAMES := 1
 
 var transport: NetTransport
 var is_host := false
@@ -57,6 +94,17 @@ var reject_reason := 0
 var lockstep: Lockstep
 ## Останній виміряний RTT, мс (−1 — ще не міряли).
 var rtt_ms := -1
+## Типовий RTT (медіана) і розкид (MAD_TO_SIGMA × медіанне абсолютне відхилення) за RTT_HISTORY останніх замірів, мс
+## (−1 / 0 — замірів ще немає). Стійкі до поодиноких сплесків (rtt_stats).
+var rtt_avg_ms := -1.0
+var jitter_ms := 0.0
+## Хост обирає затримку на START за RTT (конструктор з AUTO_INPUT_DELAY).
+var auto_input_delay := false
+## Вирівнювання годинників (GGPO quality report): своя перевага кадрів, яку шлемо в кожному PING (її оновлює
+## LockstepFrameSource щотіку), і остання перевага напарника з його PING (0 — ще не приходила). Знак GGPO: додатна —
+## той, хто рахував, позаду.
+var local_frame_advantage := 0
+var remote_frame_advantage := 0
 
 ## Вибір ролей. Хост тримає правду; гість — свій курсор і знімок від хоста.
 var host_role := Sim.HEAVY
@@ -80,6 +128,11 @@ var _last_recv := 0
 var _last_ping := 0
 var _ready_sent := false
 var _ready_got := false
+## Останні заміри RTT, мс (кільце на RTT_HISTORY) і скільки їх усього.
+var _rtt_samples := PackedInt32Array()
+var _rtt_count := 0
+## Мітка останнього прийнятого PONG (−1 — ще не було): повтори й запізнілі відповіді не дають замірів.
+var _last_pong_stamp := -1
 
 
 func _init(transport_value: NetTransport, host: bool, godot: String, data_hash: int,
@@ -89,7 +142,8 @@ func _init(transport_value: NetTransport, host: bool, godot: String, data_hash: 
 	godot_version = godot
 	data_hash_value = data_hash
 	room_index = start_room
-	input_delay = delay
+	auto_input_delay = delay == AUTO_INPUT_DELAY
+	input_delay = Lockstep.DEFAULT_INPUT_DELAY if auto_input_delay else delay
 	transport.connected.connect(_on_connected)
 	transport.disconnected.connect(_on_disconnected)
 
@@ -124,17 +178,21 @@ func update(now_usec: int) -> void:
 		_send(NetProtocol.encode_bye(NetProtocol.Bye.TIMEOUT))
 		_end(End.TIMEOUT)
 		return
-	if _now - _last_ping >= PING_INTERVAL_USEC:
+	var interval := PING_INTERVAL_USEC if state == State.PLAYING else PING_INTERVAL_SETUP_USEC
+	if _now - _last_ping >= interval:
 		_last_ping = _now
-		_send(NetProtocol.encode_ping(_now_ms()))
-	if is_host and state == State.ROLES and host_locked and guest_locked and host_role != guest_role:
+		transport.send(NetProtocol.encode_ping(_now_ms(), local_frame_advantage if state == State.PLAYING else 0), false)
+	if is_host and state == State.ROLES and host_locked and guest_locked and host_role != guest_role \
+			and (not auto_input_delay or _rtt_count >= MIN_RTT_SAMPLES):
 		_start_game()
+	transport.flush()
 
 
 ## Ввід кадрів (NetProtocol.encode_input від Lockstep) — ненадійним каналом.
 func send_input(bytes: PackedByteArray) -> void:
 	if state == State.STARTING or state == State.PLAYING:
 		transport.send(bytes, false)
+		transport.flush() # не чекати наступного тіку: −до 16,7 мс затримки вводу в кожен бік
 
 
 ## Вийти із сесії з цього ПК: BYE напарнику, закрити транспорт.
@@ -147,6 +205,25 @@ func close(reason: int = NetProtocol.Bye.QUIT) -> void:
 
 func is_playing() -> bool:
 	return state == State.PLAYING
+
+
+## Скільки мкс від напарника не було жодного пакета (на момент останнього update).
+func silence_usec() -> int:
+	return _now - _last_recv
+
+
+## Скільки замірів RTT зроблено за сесію.
+func rtt_sample_count() -> int:
+	return _rtt_count
+
+
+## Затримка вводу за RTT і розкидом: ceil((RTT/2 + JITTER_MARGIN × розкид) / кадр) + INPUT_DELAY_SLACK_FRAMES, у межах
+## MIN_AUTO_INPUT_DELAY..MAX_AUTO_INPUT_DELAY. RTT, виміряний PING-ом, уже містить очікування тіків на обох кінцях
+## (пакет розбирається раз на тік), як і шлях вводу, тож окремо їх не додаємо.
+static func choose_input_delay(rtt_avg: float, jitter: float) -> int:
+	var budget_ms := maxf(rtt_avg, 0.0) * 0.5 + JITTER_MARGIN * maxf(jitter, 0.0)
+	var frames := ceili(budget_ms / Lockstep.FRAME_MS) + INPUT_DELAY_SLACK_FRAMES
+	return clampi(frames, MIN_AUTO_INPUT_DELAY, MAX_AUTO_INPUT_DELAY)
 
 
 # --- Вибір ролі (виклики з екрана вибору, лише в стані ROLES) ---
@@ -220,15 +297,18 @@ func cancel_role() -> void:
 func _handle(bytes: PackedByteArray) -> void:
 	var msg := NetProtocol.decode(bytes)
 	if msg.is_empty():
+		if lockstep != null:
+			lockstep.packets_rejected += 1 # для налагоджувального HUD
 		return # чужий чи зламаний пакет (або іншої версії протоколу, крім HELLO)
 	match int(msg.type):
 		NetProtocol.Msg.INPUT:
 			if lockstep != null:
 				lockstep.receive_message(msg)
 		NetProtocol.Msg.PING:
-			_send(NetProtocol.encode_pong(int(msg.stamp)))
+			transport.send(NetProtocol.encode_pong(int(msg.stamp)), false)
+			remote_frame_advantage = int(msg.frame_advantage)
 		NetProtocol.Msg.PONG:
-			rtt_ms = (_now_ms() - int(msg.stamp)) & 0xffffffff
+			_on_pong(int(msg.stamp))
 		NetProtocol.Msg.BYE:
 			match int(msg.reason):
 				NetProtocol.Bye.TIMEOUT:
@@ -316,6 +396,9 @@ func _send_role_state() -> void:
 
 
 func _start_game() -> void:
+	if auto_input_delay:
+		input_delay = choose_input_delay(rtt_avg_ms, jitter_ms) if _rtt_count >= MIN_RTT_SAMPLES \
+				else Lockstep.DEFAULT_INPUT_DELAY
 	_send(NetProtocol.encode_start(room_index, input_delay, host_role, guest_role))
 	_begin(host_role, guest_role)
 
@@ -399,6 +482,52 @@ func _end(reason: End) -> void:
 	transport.close()
 	_set_state(State.ENDED)
 	ended.emit(reason)
+
+
+## PONG із міткою stamp (мс за модулем 2^32): замір, якщо мітка новіша за останню прийняту.
+func _on_pong(stamp: int) -> void:
+	if _last_pong_stamp >= 0:
+		# Різниця міток за модулем 2^32: не додатна — повтор або PONG, що обігнав його наступник
+		var delta := ((stamp - _last_pong_stamp + 0x8000_0000) & 0xffff_ffff) - 0x8000_0000
+		if delta <= 0:
+			return
+	_last_pong_stamp = stamp
+	_add_rtt((_now_ms() - stamp) & 0xffffffff)
+
+
+## Новий замір RTT: останній, медіана й розкид за RTT_HISTORY замірів.
+func _add_rtt(ms: int) -> void:
+	rtt_ms = ms
+	if _rtt_samples.size() < RTT_HISTORY:
+		_rtt_samples.append(ms)
+	else:
+		_rtt_samples[_rtt_count % RTT_HISTORY] = ms
+	_rtt_count += 1
+	var st := rtt_stats(_rtt_samples)
+	rtt_avg_ms = st.x
+	jitter_ms = st.y
+
+
+## Стійкі типовий RTT і розкид вибірки замірів, мс: Vector2(медіана, MAD_TO_SIGMA × медіана |замір − медіана|).
+## Сплески (втрата й перевідправлення, пауза ОС) до половини вибірки не зсувають ні те, ні інше. Порожня — (−1, 0).
+static func rtt_stats(samples: PackedInt32Array) -> Vector2:
+	if samples.is_empty():
+		return Vector2(-1.0, 0.0)
+	var sorted := samples.duplicate()
+	sorted.sort()
+	var med := _median_sorted(sorted)
+	var dev := PackedFloat32Array()
+	for v in sorted:
+		dev.append(absf(v - med))
+	dev.sort()
+	return Vector2(med, MAD_TO_SIGMA * _median_sorted(dev))
+
+
+static func _median_sorted(values: Variant) -> float:
+	var n: int = values.size()
+	if n % 2 == 1:
+		return float(values[n / 2])
+	return (float(values[n / 2 - 1]) + float(values[n / 2])) * 0.5
 
 
 func _now_ms() -> int:

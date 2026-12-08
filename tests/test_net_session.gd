@@ -264,7 +264,7 @@ func _test_silence_timeout() -> void:
 	var ticks_to_timeout := NetSession.TIMEOUT_USEC / TICK_USEC + 10
 	_run(p, ticks_to_timeout, true)
 	_check(host.state == NetSession.State.ENDED and host.end_reason == NetSession.End.TIMEOUT,
-			"гість замовк на 5 с → хост завершує з TIMEOUT")
+			"гість замовк на TIMEOUT_USEC → хост завершує з TIMEOUT")
 	_run(p, 1)
 	_check(guest.state == NetSession.State.ENDED and guest.end_reason == NetSession.End.TIMEOUT,
 			"гість отримав BYE(TIMEOUT) або сам дочекався тайм-ауту")

@@ -15,7 +15,9 @@ extends RefCounted
 
 ## Версія протоколу: збільшувати при будь-якій зміні формату, крім тіла HELLO (його не міняти ніколи).
 ## 2 — повідомлення вибору ролі (ROLE_PICK, ROLE_STATE, ROLE_DENIED), крок 7.
-const PROTOCOL_VERSION := 2
+## 3 — номер пакета INPUT (u16) для обліку втрат і повторів у налагоджувальному HUD; перевага кадрів у PING
+##     (вирівнювання годинників за GGPO), крок 10.
+const PROTOCOL_VERSION := 3
 ## Магія на початку кожного пакета: «D», «U». Чужий пакет на тому ж порту відкидаємо одразу.
 const MAGIC := 0x5544
 const HEADER_SIZE := 4
@@ -133,10 +135,11 @@ static func decode_frame(bytes: PackedByteArray) -> Dictionary:
 # --- Пакет INPUT ---
 
 ## Пакет INPUT: кадри from_frame..from_frame+count−1 (1..MAX_FRAMES_PER_PACKET), останній кадр напарника, який маємо
-## (ack_frame), і хеш стану Sim на кадрі hash_frame (NO_FRAME — без хешу).
-## Байти: заголовок (4) | from_frame u32 | count u8 | кадри count×6 | ack_frame u32 | hash_frame u32 | hash u64.
+## (ack_frame), хеш стану Sim на кадрі hash_frame (NO_FRAME — без хешу) і номер пакета seq (u16, за модулем 2^16:
+## одержувач рахує втрати й повтори, на гру він не впливає).
+## Байти: заголовок (4) | from_frame u32 | count u8 | кадри count×6 | ack_frame u32 | hash_frame u32 | hash u64 | seq u16.
 static func encode_input(from_frame: int, frames: Array[Dictionary], ack_frame: int = NO_FRAME,
-		hash_frame: int = NO_FRAME, state_hash: int = 0) -> PackedByteArray:
+		hash_frame: int = NO_FRAME, state_hash: int = 0, seq: int = 0) -> PackedByteArray:
 	assert(frames.size() >= 1 and frames.size() <= MAX_FRAMES_PER_PACKET, "INPUT: 1..16 кадрів")
 	var buf := _header(Msg.INPUT)
 	buf.put_u32(from_frame)
@@ -146,12 +149,13 @@ static func encode_input(from_frame: int, frames: Array[Dictionary], ack_frame: 
 	buf.put_u32(ack_frame)
 	buf.put_u32(hash_frame)
 	buf.put_64(state_hash)
+	buf.put_u16(seq & 0xffff)
 	return buf.data_array
 
 
 ## Розмір пакета INPUT із count кадрами, байтів.
 static func input_packet_size(count: int) -> int:
-	return HEADER_SIZE + 4 + 1 + count * FRAME_SIZE + 4 + 4 + 8
+	return HEADER_SIZE + 4 + 1 + count * FRAME_SIZE + 4 + 4 + 8 + 2
 
 
 # --- Керувальні повідомлення ---
@@ -192,10 +196,13 @@ static func encode_ready() -> PackedByteArray:
 	return _header(Msg.READY).data_array
 
 
-## PING: мітка часу відправника, мс (u32, за модулем 2^32). PONG повертає ту саму мітку — відправник рахує RTT.
-static func encode_ping(stamp_ms: int) -> PackedByteArray:
+## PING: мітка часу відправника, мс (u32, за модулем 2^32), і його перевага кадрів (int8, Lockstep.local_frame_advantage,
+## обрізається до −128..127; до гри 0). Як quality report у GGPO (udp_msg.h: ping + int8 frame_advantage): одержувач
+## бере перевагу як remote для FrameSync. PONG повертає ту саму мітку — відправник рахує RTT.
+static func encode_ping(stamp_ms: int, frame_advantage: int = 0) -> PackedByteArray:
 	var buf := _header(Msg.PING)
 	buf.put_u32(stamp_ms & 0xffffffff)
+	buf.put_8(clampi(frame_advantage, -128, 127))
 	return buf.data_array
 
 
@@ -241,8 +248,9 @@ static func encode_role_denied(role: int) -> PackedByteArray:
 ## Розбирає будь-який пакет. Завжди повертає {"type", "version"} і поля тіла; {} — якщо це не наш пакет, тіло обрізане,
 ## у кінці зайві байти або версія протоколу інша (крім HELLO: його тіло читаємо за будь-якої версії, щоб відповісти REJECT).
 ## Поля: HELLO {godot, data_hash}; REJECT {reason}; START {room_index, input_delay, host_role, guest_role};
-## INPUT {from_frame, frames: Array[Dictionary], ack_frame, hash_frame, hash}; PING/PONG {stamp}; BYE {reason};
-## ROLE_PICK {role, lock: bool}; ROLE_STATE {host_role, host_locked, guest_role, guest_locked}; ROLE_DENIED {role}.
+## INPUT {from_frame, frames: Array[Dictionary], ack_frame, hash_frame, hash, seq}; PING {stamp, frame_advantage};
+## PONG {stamp}; BYE {reason}; ROLE_PICK {role, lock: bool}; ROLE_STATE {host_role, host_locked, guest_role,
+## guest_locked}; ROLE_DENIED {role}.
 ## Ролі — лише 0 або 1, прапорці — лише 0 або 1, інакше пакет зламаний ({}).
 static func decode(bytes: PackedByteArray) -> Dictionary:
 	if bytes.size() < HEADER_SIZE:
@@ -275,7 +283,12 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 			out["input_delay"] = buf.get_u8()
 			out["host_role"] = buf.get_u8()
 			out["guest_role"] = buf.get_u8()
-		Msg.PING, Msg.PONG:
+		Msg.PING:
+			if buf.get_available_bytes() < 5:
+				return {}
+			out["stamp"] = buf.get_u32()
+			out["frame_advantage"] = buf.get_8()
+		Msg.PONG:
 			if buf.get_available_bytes() < 4:
 				return {}
 			out["stamp"] = buf.get_u32()
@@ -296,6 +309,7 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 			out["ack_frame"] = buf.get_u32()
 			out["hash_frame"] = buf.get_u32()
 			out["hash"] = buf.get_64()
+			out["seq"] = buf.get_u16()
 		Msg.ROLE_PICK:
 			if buf.get_available_bytes() < 2:
 				return {}

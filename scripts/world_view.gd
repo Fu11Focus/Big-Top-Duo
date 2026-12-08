@@ -137,6 +137,9 @@ var colors: Array[Color] = []
 var active: Array[bool] = [false, false]
 ## Підписи кнопки дії для кожного слота (з InputManager): «X», «□», «E»…
 var action_labels: Array[String] = ["", ""]
+## Цей тік Sim не ступив (онлайн чекає напарника чи вирівнює годинник, пауза): малюємо поточний стан, а не
+## повторюємо інтерполяцію від prev до поточного — інакше рухоме тіло смикалося б назад на кадр.
+var hold_interpolation := false
 var _time := 0.0
 
 ## Візуальний стан героїв: масштаб squash & stretch, що пружно повертається до 1.
@@ -235,9 +238,14 @@ static func visible_local_rect(item: Node2D) -> Rect2:
 	return item.get_global_transform_with_canvas().affine_inverse() * item.get_viewport_rect()
 
 
+## Частка між попереднім і поточним кроком симуляції для інтерполяції (1 — поточний стан, якщо Sim стоїть).
+func interp_fraction() -> float:
+	return 1.0 if hold_interpolation else Engine.get_physics_interpolation_fraction()
+
+
 ## Позиція героя між попереднім і поточним кроком симуляції.
 func interpolated_pos(p: Sim.Player) -> Vector2:
-	var t := Engine.get_physics_interpolation_fraction()
+	var t := interp_fraction()
 	return Vector2(lerpf(p.prev_x, p.x, t), lerpf(p.prev_y, p.y, t))
 
 
@@ -538,7 +546,7 @@ func _draw_fragiles() -> void:
 ## вгору до блоків під стелею й поміж блоками. Блоки крутяться разом із рухом. На платформі —
 ## вогники ваги (скільки на ній зараз: 1 легкий, 2 важкий чи ящик, 3 піраміда).
 func _draw_lifts() -> void:
-	var it := Engine.get_physics_interpolation_fraction()
+	var it := interp_fraction()
 	var reach := sim.lift_reach()
 	for i in sim.lift_offset.size():
 		var off := lerpf(sim.lift_prev[i], sim.lift_offset[i], it)
@@ -891,7 +899,7 @@ func _draw_doors() -> void:
 
 ## Ящик: дерев'яні дошки з діагональною розпоркою й бурштиновою кромкою, як у платформ.
 func _draw_crates() -> void:
-	var it := Engine.get_physics_interpolation_fraction()
+	var it := interp_fraction()
 	for i in sim.crates.size():
 		var c := sim.crates[i]
 		var pos := Vector2(lerpf(c.prev_x, c.x, it), lerpf(c.prev_y, c.y, it))

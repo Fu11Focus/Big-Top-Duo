@@ -293,6 +293,16 @@ func local_input() -> Dictionary:
 	return player_input(slot) if slot >= 0 else NetProtocol.quantize_input(Sim.EMPTY_INPUT)
 
 
+## Комбінація геймпада, що перемикає налагоджувальний HUD онлайну: обидва стіки натиснуті (L3 + R3) на будь-якому
+## дозволеному геймпаді. Натискання стіків у грі більше ніде не використовується, тож випадково не спрацює.
+func debug_combo_held() -> bool:
+	for d in Input.get_connected_joypads():
+		if _device_allowed("pad%d" % d) and Input.is_joy_button_pressed(d, JOY_BUTTON_LEFT_STICK) \
+				and Input.is_joy_button_pressed(d, JOY_BUTTON_RIGHT_STICK):
+			return true
+	return false
+
+
 ## Онлайн: вібрація геймпада гравця цього ПК.
 func rumble_local(strength: float, seconds: float) -> void:
 	var slot := local_slot()

@@ -14,9 +14,9 @@ extends NetTransport
 ##
 ## Пара — рівно двоє: хост приймає одного гостя, далі нові з'єднання відхиляє.
 
-## Ненадійний канал вводу (INPUT).
+## Ненадійний канал вводу (INPUT) і PING/PONG.
 const CHANNEL_INPUT := 0
-## Надійний канал керування (HELLO, START, ролі, PING, BYE…).
+## Надійний канал керування (HELLO, START, ролі, BYE…). PING/PONG ідуть ненадійним (NetSession: чесний замір RTT).
 const CHANNEL_CONTROL := 1
 ## Скільки власних каналів просимо в ENet (однаково на обох кінцях).
 const CHANNEL_COUNT := 2
@@ -24,6 +24,21 @@ const CHANNEL_COUNT := 2
 const CLOSE_WAIT_MS := 300
 ## Ідентифікатор хоста в ENetMultiplayerPeer (так у Godot завжди).
 const HOST_ID := 1
+## Тротлінг ENet (enet_peer_throttle): ENet сам викидає ненадійні пакети, коли його «throttle» (0..32) нижчий за 32.
+## Заміряно (крок 10): ≈0,75 с після з'єднання ENet на секунду ставить ліміт throttle 1, а з типовими параметрами
+## (інтервал 5 с, прискорення 2, сповільнення 2) потім відновлюється по 2 за замір RTT — ≈8 с викидає до половини
+## пакетів вводу, а сплески RTT на Wi-Fi збивають його знову. Тож: переглядати часто (інтервал, мс), відновлюватися
+## одразу до 32 (прискорення) і ніколи не знижувати через RTT (сповільнення 0). Лишаються втрати в перші ≈2 с після
+## з'єднання (зазвичай ще екран ролей); надлишок кадрів у пакеті їх перекриває.
+const THROTTLE_INTERVAL_MS := 100
+const THROTTLE_ACCELERATION := 32
+const THROTTLE_DECELERATION := 0
+## Тайм-аут ENet (enet_peer_timeout), мс: розрив, якщо напарник не підтверджує пакети довше мінімуму (і RTT-ліміт
+## вичерпано) чи довше максимуму. Більший за NetSession.TIMEOUT_USEC, щоб гра встигла показати «Чекаємо напарника» і
+## сама вирішити про кінець сесії, а не ENet через 5 с.
+const ENET_TIMEOUT_LIMIT := 32
+const ENET_TIMEOUT_MIN_MS := 15000
+const ENET_TIMEOUT_MAX_MS := 30000
 
 var _peer := ENetMultiplayerPeer.new()
 var _is_host := false
@@ -74,6 +89,10 @@ func _on_peer_connected(id: int) -> void:
 	_remote_id = id
 	_connected = true
 	_connecting = false
+	var remote := _peer.get_peer(id)
+	if remote != null:
+		remote.throttle_configure(THROTTLE_INTERVAL_MS, THROTTLE_ACCELERATION, THROTTLE_DECELERATION)
+		remote.set_timeout(ENET_TIMEOUT_LIMIT, ENET_TIMEOUT_MIN_MS, ENET_TIMEOUT_MAX_MS)
 	if _is_host:
 		_peer.refuse_new_connections = true
 	connected.emit()
@@ -119,6 +138,12 @@ func poll() -> Array[PackedByteArray]:
 
 func is_peer_connected() -> bool:
 	return _connected
+
+
+## Шле чергу ENet одразу (enet_host_flush), а не на наступному poll(): пакет вводу не чекає тіку.
+func flush() -> void:
+	if _connected and _peer.host != null:
+		_peer.host.flush()
 
 
 ## Досилає чергу (BYE) і закриває з'єднання. ENet розриває «м'яко» (peer_disconnect_later: спершу всі надійні

@@ -276,7 +276,38 @@ msgstr "{role} — online partner"
 
 #. Online debug line: {rtt} — round trip, ms; {delay} — input delay, frames; {frame} — frame
 msgid "hud.net.debug"
-msgstr "Online · RTT {rtt} ms · delay {delay} fr. · frame {frame}"
+msgstr "Online · RTT {rtt} ms · delay {delay} fr. · frame {frame} · F1 — details"
+
+#. Online detailed HUD (F1): network line — see uk.po for placeholders
+msgid "hud.net.hud.rtt"
+msgstr "RTT {rtt} ms (median {avg}, jitter ±{jitter}) · input delay {delay} fr. ({delay_ms} ms)"
+
+msgid "hud.net.hud.frames"
+msgstr "Frame {frame} · partner ≈{remote} · behind: me {local_adv} (avg {local_avg}), partner {remote_adv} (avg {remote_avg})"
+
+msgid "hud.net.hud.sync"
+msgstr "Time sync: last sleep {sleep} fr. at frame {frame} · {count} total"
+
+msgid "hud.net.hud.sync_none"
+msgstr "Time sync: no sleeps yet"
+
+msgid "hud.net.hud.stalls"
+msgstr "Last {seconds} s: {stalls} stalls ({stall_ms} ms, longest {longest_ms} ms) · {sleeps} sleeps ({sleep_ms} ms)"
+
+msgid "hud.net.hud.packets"
+msgstr "Packets: {received} received, {loss}% lost, {duplicates} duplicates, {rejected} rejected"
+
+msgid "hud.net.hud.hash"
+msgstr "Hash {hash} verified at frame {frame}"
+
+msgid "hud.net.hud.hash_none"
+msgstr "Hash not verified yet"
+
+msgid "hud.net.hud.hint"
+msgstr "F1 or both sticks (L3 + R3) — collapse"
+
+msgid "hud.net.waiting"
+msgstr "Waiting for partner… {seconds} s"
 
 #. Online: the partner paused the game (their menu is open); stays while the pause lasts
 msgid "hud.net.partner_paused"

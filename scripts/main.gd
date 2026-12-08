@@ -22,6 +22,8 @@ const PARTNER_TOAST_TIME := 2.5
 const PARTNER_PAUSE_TOAST_TIME := 1.0e6
 ## Відступ налагоджувального рядка онлайну від верхнього краю, px: посередині між плашками героїв, над тостом.
 const NET_LABEL_TOP := UiTokens.SPACE_6
+## Відступ напису «Чекаємо напарника…» від верхнього краю, px: нижче тосту й індикатора перезапуску.
+const NET_WAIT_TOP := 200.0
 ## Тексти кінця онлайн-сесії (NetSession.End → ключ перекладу); відмова — окремо за причиною.
 const NET_END_KEYS := {
 	NetSession.End.PARTNER_QUIT: "hud.net.end.partner_quit",
@@ -71,6 +73,12 @@ var net_cli: Dictionary
 var session: NetSession
 var role_view: RoleSelectView
 var net_label: Label
+## «Чекаємо напарника…»: гра стоїть через мережу довше за секунду (крок 10).
+var net_wait_label: Label
+## Налагоджувальний HUD онлайну розгорнуто (F1 або L3+R3); згорнутий — один рядок.
+var _net_hud_full := false
+## Комбінацію геймпада для HUD тримали минулого кадру (для фронту натискання).
+var _debug_combo_prev := false
 ## Кнопки екрана ролей минулого кадру (для фронтів натискання).
 var _role_prev := {}
 ## Онлайн-гру зупинено розсинхроном.
@@ -151,7 +159,9 @@ func _start_net() -> void:
 	if INCLUDE_FROZEN_POOLS:
 		pools.append(RoomPool.GRAPH_HARD_PATH)
 	var start_room := clampi(int(net_cli.room), 0, maxi(0, sequence.size() - 1))
-	session = NetSession.new(transport, host, Engine.get_version_info().string, NetProtocol.data_hash(pools), start_room)
+	var delay: int = net_cli.delay if int(net_cli.delay) > 0 else NetSession.AUTO_INPUT_DELAY
+	session = NetSession.new(transport, host, Engine.get_version_info().string, NetProtocol.data_hash(pools), start_room,
+			delay)
 	session.log_enabled = true
 	session.started.connect(_on_net_started)
 	session.ended.connect(_on_net_ended)
@@ -411,6 +421,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not event.is_pressed() or event.is_echo():
 		return
 	match (event as InputEventKey).physical_keycode:
+		KEY_F1: # налагоджувальний HUD онлайну (на геймпаді — обидва стіки, L3 + R3); у локальній грі його немає
+			if _online():
+				_net_hud_full = not _net_hud_full
 		KEY_F2:
 			Settings.cycle_language()
 		KEY_F3: # тимчасово для розробки: наступна кімната послідовності (з пісочницею в кінці)
@@ -443,8 +456,10 @@ func _physics_process(_delta: float) -> void:
 		input.poll()
 	var frame: Variant = frames.next_frame()
 	if frame == null:
-		return # онлайн: кадру напарника ще немає (або розсинхрон) — чекаємо
+		view.hold_interpolation = true
+		return # онлайн: кадру напарника ще немає, вирівнюємо годинник чи розсинхрон — чекаємо
 	var result := flow.step_frame(frame)
+	view.hold_interpolation = not result.stepped
 	frames.on_frame_applied(flow)
 	if result.room_started:
 		_on_room_started()
@@ -557,6 +572,10 @@ func _feedback(events: Array[Dictionary]) -> void:
 func _process(delta: float) -> void:
 	view.active = [_slot_active(0), _slot_active(1)]
 	view.action_labels = _action_labels()
+	var combo := input.debug_combo_held()
+	if combo and not _debug_combo_prev and _online():
+		_net_hud_full = not _net_hud_full
+	_debug_combo_prev = combo
 	_update_net_label()
 	var tracked := _tracked_players()
 	var velocity := Vector2.ZERO
@@ -592,14 +611,54 @@ func _action_labels() -> Array[String]:
 	return InputManager.online_action_labels(session.local_role, input.action_label(slot) if slot >= 0 else "")
 
 
-## Налагоджувальний рядок онлайну: RTT, затримка вводу, кадр сесії (повний HUD — крок 10).
+## Налагоджувальний HUD онлайну (крок 10): згорнутий — рядок RTT, затримка, кадр; розгорнутий (F1 / L3+R3) — ще
+## розкид RTT, кадр напарника, переваги кадрів (своя й напарника, знак GGPO, і середні по вікну FrameSync), остання
+## рекомендація сну, зупинки й сни вирівнювання за останні секунди, пакети, звірений хеш. Тут же напис «Чекаємо
+## напарника…», коли гра стоїть через мережу.
 func _update_net_label() -> void:
-	if not _online():
-		net_label.text = ""
-		return
 	var source := frames as LockstepFrameSource
-	net_label.text = tr("hud.net.debug").format({"rtt": session.rtt_ms, "delay": session.input_delay,
-			"frame": source.last_frame() if source != null else 0})
+	if not _online() or source == null:
+		net_label.text = ""
+		net_wait_label.visible = false
+		return
+	var waiting := source.waiting_for_partner()
+	net_wait_label.visible = waiting
+	if waiting:
+		var silent_s := maxf(source.stall_ticks * Sim.STEP, session.silence_usec() / 1.0e6)
+		net_wait_label.text = tr("hud.net.waiting").format({"seconds": floori(silent_s)})
+	if not _net_hud_full:
+		net_label.text = tr("hud.net.debug").format({"rtt": session.rtt_ms, "delay": session.input_delay,
+				"frame": source.last_frame()})
+		return
+	var lock := source.lock
+	var st := source.stats()
+	var lines: Array[String] = []
+	lines.append(tr("hud.net.hud.rtt").format({"rtt": session.rtt_ms, "avg": roundi(maxf(session.rtt_avg_ms, 0.0)),
+			"jitter": "%.1f" % session.jitter_ms, "delay": session.input_delay,
+			"delay_ms": roundi(session.input_delay * Lockstep.FRAME_MS)}))
+	lines.append(tr("hud.net.hud.frames").format({"frame": source.last_frame(),
+			"remote": lock.remote_frame_estimate(session.rtt_avg_ms),
+			"local_adv": "%+d" % session.local_frame_advantage, "remote_adv": "%+d" % session.remote_frame_advantage,
+			"local_avg": "%+.1f" % source.sync.local_average(), "remote_avg": "%+.1f" % source.sync.remote_average()}))
+	if source.sync.last_recommendation_frame >= 0:
+		lines.append(tr("hud.net.hud.sync").format({"sleep": source.sync.last_recommendation,
+				"frame": source.sync.last_recommendation_frame, "count": source.sync.recommendations}))
+	else:
+		lines.append(tr("hud.net.hud.sync_none"))
+	lines.append(tr("hud.net.hud.stalls").format({"seconds": roundi(int(st.ticks) * Sim.STEP), "stalls": st.stalls,
+			"stall_ms": roundi(int(st.stall_ticks) * Lockstep.FRAME_MS),
+			"longest_ms": roundi(int(st.longest) * Lockstep.FRAME_MS), "sleeps": st.sleeps,
+			"sleep_ms": roundi(int(st.sleep_ticks) * Lockstep.FRAME_MS)}))
+	lines.append(tr("hud.net.hud.packets").format({"received": lock.packets_unique,
+			"loss": "%.1f" % (lock.packet_loss() * 100.0), "duplicates": lock.packets_duplicate,
+			"rejected": lock.packets_rejected}))
+	if lock.last_checked_frame >= 0:
+		lines.append(tr("hud.net.hud.hash").format({"hash": String.num_uint64(lock.last_checked_hash, 16),
+				"frame": lock.last_checked_frame}))
+	else:
+		lines.append(tr("hud.net.hud.hash_none"))
+	lines.append(tr("hud.net.hud.hint"))
+	net_label.text = "\n".join(lines)
 
 
 ## Герої, за якими стежить камера: активні гравці (якщо ніхто не приєднався — обидва).
@@ -680,6 +739,15 @@ func _build_hud() -> void:
 	net_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	net_label.offset_top = NET_LABEL_TOP
 	hud.add_child(net_label)
+
+	net_wait_label = Label.new()
+	net_wait_label.theme_type_variation = &"Toast"
+	net_wait_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	net_wait_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	net_wait_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	net_wait_label.offset_top = NET_WAIT_TOP
+	net_wait_label.visible = false
+	hud.add_child(net_wait_label)
 
 	var menu_layer := CanvasLayer.new()
 	menu_layer.layer = hud.layer + 1

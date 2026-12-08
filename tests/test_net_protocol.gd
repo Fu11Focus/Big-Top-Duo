@@ -121,15 +121,18 @@ func _test_input_packet_roundtrip() -> void:
 		var ack := int(rng.randi()) % NetProtocol.NO_FRAME if rng.randi_range(0, 3) > 0 else NetProtocol.NO_FRAME
 		var hash_frame := rng.randi_range(0, 100000)
 		var h := rng.randi() << 32 | rng.randi() # повний u64, у GDScript — знаковий int64
-		var bytes := NetProtocol.encode_input(from, frames, ack, hash_frame, h)
+		var seq := rng.randi_range(0, 0xffff)
+		var bytes := NetProtocol.encode_input(from, frames, ack, hash_frame, h, seq)
 		var d := NetProtocol.decode(bytes)
 		ok = ok and bytes.size() == NetProtocol.input_packet_size(count) and d.get("type") == NetProtocol.Msg.INPUT \
 				and d.from_frame == from and d.frames == frames and d.ack_frame == ack and d.hash_frame == hash_frame \
-				and d.hash == h and d.version == NetProtocol.PROTOCOL_VERSION
+				and d.hash == h and d.seq == seq and d.version == NetProtocol.PROTOCOL_VERSION
 	_check(ok, "INPUT: кодування → декодування для випадкових пакетів")
 	var one: Array[Dictionary] = [NetProtocol.make_frame({})]
 	var d0 := NetProtocol.decode(NetProtocol.encode_input(7, one))
 	_check(d0.ack_frame == NetProtocol.NO_FRAME and d0.hash_frame == NetProtocol.NO_FRAME, "INPUT: без ack і хешу")
+	_check(NetProtocol.decode(NetProtocol.encode_input(7, one, 0, 0, 0, 0x1_0005)).seq == 5,
+			"INPUT: номер пакета береться за модулем 2^16")
 	_check(NetProtocol.input_packet_size(16) <= 128, "INPUT із 16 кадрами вміщається в 128 байтів")
 
 
@@ -145,8 +148,15 @@ func _test_control_messages() -> void:
 	_check(s.type == P.Msg.START and s.room_index == 300 and s.input_delay == 4 and s.host_role == Sim.LIGHT \
 			and s.guest_role == Sim.HEAVY, "START")
 	_check(P.decode(P.encode_ready()).type == P.Msg.READY, "READY")
-	var ping := P.decode(P.encode_ping(0x1_2345_6789))
+	var ping := P.decode(P.encode_ping(0x1_2345_6789, -3))
 	_check(ping.type == P.Msg.PING and ping.stamp == 0x2345_6789, "PING: мітка за модулем 2^32")
+	_check(ping.frame_advantage == -3 and P.decode(P.encode_ping(5)).frame_advantage == 0,
+			"PING: перевага кадрів int8 зі знаком (за замовчуванням 0)")
+	_check(P.decode(P.encode_ping(1, 500)).frame_advantage == 127
+			and P.decode(P.encode_ping(1, -500)).frame_advantage == -128, "PING: перевага поза int8 обрізається")
+	var short_ping := P.encode_ping(1, 2)
+	short_ping.resize(short_ping.size() - 1)
+	_check(P.decode(short_ping).is_empty(), "PING без байта переваги — зламаний")
 	_check(P.decode(P.encode_pong(99)).stamp == 99 and P.decode(P.encode_pong(99)).type == P.Msg.PONG, "PONG")
 	_check(P.decode(P.encode_bye(P.Bye.DESYNC)).reason == P.Bye.DESYNC, "BYE")
 	# Заголовок: магія "DU", версія, тип
@@ -216,7 +226,7 @@ func _test_role_messages() -> void:
 	_check(P.decode(P.encode_role_denied(5)).is_empty(), "ROLE_DENIED з роллю 5 відкидається")
 	var st := P.encode_role_state(0, true, 1, false)
 	_check(P.decode(st.slice(0, st.size() - 1)).is_empty(), "обрізаний ROLE_STATE відкидається")
-	_check(P.PROTOCOL_VERSION >= 2, "нові повідомлення — нова версія протоколу")
+	_check(P.PROTOCOL_VERSION >= 3, "нові повідомлення й поля — нова версія протоколу")
 
 
 ## Ввід із клавіш і хрестовини (−1, 0, 1) квантування не змінює: прогін Sim з квантуванням і без дає той самий хеш.
