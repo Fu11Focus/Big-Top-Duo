@@ -35,6 +35,7 @@ func _init() -> void:
 	_test_pause()
 	_test_commands()
 	_test_local_source()
+	_test_slots()
 	_test_determinism()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
@@ -155,6 +156,38 @@ func _test_local_source() -> void:
 			and int(cmds[1].cmd) == NetProtocol.Cmd.SELECT_ROOM and int(cmds[1].arg) == 7,
 			"команди йдуть у найближчий кадр у порядку черги")
 	_check((src.next_frame().commands as Array).is_empty(), "наступний кадр уже без них")
+
+
+## Команди з двох слотів (крок 8): порядок за слотом, хто поставив паузу, журнал застосованих команд.
+func _test_slots() -> void:
+	var cmds: Array = [{"slot": 1, "cmd": NetProtocol.Cmd.RESUME, "arg": 0},
+		{"slot": 0, "cmd": NetProtocol.Cmd.PAUSE, "arg": 0}, {"slot": 1, "cmd": NetProtocol.Cmd.RESTART, "arg": 0},
+		{"slot": 0, "cmd": NetProtocol.Cmd.SELECT_ROOM, "arg": 2}]
+	var order := GameFlow.ordered_commands(cmds).map(func(c: Dictionary) -> int: return int(c.cmd))
+	_check(order == [NetProtocol.Cmd.PAUSE, NetProtocol.Cmd.SELECT_ROOM, NetProtocol.Cmd.RESUME, NetProtocol.Cmd.RESTART],
+			"ordered_commands: слот 0, далі слот 1, у слоті — порядок надходження (%s)" % str(order))
+	var f := _flow(1)
+	var r := f.step_frame({"inputs": [Sim.EMPTY_INPUT, Sim.EMPTY_INPUT], "commands": [
+		{"slot": 1, "cmd": NetProtocol.Cmd.PAUSE, "arg": 0}, {"slot": 0, "cmd": NetProtocol.Cmd.PAUSE, "arg": 0}]})
+	_check(f.paused and f.pause_slot == 0, "PAUSE від обох в одному кадрі — пауза за слотом 0")
+	var applied: Array = r.applied
+	_check(applied.size() == 2 and int(applied[0].slot) == 0 and applied[0].changed and int(applied[1].slot) == 1
+			and not applied[1].changed, "applied: обидві PAUSE, змінила стан лише перша")
+	var hash_paused_by_0 := f.state_hash()
+	var g := _flow(1)
+	g.apply_command(NetProtocol.Cmd.PAUSE, 0, 1)
+	_check(g.pause_slot == 1 and g.state_hash() != hash_paused_by_0, "хто поставив паузу — у хеші стану")
+	r = g.apply_command(NetProtocol.Cmd.RESUME, 0, 0)
+	_check(not g.paused and g.pause_slot == -1 and r.applied[0].changed, "продовжити може інший слот")
+	r = g.apply_command(NetProtocol.Cmd.SELECT_ROOM, COUNT + 5, 1)
+	_check(not r.applied[0].changed and not r.room_started, "чужий номер кімнати: applied без змін")
+	# Автоперехід після виконаного номера — не команда гравця, у applied не потрапляє
+	var h := _flow(0)
+	_run_to_complete(h)
+	for i in GameFlow.NEXT_ROOM_FRAMES:
+		h.step_frame(_neutral())
+	r = h.step_frame(_neutral())
+	_check(r.room_started and (r.applied as Array).is_empty(), "автоперехід кімнати — без запису в applied")
 
 
 ## Два GameFlow над справжньою послідовністю (лише ручні кімнати) з тим самим потоком вводу й команд: однаковий стан.

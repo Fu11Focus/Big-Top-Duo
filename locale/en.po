@@ -277,3 +277,19 @@ msgstr "{role} — online partner"
 #. Online debug line: {rtt} — round trip, ms; {delay} — input delay, frames; {frame} — frame
 msgid "hud.net.debug"
 msgstr "Online · RTT {rtt} ms · delay {delay} fr. · frame {frame}"
+
+#. Online: the partner paused the game (their menu is open); stays while the pause lasts
+msgid "hud.net.partner_paused"
+msgstr "Partner paused the game"
+
+#. Online: the partner resumed the game
+msgid "hud.net.partner_resumed"
+msgstr "Partner resumed the game"
+
+#. Online: the partner restarted the room
+msgid "hud.net.partner_restarted"
+msgstr "Partner restarted the room"
+
+#. Online: the partner picked a room in the menu. {number} — room number, {title} — its name
+msgid "hud.net.partner_selected_room"
+msgstr "Partner picked room {number}. {title}"

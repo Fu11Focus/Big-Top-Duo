@@ -16,6 +16,10 @@ const SEED_LABEL_BOTTOM := 16.0
 const ROLE_KEYS: Array[String] = ["hud.role.heavy", "hud.role.light"]
 ## Скільки секунд висить повідомлення про кінець онлайн-сесії (відмова, тайм-аут, вихід напарника).
 const NET_MESSAGE_TIME := 6.0
+## Скільки секунд висять тости про дії напарника онлайн: перезапуск, вибір кімнати, продовження гри.
+const PARTNER_TOAST_TIME := 2.5
+## Тост «Напарник поставив паузу» висить, доки пауза триває (знімає RESUME), — фактично без ліку часу, с.
+const PARTNER_PAUSE_TOAST_TIME := 1.0e6
 ## Відступ налагоджувального рядка онлайну від верхнього краю, px: посередині між плашками героїв, над тостом.
 const NET_LABEL_TOP := UiTokens.SPACE_6
 ## Тексти кінця онлайн-сесії (NetSession.End → ключ перекладу); відмова — окремо за причиною.
@@ -71,6 +75,10 @@ var net_label: Label
 var _role_prev := {}
 ## Онлайн-гру зупинено розсинхроном.
 var _desynced := false
+## Свої команди в дорозі й дії напарника (крок 8 P6): тости й закриття меню, коли гру продовжив напарник.
+var commands := CommandTracker.new()
+## Зараз показано тост «Напарник поставив паузу» (його знімає RESUME).
+var _partner_pause_toast := false
 
 const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
@@ -172,6 +180,7 @@ func _on_net_started() -> void:
 	flow = GameFlow.from_sequence(sequence, session.room_index)
 	menu.close()
 	_menu_blocking = false
+	_reset_command_state()
 	var source := LockstepFrameSource.new(session, _online_input)
 	source.desync.connect(_on_desync)
 	frames = source
@@ -209,10 +218,17 @@ func _on_net_ended(reason: int) -> void:
 		flow.apply_command(NetProtocol.Cmd.RESUME)
 	menu.close()
 	_menu_blocking = false
+	_reset_command_state()
 	role_view.visible = false
 	if key != "":
 		_toast(tr(key), NET_MESSAGE_TIME)
 	_update_hud()
+
+
+## Нова сесія чи повернення в локальну гру: команд у дорозі вже немає.
+func _reset_command_state() -> void:
+	commands.reset(_my_slot())
+	_partner_pause_toast = false
 
 
 ## Кадр екрана ролей: ←/→ (хрестовина, стік, A/D, стрілки) — курсор, A — закріпити, B — скасувати.
@@ -330,7 +346,46 @@ func _on_room_started() -> void:
 
 ## Перезапуск поточної кімнати (утримання Back / R): команда RESTART на найближчій межі кадру.
 func _request_restart() -> void:
-	frames.queue_command(NetProtocol.Cmd.RESTART)
+	_queue_command(NetProtocol.Cmd.RESTART)
+
+
+## Команда сесії з цього ПК: у джерело кадрів (онлайн — у кадр вводу на F + input_delay).
+func _queue_command(cmd: int, arg: int = 0) -> void:
+	commands.on_queued(cmd)
+	frames.queue_command(cmd, arg)
+
+
+## Слот, від імені якого цей ПК дає команди: онлайн — свій герой у Lockstep (відомий уже з START, ще до PLAYING),
+## локально — LocalFrameSource.LOCAL_SLOT.
+func _my_slot() -> int:
+	return session.local_role if session != null else LocalFrameSource.LOCAL_SLOT
+
+
+## Застосовані на кадрі команди (GameFlow, result.applied): дії напарника — тостом; меню закривається, якщо гру
+## продовжив напарник (CommandTracker). Локально всі команди «свої», тостів немає.
+func _on_commands_applied(applied: Array) -> void:
+	for n: Dictionary in commands.on_applied(applied, menu.is_open()):
+		match n.notice:
+			CommandTracker.Notice.OWN_RESUMED:
+				if _partner_pause_toast: # сам продовжив гру, яку поставив на паузу напарник
+					_toast_time = 0.0
+					_partner_pause_toast = false
+			CommandTracker.Notice.PARTNER_PAUSED:
+				_toast(tr("hud.net.partner_paused"), PARTNER_PAUSE_TOAST_TIME)
+				_partner_pause_toast = true
+			CommandTracker.Notice.PARTNER_RESUMED:
+				# Не перекриваємо свіжий тост про вибір кімнати чи перезапуск, що прийшов кадром раніше
+				if menu.is_open() or _partner_pause_toast or _toast_time <= 0.0:
+					_toast(tr("hud.net.partner_resumed"), PARTNER_TOAST_TIME)
+			CommandTracker.Notice.PARTNER_RESTARTED:
+				_toast(tr("hud.net.partner_restarted"), PARTNER_TOAST_TIME)
+			CommandTracker.Notice.PARTNER_SELECTED_ROOM:
+				var room: int = n.room
+				_toast(tr("hud.net.partner_selected_room").format({"number": room + 1, "title": _room_title(room)}),
+						PARTNER_TOAST_TIME)
+	if commands.should_close_menu(menu.is_open(), flow.paused):
+		menu.close()
+		menu_view.show_menu(menu)
 
 
 ## Відгук на перезапуск: вібрація обом і тост поверх назви кімнати.
@@ -348,6 +403,7 @@ func _room_size() -> Vector2:
 func _toast(text: String, seconds: float) -> void:
 	toast_label.text = text
 	_toast_time = seconds
+	_partner_pause_toast = false
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -360,7 +416,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F3: # тимчасово для розробки: наступна кімната послідовності (з пісочницею в кінці)
 			if menu.is_open():
 				return # у меню кімнату вибирають зі списку; F3 під ним не діє
-			frames.queue_command(NetProtocol.Cmd.SELECT_ROOM, (flow.room_index + 1) % (flow.sandbox_index() + 1))
+			_queue_command(NetProtocol.Cmd.SELECT_ROOM, (flow.room_index + 1) % (flow.sandbox_index() + 1))
 
 
 func _on_language_changed() -> void:
@@ -394,6 +450,7 @@ func _physics_process(_delta: float) -> void:
 		_on_room_started()
 		if result.restarted:
 			_on_restarted()
+	_on_commands_applied(result.applied)
 	if result.stepped:
 		view.on_events(sim.events)
 		_feedback(sim.events)
@@ -637,18 +694,25 @@ func _build_hud() -> void:
 ## Кадр меню паузи (60 Гц, до вводу гравців). true — гра цього кадру стоїть: меню відкрите або після закриття
 ## ще тримають якусь його кнопку (RoomMenu.blocks_game). Меню — локальний UI; його рішення стають командами сесії:
 ## гра стала — PAUSE, знову йде — RESUME, вибір кімнати — SELECT_ROOM. GameFlow на паузі просто не крокує Sim.
+## Онлайн меню відкрите лише в того, хто його відкрив; напарник бачить тост, може відкрити своє меню й продовжити.
+## Коли гру продовжив напарник, меню закривається само (_on_commands_applied) без своєї RESUME.
 func _update_menu() -> bool:
 	var action := menu.update(input.menu_buttons(), mini(flow.room_index, sequence.size() - 1), sequence.size())
 	match action.type:
 		"opened":
 			_update_menu_texts()
+			commands.on_menu_opened()
 		"select":
-			frames.queue_command(NetProtocol.Cmd.SELECT_ROOM, int(action.room))
+			_queue_command(NetProtocol.Cmd.SELECT_ROOM, int(action.room))
 	menu_view.show_menu(menu)
 	var blocking := menu.blocks_game()
-	if blocking != _menu_blocking:
-		frames.queue_command(NetProtocol.Cmd.PAUSE if blocking else NetProtocol.Cmd.RESUME)
-		_menu_blocking = blocking
+	# PAUSE і на відкритті меню, поки гра ще стоїть після попереднього закриття (кнопки ще тримають)
+	if blocking and (not _menu_blocking or action.type == "opened"):
+		_queue_command(NetProtocol.Cmd.PAUSE)
+	elif not blocking and _menu_blocking:
+		if commands.take_resume():
+			_queue_command(NetProtocol.Cmd.RESUME)
+	_menu_blocking = blocking
 	return blocking
 
 
