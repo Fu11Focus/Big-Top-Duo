@@ -19,7 +19,8 @@ extends FrameSource
 ## кадр вводу пара (своя, напарника) іде в sync. Коли sync рекомендує сон на N кадрів, N тіків поспіль не ступаємо
 ## (як GGPO-застосунок спить N кадрів на GGPO_EVENTCODE_TIMESYNC); рендер живе, інтерполяцію тримає
 ## WorldView.hold_interpolation. Це лише КОЛИ, а не ЩО: ввід і команди кадру ті самі, детермінізм цілий. Тіки без кадру
-## (stall) і сну (sleep) пишемо в історію на STATS_WINDOW_TICKS для налагоджувального HUD.
+## (stall) і сну (sleep) пишемо в історію на STATS_WINDOW_TICKS для налагоджувального HUD. Зупинки йдуть і в sync
+## (note_stall): після довгої (мережевий сплеск) він деякий час сну не рекомендує.
 
 ## Розсинхрон виявлено на кадрі frame.
 signal desync(frame: int)
@@ -100,6 +101,7 @@ func next_frame() -> Variant:
 	if not lock.can_advance():
 		stall_ticks += 1
 		total_stalls += 1
+		sync.note_stall(lock.current_frame, stall_ticks)
 		_record(Tick.STALL)
 		return null
 	stall_ticks = 0

@@ -16,6 +16,17 @@ const TICK_USEC := 16667
 const SYNC_FRAMES := 2400
 ## Годинник гостя швидший на 3% (його тік коротший).
 const FAST_TICK_USEC := 16167
+## Годинник гостя швидший на 2% (сценарій реле).
+const RELAY_FAST_TICK_USEC := 16340
+## Реле поверх TCP (як Tailscale DERP у плейтесті 2026-12-09): 85 ± 30 мс в один бік, затримка вводу 9 кадрів (її
+## обрала автозатримка в плейтесті), сплески 200–400 мс раз на 1–3 с у кожен бік.
+const RELAY_LATENCY_MS := 85.0
+const RELAY_JITTER_MS := 30.0
+const RELAY_DELAY := 9
+const RELAY_GAP_MIN_MS := 1000.0
+const RELAY_GAP_MAX_MS := 3000.0
+const RELAY_SPIKE_MIN_MS := 200.0
+const RELAY_SPIKE_MAX_MS := 400.0
 
 var failures := 0
 
@@ -46,6 +57,8 @@ func _init() -> void:
 	_test_choose_delay()
 	_test_auto_delay_session()
 	_test_clock_skew()
+	_test_relay_transport()
+	_test_relay_spikes()
 	_test_partner_silence()
 	_test_packet_stats()
 	_test_loss_bursts()
@@ -123,6 +136,26 @@ func _test_frame_sync_unit() -> void:
 		if late.poll(frame) > 0 and first < 0:
 			first = frame
 	_check(first == 50, "без рекомендацій інтервал не тримає: сон на першому ж кадрі з перевагою (%d)" % first)
+	# Тиша після довгої зупинки: короткі зупинки (годинник) не заважають, довга (сплеск мережі) — QUIET кадрів без сну
+	var q := _filled_sync(-3, 3)
+	for t in FrameSync.LONG_STALL_TICKS - 1:
+		q.note_stall(10, t + 1)
+	_check(not q.is_quiet(10) and q.poll(10) > 0, "зупинка коротша за %d тіків — сон як завжди" % FrameSync.LONG_STALL_TICKS)
+	var q2 := _filled_sync(-3, 3)
+	for t in FrameSync.LONG_STALL_TICKS:
+		q2.note_stall(10, t + 1)
+	var resumed := -1
+	for frame in range(10, 10 + FrameSync.QUIET_AFTER_STALL_FRAMES + 5):
+		if q2.poll(frame) > 0 and resumed < 0:
+			resumed = frame
+	_check(resumed == 10 + FrameSync.QUIET_AFTER_STALL_FRAMES + 1,
+			"після зупинки на %d тіків сон не раніше ніж через %d кадрів (перший на кадрі %d)"
+			% [FrameSync.LONG_STALL_TICKS, FrameSync.QUIET_AFTER_STALL_FRAMES, resumed])
+	var q3 := _filled_sync(-3, 3)
+	q3.long_stall_ticks = 0
+	for t in 30:
+		q3.note_stall(10, t + 1)
+	_check(q3.poll(11) > 0, "з long_stall_ticks = 0 тиші немає (поведінка до виправлення)")
 
 
 ## FrameSync, вікно якого заповнене однаковими перевагами local і remote.
@@ -244,6 +277,77 @@ func _test_clock_skew() -> void:
 			"рівні годинники, 30 ± 15 мс: хибних снів немає (%d / %d)" % [calm.host_sleeps, calm.guest_sleeps])
 
 
+## LoopbackTransport у режимі реле поверх TCP: усе доходить, строго по порядку; під час сплеску пакети чекають і
+## приходять пачкою (проміжок між прибуттями ≥ 200 мс, після нього кілька пакетів в один момент).
+func _test_relay_transport() -> void:
+	var ends := LoopbackTransport.create_pair(SEED, RELAY_LATENCY_MS, RELAY_JITTER_MS)
+	var link := ends[0].link()
+	link.set_relay(RELAY_GAP_MIN_MS, RELAY_GAP_MAX_MS, RELAY_SPIKE_MIN_MS, RELAY_SPIKE_MAX_MS)
+	var got: Array[int] = []
+	var at: Array[int] = []
+	var sent := 600
+	for i in sent + 60:
+		if i < sent:
+			var b := PackedByteArray()
+			b.resize(2)
+			b.encode_u16(0, i)
+			ends[0].send(b, i % 7 == 0)
+		link.advance_usec(TICK_USEC)
+		for bytes in ends[1].poll():
+			got.append(bytes.decode_u16(0))
+			at.append(link.now_usec)
+	var ordered := got.size() == sent
+	for i in got.size():
+		ordered = ordered and got[i] == i
+	var max_gap := 0
+	var max_batch := 0
+	var batch := 0
+	for i in range(1, at.size()):
+		max_gap = maxi(max_gap, at[i] - at[i - 1])
+		batch = batch + 1 if at[i] == at[i - 1] else 1
+		max_batch = maxi(max_batch, batch)
+	print("  реле: доставлено %d з %d, найбільший проміжок %d мс, найбільша пачка %d пакетів, сплесків %d"
+			% [got.size(), sent, max_gap / 1000, max_batch, link.spikes])
+	_check(ordered, "реле: усі пакети дійшли, строго в порядку відправки (надійні й ненадійні разом)")
+	_check(max_gap >= int(RELAY_SPIKE_MIN_MS * 1000.0) - TICK_USEC and max_batch >= 10,
+			"реле: сплеск — пауза ≥ %d мс, потім пачка (%d мс, %d пакетів)" % [int(RELAY_SPIKE_MIN_MS), max_gap / 1000,
+			max_batch])
+
+
+## Плейтест через реле Tailscale (2026-12-09): мережа поверх TCP із head-of-line-сплесками. Сплески зупиняють обидва
+## ПК (це lockstep без rollback, вирівнювання тут не допоможе), а вікна переваг FrameSync після них забиті шумом: без
+## тиші після довгої зупинки обидва ПК по черзі «спали» навіть за рівних годинників — хибні сни, що лише додавали
+## завмирань. З тишею снів майже немає, а заморожений час не більший, ніж без вирівнювання взагалі.
+func _test_relay_spikes() -> void:
+	for gp: int in [TICK_USEC, RELAY_FAST_TICK_USEC]:
+		var title := "реле, рівні годинники" if gp == TICK_USEC else "реле, гість +2%"
+		var runs: Array[Dictionary] = []
+		for mode in 3:
+			runs.append(_run_sync(mode > 0, gp, RELAY_LATENCY_MS, RELAY_JITTER_MS, 0, false, 0.0, RELAY_DELAY, true,
+					mode == 1))
+		var off := runs[0]
+		var legacy := runs[1]
+		var on := runs[2]
+		for r: Dictionary in runs:
+			_print_run(title, r)
+			_check(r.same and r.frames_ok, "%s, %s: хеші однакові, кадри зіграно" % [title, _mode(r)])
+		_check(int(on.spikes) > 20, "%s: сплесків мережі досить (%d)" % [title, on.spikes])
+		var legacy_sleeps := int(legacy.host_sleeps) + int(legacy.guest_sleeps)
+		var on_sleeps := int(on.host_sleeps) + int(on.guest_sleeps)
+		# Тривалість гри однакова (SYNC_FRAMES кадрів), тож порівнюємо абсолютні числа
+		_check(on_sleeps * 4 <= legacy_sleeps,
+				"%s: снів щонайменше вчетверо менше, ніж без тиші після зупинки (%d проти %d)" % [title, on_sleeps,
+				legacy_sleeps])
+		_check(on_sleeps <= 6, "%s: не більше 6 снів за %d кадрів (%d)" % [title, SYNC_FRAMES, on_sleeps])
+		_check(int(on.frozen) <= int(off.frozen) + 20,
+				"%s: заморожено не більше, ніж без вирівнювання (+20 тіків допуску): %d проти %d" % [title, on.frozen,
+				off.frozen])
+		if gp == TICK_USEC:
+			_check(int(legacy.frozen) > int(off.frozen),
+					"%s: без тиші вирівнювання додавало завмирань (%d проти %d) — сценарій ловить хибні сни"
+					% [title, legacy.frozen, off.frozen])
+
+
 func _print_run(title: String, r: Dictionary) -> void:
 	print("  %s, %s: зупинок хоста %d (%d тіків), гостя %d (%d тіків); снів хоста %d (%d тіків), гостя %d (%d тіків); "
 			% [title, _mode(r), r.host_runs, r.host_stall_ticks, r.guest_runs, r.guest_stall_ticks, r.host_sleeps,
@@ -254,19 +358,30 @@ func _print_run(title: String, r: Dictionary) -> void:
 func _mode(r: Dictionary) -> String:
 	if not r.align:
 		return "без вирівнювання"
+	if r.legacy:
+		return "вирівнювання без тиші після зупинки"
 	return "GGPO як в оригіналі" if r.original else "з вирівнюванням"
 
 
 ## Гра двох ПК до SYNC_FRAMES кадрів. original — параметри FrameSync як в оригінальному GGPO (поріг 3, інтервал 240).
 ## loss — частка загублених пакетів ненадійного каналу.
+## delay — затримка вводу; relay — мережа «реле поверх TCP» (LoopbackTransport.Link.set_relay: по порядку, без втрат,
+## сплески RELAY_SPIKE_MIN_MS..MAX раз на RELAY_GAP_MIN_MS..MAX у кожен бік); legacy — FrameSync без тиші після довгої
+## зупинки (як до fix/time-sync-jitter).
 func _run_sync(align: bool, guest_period: int = FAST_TICK_USEC, latency_ms: float = 25.0, jitter_ms: float = 10.0,
-		guest_late_usec: int = 0, original: bool = false, loss: float = 0.05) -> Dictionary:
-	var p := _pair(latency_ms, jitter_ms, loss, 4)
+		guest_late_usec: int = 0, original: bool = false, loss: float = 0.05, delay: int = 4, relay: bool = false,
+		legacy: bool = false) -> Dictionary:
+	var p := _pair(latency_ms, jitter_ms, loss, delay)
+	if relay:
+		(p[2] as LoopbackTransport.Link).set_relay(RELAY_GAP_MIN_MS, RELAY_GAP_MAX_MS, RELAY_SPIKE_MIN_MS,
+				RELAY_SPIKE_MAX_MS)
 	var peers := _make_peers(p)
 	peers[1].period = guest_period
 	for peer in peers:
 		peer.session.started.connect(func() -> void:
 			peer.source.align_enabled = align
+			if legacy:
+				peer.source.sync.long_stall_ticks = 0
 			if original:
 				peer.source.sync.min_frame_advantage = 3
 				peer.source.sync.recommendation_interval = 240)
@@ -280,7 +395,8 @@ func _run_sync(align: bool, guest_period: int = FAST_TICK_USEC, latency_ms: floa
 	for f: int in peers[0].hashes:
 		if peers[1].hashes.has(f) and peers[1].hashes[f] != peers[0].hashes[f]:
 			same = false
-	var out := {"align": align, "original": original,
+	var link: LoopbackTransport.Link = p[2]
+	var out := {"align": align, "original": original, "legacy": legacy, "spikes": link.spikes,
 			"same": same and not peers[0].source.desynced and not peers[1].source.desynced,
 			"frames_ok": peers[0].hashes.size() >= SYNC_FRAMES and peers[1].hashes.size() >= SYNC_FRAMES}
 	for i in 2:
@@ -291,6 +407,9 @@ func _run_sync(align: bool, guest_period: int = FAST_TICK_USEC, latency_ms: floa
 		out[who + "sleeps"] = peer.source.sync.recommendations
 		out[who + "sleep_ticks"] = peer.source.total_sleep_ticks
 		out[who + "est_avg"] = peer.late_est_sum / maxf(peer.late_samples, 1.0)
+	# «Заморожений» час обох ПК: тіки зупинок і снів разом
+	out["frozen"] = int(out.host_stall_ticks) + int(out.guest_stall_ticks) + int(out.host_sleep_ticks) \
+			+ int(out.guest_sleep_ticks)
 	_release(peers)
 	return out
 

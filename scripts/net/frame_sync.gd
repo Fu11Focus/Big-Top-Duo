@@ -26,6 +26,14 @@ extends RefCounted
 ## Адаптація під lockstep (у GGPO — rollback): MIN_FRAME_ADVANTAGE 2 замість 3 і RECOMMENDATION_INTERVAL 60 замість 240,
 ## пояснення — біля констант. Усе інше — як у GGPO.
 ##
+## Тиша після довгої зупинки (нашого немає в GGPO; fix/time-sync-jitter, плейтест через реле Tailscale 2026-12-09):
+## зупинка від LONG_STALL_TICKS тіків — це мережевий сплеск (реле поверх TCP, head-of-line), а не різниця годинників.
+## Вона сама вже синхронізує ПК (обидва чекають), а вікна переваг після неї забиті шумом: свої заміри з моменту, коли
+## пакети напарника перестали приходити, і застарілі звіти напарника з його сплеску. GGPO оцінку не фільтрує (і GGRS
+## теж: останній RTT, середнє по вікну 30), бо в rollback хибна рекомендація майже нічого не коштує, а в lockstep кожен
+## сон — це завмирання. Тож QUIET_AFTER_STALL_FRAMES кадрів після довгої зупинки сну не рекомендуємо (note_stall).
+## Різницю годинників це не зачіпає: від неї зупинки по 1–2 тіки.
+##
 ## Детермінізм: FrameSync впливає лише на те, КОЛИ ПК ступає кадр, а не на те, що в ньому.
 
 ## Скільки останніх кадрів усереднюємо переваги (GGPO FRAME_WINDOW_SIZE = 40, timesync.h:14): ≈0,67 с гри, згладжує
@@ -50,10 +58,21 @@ const MAX_FRAME_ADVANTAGE := 9
 ## Інваріант GGPO зберігається: інтервал більший за вікно (40), тож кожна рекомендація бачить наслідки попереднього сну.
 const RECOMMENDATION_INTERVAL := 60
 
+## Зупинка від стількох тіків поспіль (100 мс) — мережевий сплеск, а не годинник: швидший годинник упирається в межу
+## lockstep по одному кадру (зупинки 1–2 тіки), загублений пакет перекриває наступний (кадри в пакеті повторюються).
+const LONG_STALL_TICKS := 6
+## Скільки кадрів після довгої зупинки не рекомендуємо сон (2 с): вікно FRAME_WINDOW_SIZE (40) має заповнитись свіжими
+## замірами, а звіт напарника — прийти вже після його сплеску (PING раз на 15 кадрів + доставка зі сплеском до ≈0,5 с),
+## разом ≈ 85–100 кадрів, з запасом. Коротша тиша (100) пропускала хибні сни на реле (tests/test_net_sync.gd).
+const QUIET_AFTER_STALL_FRAMES := 120
+
 ## Параметри алгоритму (за замовчуванням — константи вище; тест підміняє їх, щоб порівняти з оригінальними GGPO).
 var min_frame_advantage := MIN_FRAME_ADVANTAGE
 var max_frame_advantage := MAX_FRAME_ADVANTAGE
 var recommendation_interval := RECOMMENDATION_INTERVAL
+## 0 — тиша після довгої зупинки вимкнена (тест порівнює з поведінкою до виправлення).
+var long_stall_ticks := LONG_STALL_TICKS
+var quiet_after_stall_frames := QUIET_AFTER_STALL_FRAMES
 
 ## Остання ненульова рекомендація сну (кадрів) і кадр, на якому її дано (−1 — ще не було); для HUD.
 var last_recommendation := 0
@@ -67,6 +86,8 @@ var _local := PackedInt32Array()
 var _remote := PackedInt32Array()
 ## Наступна рекомендація — лише коли current_frame більший за це (GGPO _next_recommended_sleep).
 var _next_recommended_sleep := 0
+## Кадр, на якому була остання довга зупинка (нема — далеко в минулому).
+var _last_long_stall_frame := -(1 << 30)
 
 
 func _init() -> void:
@@ -108,10 +129,25 @@ func recommend_frame_wait_duration() -> int:
 	return mini(sleep_frames, max_frame_advantage)
 
 
+## Тік без кадру (зупинка: немає вводу напарника) на кадрі current_frame, stall_ticks — скільки тіків поспіль. Довга
+## зупинка вмикає тишу на quiet_after_stall_frames кадрів.
+func note_stall(current_frame: int, stall_ticks: int) -> void:
+	if long_stall_ticks > 0 and stall_ticks >= long_stall_ticks:
+		_last_long_stall_frame = current_frame
+
+
+## Чи діє зараз тиша після довгої зупинки (для HUD і тестів).
+func is_quiet(current_frame: int) -> bool:
+	return long_stall_ticks > 0 and current_frame - _last_long_stall_frame <= quiet_after_stall_frames
+
+
 ## Опитування раз на тік із поточним кадром сесії (GGPO Peer2PeerBackend::DoPoll). Повертає, скільки кадрів поспати
 ## (0 — не треба або ще не час).
 func poll(current_frame: int) -> int:
 	if current_frame <= _next_recommended_sleep:
+		return 0
+	# Після мережевого сплеску вікна переваг брешуть, а зупинка вже синхронізувала ПК
+	if is_quiet(current_frame):
 		return 0
 	var sleep_frames := recommend_frame_wait_duration()
 	if sleep_frames <= 0:
