@@ -232,6 +232,26 @@ class Crate extends Body:
 		return [x, y, vx, vy, on_ground, standing_on, on_crate, air_top_y, launched, moved_x,
 				prev_x, prev_y, pull_n, pull_k, pull_x0, pull_dx]
 
+	## Відновлює стан зі знімка to_array() (P7, rollback): точне дзеркало порядку й типів. home і розмір не чіпає.
+	func from_array(a: Array) -> void:
+		assert(a.size() == 16, "Crate.from_array: size differs from to_array()")
+		x = a[0]
+		y = a[1]
+		vx = a[2]
+		vy = a[3]
+		on_ground = a[4]
+		standing_on = a[5]
+		on_crate = a[6]
+		air_top_y = a[7]
+		launched = a[8]
+		moved_x = a[9]
+		prev_x = a[10]
+		prev_y = a[11]
+		pull_n = a[12]
+		pull_k = a[13]
+		pull_x0 = a[14]
+		pull_dx = a[15]
+
 
 class Player extends Body:
 	var id := 0
@@ -308,6 +328,70 @@ class Player extends Body:
 				# важке приземлення); решта — проміжні прапорці кроку й позиція для інтерполяції рендеру
 				air_top_y, prev_x, prev_y, firm, wants_bump, wants_action, released_action,
 				wants_ability, whip_fire]
+
+	## Відновлює стан зі знімка to_array() (P7, rollback): точне дзеркало порядку й типів. id, body, w, h не чіпає.
+	func from_array(a: Array) -> void:
+		x = a[0]
+		y = a[1]
+		vx = a[2]
+		vy = a[3]
+		on_ground = a[4]
+		standing_on = a[5]
+		coyote = a[6]
+		buffer = a[7]
+		prev_jump = a[8]
+		facing = a[9]
+		launched = a[10]
+		bump_cd = a[11]
+		prev_bump = a[12]
+		prev_action = a[13]
+		aiming = a[14]
+		aim = a[15]
+		held_by = a[16]
+		seesaw_flight = a[17]
+		seesaw_jump_from = a[18]
+		seesaw_jump_tick = a[19]
+		seesaw_launch_tick = a[20]
+		seesaw_launch_y = a[21]
+		seesaw_timed_rise = a[22]
+		seesaw_memory = a[23]
+		seesaw_chain = a[24]
+		seesaw_bonus_ready = a[25]
+		seesaw_launch_from = a[26]
+		prev_ability = a[27]
+		whip_cd = a[28]
+		whip_aiming = a[29]
+		whip_aim = a[30]
+		whip_hold = a[31]
+		whip_hang_left = a[32]
+		whip_hanging = a[33]
+		whip_hang_vy = a[34]
+		moved_x = a[35]
+		pull_n = a[36]
+		pull_k = a[37]
+		pull_x0 = a[38]
+		pull_dx = a[39]
+		prev_dash = a[40]
+		dash_ready = a[41]
+		dash_left = a[42]
+		dash_dir = a[43]
+		dash_fall = a[44]
+		on_crate = a[45]
+		ring_pull = a[46]
+		grip_rope = a[47]
+		on_rope = a[48]
+		lift_stand = a[49]
+		lift_air = a[50]
+		air_top_y = a[51]
+		prev_x = a[52]
+		prev_y = a[53]
+		firm = a[54]
+		wants_bump = a[55]
+		wants_action = a[56]
+		released_action = a[57]
+		wants_ability = a[58]
+		whip_fire = a[59]
+		assert(a.size() == 60, "Player.from_array: size differs from to_array()")
 
 
 var level: LevelData
@@ -427,6 +511,46 @@ const SNAP_GROUPS: Array[String] = ["tick", "players", "crates", "world", "tiles
 func snapshot() -> Array:
 	return [tick, players.map(func(p: Player) -> Array: return p.to_array()),
 			crates.map(func(c: Crate) -> Array: return c.to_array()), world_state(), level.tiles.duplicate()]
+
+
+## Відновлює стан зі знімка snapshot() того самого рівня (P7, rollback-неткод): після restore кроки дають ті самі
+## кадри, що й від моменту знімка. Знімок лишається незалежним від стану: усе копіюється (assign — поелементно
+## в наявні типізовані масиви, тайли — duplicate), тож подальші кроки не змінюють знімок і навпаки.
+## Сталі поля (рівень, крім тайлів; id, тіла й розміри героїв; home ящиків) не відновлюються — вони однакові.
+## Події кроку (events) — вихід, а не стан: очищаються.
+func restore(snap: Array) -> void:
+	tick = snap[SNAP_TICK]
+	var ps: Array = snap[SNAP_PLAYERS]
+	assert(ps.size() == players.size(), "Sim.restore: snapshot of another level (player count)")
+	for i in players.size():
+		players[i].from_array(ps[i])
+	var cs: Array = snap[SNAP_CRATES]
+	assert(cs.size() == crates.size(), "Sim.restore: snapshot of another level (crate count)")
+	for i in crates.size():
+		crates[i].from_array(cs[i])
+	var wd: Array = snap[SNAP_WORLD]
+	assert(wd.size() == 18, "Sim.restore: world_state() layout changed, update restore()")
+	# Порядок — як у world_state()
+	star_taken.assign(wd[0])
+	completed = wd[1]
+	seesaw_down.assign(wd[2])
+	plate_down.assign(wd[3])
+	plate_latched.assign(wd[4])
+	door_open.assign(wd[5])
+	fragile_broken.assign(wd[6])
+	fragile_cracked.assign(wd[7])
+	fragile_load.assign(wd[8])
+	lift_offset.assign(wd[9])
+	lift_move.assign(wd[10])
+	lift_load.assign(wd[11])
+	lift_prev.assign(wd[12])
+	rope_tension.assign(wd[13])
+	rope_taut.assign(wd[14])
+	seesaw_window.assign(wd[15])
+	seesaw_cue.assign(wd[16])
+	seesaw_cue_edge.assign(wd[17])
+	level.tiles = (snap[SNAP_TILES] as PackedByteArray).duplicate()
+	events.clear()
 
 
 ## Стан об'єктів світу й кімнати (група «world» знімка). Тайли дверей і полиць — у level.tiles.

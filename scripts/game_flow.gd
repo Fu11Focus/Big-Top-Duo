@@ -155,6 +155,28 @@ func state_hash() -> int:
 	return ctx.finish().decode_s64(0)
 
 
+## Повний стан сесії для відкату (P7, rollback): [room_index, paused, pause_slot, next_room_in, знімок Sim].
+## Копія: подальші кадри її не змінюють.
+func save_state() -> Array:
+	return [room_index, paused, pause_slot, next_room_in, sim.snapshot()]
+
+
+## Повертає сесію до стану save_state(). Якщо з того часу змінилась кімната — Sim будується заново тим самим
+## шляхом, що й під час зміни кімнати (_start_room), а потім відновлюється зі знімка. Перезапуск тієї самої
+## кімнати новий Sim не потребує: рівень той самий, а весь змінний стан (зокрема тайли) — у знімку.
+## Повертає true, якщо об'єкт sim замінено новим (кімната перебудована): хто тримає посилання на sim, має його перечитати.
+func load_state(state: Array) -> bool:
+	var index: int = state[0]
+	var rebuilt := index != room_index
+	if rebuilt:
+		_start_room(index)
+	paused = state[1]
+	pause_slot = state[2]
+	next_room_in = state[3]
+	sim.restore(state[4])
+	return rebuilt
+
+
 func _start_room(index: int) -> void:
 	room_index = index
 	sim = Sim.new(level_loader.call(index))
