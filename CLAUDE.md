@@ -11,6 +11,7 @@
 - Запустити гру: `godot --path .`
 - Редактор: `godot -e --path .`
 - Перезібрати тему інтерфейсу після зміни токенів: `godot --headless --path . --script res://tools/build_theme.gd`
+- Порівняти дампи розсинхрону двох ПК (`user://desync/*.json`): `godot --headless --path . --script res://tools/desync_diff.gd -- <дамп A> <дамп B>`
 - Перереєструвати класи після додавання нового `class_name`: `godot --headless --path . --import`
 
 ## Архітектура (деталі: `docs/architecture.md`)
@@ -25,6 +26,7 @@
 - `scripts/gen/` (`ReachTable`, `PuzzleCore`, `PuzzleMech`, `PuzzleLift`, `PuzzleRelax`, `PuzzleModel`, `PuzzleSolver`, `PuzzleMetrics`, `GenAtoms` у `atoms.gd`, `RoomGenerator` у `room_generator.gd`): абстрактна модель кімнати на механіках v2, розв'язувач, метрика, атоми й композитор кімнат для генератора P5 (офлайн, пул кімнат, ADR-0011); працює на `Rooms.LIST`, гри він не стосується. Тести: `tests/test_puzzle_solver.gd`, `test_solver_lift.gd`, `solver_fixtures.gd`, `test_gen_atoms.gd`, `test_generator.gd`, `sim_drive.gd`. Не викликається з `Sim` (`docs/design/generator-p5.md`).
 - `scripts/gen/graph_generator.gd` (`GraphGenerator`): генератор «граф спершу» (ADR-0012); після ADR-0013 дає лише середній рівень (пул G), складні кімнати ручні. `scripts/room_pool.gd` (`RoomPool`): пул кімнат у грі з `data/room_pool_graph.json` і `data/room_pool_graph_hard.json` (пул H); збірка `tools/build_graph_pool.gd`; виконавець в Sim `tests/pool_sim.gd`.
 - `scripts/room_sequence.gd` (`RoomSequence`): порядок кімнат у грі (навчальні → середні → складні, ADR-0013). `scripts/room_menu.gd` (`RoomMenu`, логіка) і `room_menu_view.gd` (`RoomMenuView`, малювання): пауза й вибір кімнати (Start / P).
+- `scripts/net/` (онлайн, P6–P7): `Lockstep` і `RollbackNet` (rollback, режим за замовчуванням), `RollbackSession` (кільце знімків, передбачення, відкат), `RollbackFrameSource`/`LockstepFrameSource`/`LocalFrameSource` (джерела кадрів для `main.gd`), `FramePresenter` (ефекти при повторі), `DesyncDump`/`DesyncDumpFile` (дамп розсинхрону в `user://desync/`, P7 крок 9), `PacketSeq`, `FrameSync`, `NetSession`, транспорти (ENet, Loopback, Lag). `scripts/correction_smoother.gd` (`CorrectionSmoother`): згладжування після відкату, лише рендер. Інструменти: `tools/bench_rollback.gd`, `tools/net_lab.gd`, `tools/desync_diff.gd`, `tests/rollback_lab.gd`. Деталі: `docs/architecture.md`, `docs/design/online-p7.md`.
 - `scripts/ui_tokens.gd` (`UiTokens`): токени дизайн-системи; з них `tools/build_theme.gd` збирає `assets/theme/duo_theme.tres` (руками не правити).
 - `scripts/settings.gd` (автозавантаження `Settings`): збережені налаштування, зараз мова.
 - `locale/*.po`: переклади (ключ → текст).
