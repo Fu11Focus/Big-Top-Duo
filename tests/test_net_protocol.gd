@@ -149,8 +149,8 @@ func _test_control_messages() -> void:
 			and s.guest_role == Sim.HEAVY and s.max_prediction == 0, "START (lockstep: max_prediction 0 за замовчуванням)")
 	var rs := P.decode(P.encode_start(7, 2, Sim.HEAVY, Sim.LIGHT, 8))
 	_check(rs.type == P.Msg.START and rs.input_delay == 2 and rs.max_prediction == 8, "START v4: ліміт передбачення")
-	_check(P.PROTOCOL_VERSION == 4, "версія протоколу 4 (START з max_prediction)")
-	# START v3 (без байта max_prediction, з версією 3 у заголовку) клієнт v4 не приймає
+	_check(P.PROTOCOL_VERSION == 5, "версія протоколу 5 (START з max_prediction; BYE з кадром і хешем)")
+	# START v3 (без байта max_prediction, з версією 3 у заголовку) клієнт v5 не приймає
 	var v3 := P.encode_start(1, 4, 0, 1)
 	v3.resize(v3.size() - 1)
 	v3[2] = 3
@@ -170,7 +170,16 @@ func _test_control_messages() -> void:
 	short_ping.resize(short_ping.size() - 1)
 	_check(P.decode(short_ping).is_empty(), "PING без байта переваги — зламаний")
 	_check(P.decode(P.encode_pong(99)).stamp == 99 and P.decode(P.encode_pong(99)).type == P.Msg.PONG, "PONG")
-	_check(P.decode(P.encode_bye(P.Bye.DESYNC)).reason == P.Bye.DESYNC, "BYE")
+	var bye := P.decode(P.encode_bye(P.Bye.DESYNC))
+	_check(bye.reason == P.Bye.DESYNC and bye.frame == P.NO_FRAME and bye.hash == 0, "BYE без кадру й хешу")
+	bye = P.decode(P.encode_bye(P.Bye.DESYNC, 123456, -0x1234_5678_9abc_def0))
+	_check(bye.reason == P.Bye.DESYNC and bye.frame == 123456 and bye.hash == -0x1234_5678_9abc_def0,
+			"BYE(DESYNC): кадр розбіжності u32 і хеш s64 (v5)")
+	_check(P.decode(P.encode_bye(P.Bye.QUIT, -1, 7)).frame == P.NO_FRAME, "BYE: від'ємний кадр — NO_FRAME")
+	var short_bye := P.encode_bye(P.Bye.DESYNC, 5, 6)
+	short_bye.resize(short_bye.size() - 1)
+	_check(P.decode(short_bye).is_empty() and P.decode(PackedByteArray([0x44, 0x55, P.PROTOCOL_VERSION, P.Msg.BYE,
+			P.Bye.DESYNC])).is_empty(), "BYE без кадру й хешу (формат v4) — зламаний")
 	# Заголовок: магія "DU", версія, тип
 	_check(P.encode_ready() == PackedByteArray([0x44, 0x55, P.PROTOCOL_VERSION, P.Msg.READY]), "заголовок пакета")
 

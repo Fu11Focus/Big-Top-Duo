@@ -19,7 +19,9 @@ extends RefCounted
 ##     (вирівнювання годинників за GGPO), крок 10.
 ## 4 — ліміт передбачення rollback (u8) у START (P7 крок 4, ADR-0015): 0 — lockstep P6, 1.. — rollback; затримку вводу
 ##     й ліміт обирає хост, гість бере їх зі START, тож command_lead на обох ПК гарантовано однаковий.
-const PROTOCOL_VERSION := 4
+## 5 — BYE несе кадр і хеш (P7 крок 9): при BYE(DESYNC) напарник дізнається кадр розбіжності й хеш того, хто її
+##     виявив, і пише свій дамп розсинхрону для того самого кадру.
+const PROTOCOL_VERSION := 5
 ## Магія на початку кожного пакета: «D», «U». Чужий пакет на тому ж порту відкидаємо одразу.
 const MAGIC := 0x5544
 const HEADER_SIZE := 4
@@ -232,10 +234,14 @@ static func encode_pong(stamp_ms: int) -> PackedByteArray:
 	return buf.data_array
 
 
-## BYE: вихід із сесії, причина Bye (u8).
-static func encode_bye(reason: int = Bye.QUIT) -> PackedByteArray:
+## BYE: вихід із сесії, причина Bye (u8), кадр (u32, NO_FRAME — немає) і хеш (s64). Кадр і хеш мають зміст для
+## Bye.DESYNC: кадр, на якому відправник виявив розбіжність (чи іншу помилку сесії), і його хеш стану цього кадру
+## (0 — немає) — для дампу розсинхрону на ПК напарника.
+static func encode_bye(reason: int = Bye.QUIT, frame: int = NO_FRAME, state_hash: int = 0) -> PackedByteArray:
 	var buf := _header(Msg.BYE)
 	buf.put_u8(reason)
+	buf.put_u32(frame if frame >= 0 and frame < NO_FRAME else NO_FRAME)
+	buf.put_64(state_hash)
 	return buf.data_array
 
 
@@ -270,7 +276,7 @@ static func encode_role_denied(role: int) -> PackedByteArray:
 ## Поля: HELLO {godot, data_hash}; REJECT {reason}; START {room_index, input_delay, host_role, guest_role,
 ## max_prediction};
 ## INPUT {from_frame, frames: Array[Dictionary], ack_frame, hash_frame, hash, seq}; PING {stamp, frame_advantage};
-## PONG {stamp}; BYE {reason}; ROLE_PICK {role, lock: bool}; ROLE_STATE {host_role, host_locked, guest_role,
+## PONG {stamp}; BYE {reason, frame (NO_FRAME — немає), hash}; ROLE_PICK {role, lock: bool}; ROLE_STATE {host_role, host_locked, guest_role,
 ## guest_locked}; ROLE_DENIED {role}.
 ## Ролі — лише 0 або 1, прапорці — лише 0 або 1, інакше пакет зламаний ({}).
 static func decode(bytes: PackedByteArray) -> Dictionary:
@@ -293,10 +299,16 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 			out["data_hash"] = buf.get_64()
 		Msg.WELCOME, Msg.READY:
 			pass
-		Msg.REJECT, Msg.BYE:
+		Msg.REJECT:
 			if buf.get_available_bytes() < 1:
 				return {}
 			out["reason"] = buf.get_u8()
+		Msg.BYE:
+			if buf.get_available_bytes() < 13:
+				return {}
+			out["reason"] = buf.get_u8()
+			out["frame"] = buf.get_u32()
+			out["hash"] = buf.get_64()
 		Msg.START:
 			if buf.get_available_bytes() < 6:
 				return {}

@@ -251,6 +251,10 @@ msgstr "Your partner's game went out of sync. Playing locally."
 msgid "hud.net.end.desync"
 msgstr "Out of sync at frame {frame}. Playing locally."
 
+#. Rollback: where the desync dump was saved (lines after the session end message); {file} — file name, {folder} — folder
+msgid "hud.net.end.desync_dump"
+msgstr "Desync report: {file}\nFolder: {folder}"
+
 msgid "hud.net.end.bad_start"
 msgstr "The host sent an invalid start. Playing locally."
 

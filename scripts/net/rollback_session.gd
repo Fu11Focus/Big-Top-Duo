@@ -61,6 +61,9 @@ const HASH_RING := 64
 ## Як часто рахувати хеш стану за замовчуванням: частота протоколу (NetProtocol.HASH_INTERVAL); інше значення —
 ## лише для офлайн-тестів ядра.
 const DEFAULT_HASH_INTERVAL := NetProtocol.HASH_INTERVAL
+## Скільки останніх команд сесії (пауза, перезапуск, вибір кімнати) пам'ятаємо для дампу розсинхрону: команди рідкісні,
+## тож це хвилини гри — більше, ніж вікно історії вводу.
+const COMMAND_LOG := 64
 
 var flow: GameFlow
 var local_slot := 0
@@ -109,6 +112,9 @@ var _snap_frames := PackedInt64Array()
 var _hashes := PackedInt64Array()
 var _hash_frames := PackedInt64Array()
 var _neutral := NetProtocol.quantize_input({})
+## Журнал останніх команд сесії обох слотів у порядку надходження: [{frame, slot, cmd, arg}] (лише для дампу
+## розсинхрону; на гру не впливає).
+var _command_log: Array[Dictionary] = []
 
 
 func _init(flow_value: GameFlow, local_slot_value: int, input_delay_value: int = INPUT_DELAY,
@@ -154,6 +160,7 @@ func add_local_input(inp: Dictionary, commands: Array = []) -> int:
 	var f := _local_next
 	_inputs[local_slot][f] = NetProtocol.quantize_input(inp)
 	_commands[local_slot][f] = _clean_commands(commands)
+	_log_commands(f, local_slot)
 	_local_next += 1
 	return f
 
@@ -169,6 +176,7 @@ func add_remote_input(frame: int, inp: Dictionary, commands: Array = []) -> bool
 	var q := NetProtocol.quantize_input(inp)
 	_inputs[remote_slot][frame] = q
 	_commands[remote_slot][frame] = _clean_commands(commands)
+	_log_commands(frame, remote_slot)
 	if frame < current_frame and _used_remote.has(frame) and _used_remote[frame] != q:
 		_first_wrong = frame if _first_wrong < 0 else mini(_first_wrong, frame)
 	while _inputs[remote_slot].has(_remote_contig + 1):
@@ -266,7 +274,51 @@ func stats() -> Dictionary:
 			"fault": fault}
 
 
+# --- Діагностика (дамп розсинхрону, P7 крок 9) ---
+
+## Стан GameFlow (формат GameFlow.save_state) ПІСЛЯ кадру frame: знімок початку кадру frame + 1 з кільця або, якщо
+## frame — останній симульований кадр, копія поточного стану. [] — знімка вже немає в кільці, кадр ще не симульовано
+## або сесія зупинена помилкою (поточний стан тоді може бути посеред повтору). Остаточний він лише для підтвердженого
+## кадру (frame ≤ confirmed_frame()): знімки передбачених кадрів ще можуть переписатись відкатом.
+func state_after(frame: int) -> Array:
+	var g := frame + 1
+	if g < 0 or g > current_frame:
+		return []
+	if g == current_frame:
+		return flow.save_state() if fault == Fault.NONE else []
+	var i := g % _snaps.size()
+	return _snaps[i] if _snap_frames[i] == g else []
+
+
+## Журнал вводу за вікно історії (history_frames() кадрів до поточного і заплановані наперед): [{frame, simulated,
+## local — свій квантований ввід ({} — ще немає), remote — ввід напарника ({} — невідомий і кадр не симульовано),
+## remote_confirmed — справжній ввід напарника (false — передбачений, з яким кадр симулювали)}], за зростанням кадру.
+func input_log() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var to := maxi(_local_next, current_frame)
+	for f in range(maxi(0, current_frame - history_frames()), to):
+		var confirmed: bool = _inputs[remote_slot].has(f)
+		var remote: Dictionary = _inputs[remote_slot][f] if confirmed else _used_remote.get(f, {})
+		out.append({"frame": f, "simulated": f < current_frame, "local": _inputs[local_slot].get(f, {}),
+				"remote": remote, "remote_confirmed": confirmed})
+	return out
+
+
+## Останні команди сесії обох слотів (не більше COMMAND_LOG): [{frame — кадр вводу, slot, cmd, arg}]; застосовуються
+## на кадрі frame + command_lead.
+func command_log() -> Array[Dictionary]:
+	return _command_log.duplicate(true)
+
+
 # --- Внутрішнє ---
+
+## Дописує команди кадру frame слота slot у журнал для дампу.
+func _log_commands(frame: int, slot: int) -> void:
+	for c: Dictionary in _commands[slot][frame]:
+		_command_log.append({"frame": frame, "slot": slot, "cmd": int(c.cmd), "arg": int(c.arg)})
+	while _command_log.size() > COMMAND_LOG:
+		_command_log.pop_front()
+
 
 ## Відкат до кадру frame і повтор до current_frame − 1.
 func _rollback(frame: int) -> void:

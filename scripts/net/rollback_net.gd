@@ -49,6 +49,10 @@ enum Fault { NONE, DESYNC, SESSION, LOCAL_COMMANDS }
 ## Скільки останніх своїх хешів підтверджених кадрів пам'ятаємо для звірки (≈4 с при 60 Гц): хеш напарника приходить
 ## із запізненням на RTT, а пакети губляться.
 const HASH_HISTORY := 256
+## Скільки останніх станів підтверджених кадрів тримаємо для дампу розсинхрону (2 с при 60 Гц): розбіжність хешів
+## виявляється із запізненням на RTT, а напарник дізнається про неї з BYE ще пізніше — стан кадру розбіжності має
+## дожити до дампу на обох ПК. Це лише посилання на знімки, які сесія однаково робить щокадру (нових копій немає).
+const STATE_HISTORY := 120
 ## Скільки тіків поспіль без кадру, щоб показати «Чекаємо напарника…» (1 с): коротші зупинки — просто гикання.
 const WAIT_NOTICE_TICKS := 60
 ## Найбільша затримка вводу rollback, яку приймає START (10 кадрів ≈ 167 мс): більша не має сенсу з передбаченням, а
@@ -71,8 +75,10 @@ var session: RollbackSession
 var fault := Fault.NONE
 var fault_frame := -1
 var session_fault := RollbackSession.Fault.NONE
-## Перший кадр, на якому хеші розійшлися (−1 — розсинхрону немає).
+## Перший кадр, на якому хеші розійшлися (−1 — розсинхрону немає), і хеші цього кадру: свій і напарника (для дампу).
 var desync_frame := -1
+var desync_local_hash := 0
+var desync_remote_hash := 0
 ## Останній кадр, на якому хеші обох ПК збіглися, і сам хеш (−1 — ще не звіряли).
 var last_checked_frame := -1
 var last_checked_hash := 0
@@ -100,6 +106,10 @@ var _remote_hashes := {}
 var _hash_pulled := -1
 var _last_hash_frame := -1
 var _hash_low := 0
+## Стани GameFlow після підтверджених кадрів (кадр → GameFlow.save_state) за STATE_HISTORY кадрів і до якого кадру
+## включно їх уже забрано з кільця знімків сесії.
+var _states := {}
+var _state_pulled := -1
 
 
 func _init(local_slot_value: int, input_delay_value: int = RollbackSession.INPUT_DELAY,
@@ -278,11 +288,44 @@ func receive_message(msg: Dictionary) -> void:
 		_remote_hashes[hf] = h
 
 
+# --- Діагностика (дамп розсинхрону, P7 крок 9) ---
+
+## Свої хеші підтверджених кадрів, що ще в історії: кадр → хеш (копія).
+func local_hashes() -> Dictionary:
+	return _local_hashes.duplicate()
+
+
+## Хеші напарника для кадрів, які в нас ще не підтверджені: кадр → хеш (копія).
+func pending_remote_hashes() -> Dictionary:
+	return _remote_hashes.duplicate()
+
+
+## Стани GameFlow (GameFlow.save_state) після підтверджених кадрів, які ще є в історії: кадр → стан. Разом із
+## найновішим підтвердженим кадром, якщо його знімок ще не забрано (це поточний стан сесії). Стани не копіюються:
+## знімки незмінні, читати можна, змінювати — ні.
+func confirmed_states() -> Dictionary:
+	var out := _states.duplicate()
+	if session != null:
+		for f in range(_state_pulled + 1, session.confirmed_frame() + 1):
+			var st := session.state_after(f)
+			if not st.is_empty():
+				out[f] = st
+	return out
+
+
 # --- Хеші ---
 
 ## Забирає свої хеші нових підтверджених кадрів і звіряє з тими, що вже прийшли від напарника.
 func _pull_hashes() -> void:
 	var cf := session.confirmed_frame()
+	# Стани підтверджених кадрів для дампу — до звірки, щоб стан кадру розбіжності вже був в історії. Знімок початку
+	# кадру f + 1 з'являється, коли той кадр симульовано; останній симульований кадр чекає наступного тіку
+	while _state_pulled < cf and _state_pulled + 2 < session.current_frame:
+		_state_pulled += 1
+		var st := session.state_after(_state_pulled)
+		if not st.is_empty():
+			_states[_state_pulled] = st
+		_states.erase(_state_pulled - STATE_HISTORY)
 	while _hash_pulled < cf and fault == Fault.NONE:
 		_hash_pulled += 1
 		var f := _hash_pulled
@@ -308,6 +351,8 @@ func _compare_hash(frame: int, mine: int, theirs: int) -> void:
 		return
 	if desync_frame < 0 or frame < desync_frame:
 		desync_frame = frame
+		desync_local_hash = mine
+		desync_remote_hash = theirs
 	if fault == Fault.NONE:
 		desync_detected.emit(frame)
 	_fail(Fault.DESYNC, frame)

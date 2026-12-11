@@ -16,10 +16,16 @@ const SEED_LABEL_BOTTOM := 16.0
 const ROLE_KEYS: Array[String] = ["hud.role.heavy", "hud.role.light"]
 ## Скільки секунд висить повідомлення про кінець онлайн-сесії (відмова, тайм-аут, вихід напарника).
 const NET_MESSAGE_TIME := 6.0
+## Скільки секунд висить повідомлення про розсинхрон зі шляхом до збереженого звіту: довше, щоб устигнути прочитати
+## ім'я файлу й папку (шлях є ще й у журналі гри).
+const NET_DESYNC_MESSAGE_TIME := 15.0
 ## Скільки секунд висять тости про дії напарника онлайн: перезапуск, вибір кімнати, продовження гри.
 const PARTNER_TOAST_TIME := 2.5
 ## Тост «Напарник поставив паузу» висить, доки пауза триває (знімає RESUME), — фактично без ліку часу, с.
 const PARTNER_PAUSE_TOAST_TIME := 1.0e6
+## Найбільша ширина тосту, px екрана 1920×1080 (вікно будь-якого розміру масштабує цей екран цілком): довший текст
+## переноситься на наступний рядок, а не виходить за краї (шлях до звіту про розсинхрон).
+const TOAST_MAX_WIDTH := 1500.0
 ## Відступ налагоджувального рядка онлайну від верхнього краю, px: посередині між плашками героїв, над тостом.
 const NET_LABEL_TOP := UiTokens.SPACE_6
 ## Відступ напису «Чекаємо напарника…» від верхнього краю, px: нижче тосту й індикатора перезапуску.
@@ -87,6 +93,8 @@ var _debug_combo_prev := false
 var _role_prev := {}
 ## Онлайн-гру зупинено розсинхроном.
 var _desynced := false
+## Куди збережено дамп розсинхрону цієї сесії ("" — дампу немає): для повідомлення про кінець сесії.
+var _desync_dump_path := ""
 ## Свої команди в дорозі й дії напарника (крок 8 P6): тости й закриття меню, коли гру продовжив напарник.
 var commands := CommandTracker.new()
 ## Зараз показано тост «Напарник поставив паузу» (його знімає RESUME).
@@ -177,6 +185,7 @@ func _start_net() -> void:
 	session.state_changed.connect(_on_net_state)
 	frames = FrameSource.new()
 	_desynced = false
+	_desync_dump_path = ""
 	_role_prev = input.menu_buttons()
 	DisplayServer.window_set_title(tr("hud.net.window.host" if host else "hud.net.window.guest"))
 	session.start(Time.get_ticks_usec())
@@ -232,17 +241,30 @@ func _on_desync(frame: int) -> void:
 
 
 ## Rollback (P7): розсинхрон чи порушення інваріанту на цьому ПК — до BYE(DESYNC) і кінця сесії, стан RollbackSession
-## ще той, що на момент помилки. Тут буде дамп розсинхрону user://desync/ (крок 9 P7); повідомлення гравцю —
-## у _on_net_ended (End.DESYNC).
-func _on_rollback_failed(kind: int, frame: int) -> void:
-	_dump_desync(kind, frame)
+## ще той, що на момент помилки: пишемо дамп розсинхрону; повідомлення гравцю — у _on_net_ended (End.DESYNC).
+func _on_rollback_failed(_kind: int, _frame: int) -> void:
+	_dump_desync()
 
 
-## Заглушка дампу розсинхрону (крок 9 P7): поки лише запис у журнал розробника (англійською: tests/test_i18n.gd не
-## пускає кирилицю в рядки scripts/*.gd).
-func _dump_desync(kind: int, frame: int) -> void:
-	push_warning("Rollback: %s at frame %d, desync dump is not implemented yet (P7 step 9)" %
-			[RollbackNet.Fault.keys()[kind], frame])
+## Дамп розсинхрону rollback у user://desync/ (P7 крок 9): на ПК, що виявив розбіжність (_on_rollback_failed), і на
+## ПК напарника, який дізнався з BYE(DESYNC) (_on_net_ended). Збирає DesyncDump (чиста логіка), пише DesyncDumpFile.
+## Шлях файлу — в журнал і в _desync_dump_path для повідомлення гравцю. Рядки журналу англійською: tests/test_i18n.gd
+## не пускає кирилицю в рядки scripts/*.gd.
+func _dump_desync() -> void:
+	if session == null or session.rollback == null or session.rollback.session == null:
+		return
+	var room := session.rollback.session.flow.room_index
+	var dump := DesyncDump.build(session, frames as RollbackFrameSource, {"time": DesyncDumpFile.timestamp(),
+			"game": str(ProjectSettings.get_setting("application/config/version", "")),
+			"commit": DesyncDumpFile.git_commit(),
+			"room_title": sequence.title_key(room) if room < sequence.size() else "room.sandbox.title"})
+	var path := DesyncDumpFile.write(dump)
+	if path == "":
+		push_warning("Rollback: desync dump was not saved")
+		return
+	_desync_dump_path = ProjectSettings.globalize_path(path)
+	print("[net] desync dump saved: %s (compare two PCs: godot --headless --path . --script res://tools/desync_diff.gd -- <host.json> <guest.json>)"
+			% _desync_dump_path)
 
 
 ## Сесія скінчилась: повідомлення й повернення в локальну гру в тій самій кімнаті (пауза напарника знімається).
@@ -254,6 +276,15 @@ func _on_net_ended(reason: int) -> void:
 	elif reason == NetSession.End.DESYNC:
 		var frame := session.rollback.fault_frame if session.rollback != null else -1
 		text = tr("hud.net.end.desync").format({"frame": frame})
+	elif reason == NetSession.End.PARTNER_DESYNC:
+		_dump_desync() # напарник виявив розбіжність: свій дамп — для того самого кадру (кадр прийшов у BYE)
+	var seconds := NET_MESSAGE_TIME
+	if _desync_dump_path != "":
+		# Повний шлях не влазить у рядок тосту: ім'я файлу й папка — окремими рядками
+		text += "\n" + tr("hud.net.end.desync_dump").format({"file": _desync_dump_path.get_file(),
+				"folder": _desync_dump_path.get_base_dir()})
+		seconds = NET_DESYNC_MESSAGE_TIME
+		_desync_dump_path = ""
 	session = null
 	_desynced = false
 	frames = _local_frames()
@@ -264,7 +295,7 @@ func _on_net_ended(reason: int) -> void:
 	_reset_command_state()
 	role_view.visible = false
 	if text != "":
-		_toast(text, NET_MESSAGE_TIME)
+		_toast(text, seconds)
 	_update_hud()
 
 
@@ -821,6 +852,10 @@ func _build_hud() -> void:
 	toast_label.theme_type_variation = &"Toast"
 	toast_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	# Фіксована ширина з перенесенням: короткий тост — по центру, як і раніше; довгий (шлях до файлу) — у кілька рядків
+	toast_label.custom_minimum_size.x = TOAST_MAX_WIDTH
+	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	toast_label.offset_top = 80
 	toast_label.modulate.a = 0.0
 	hud.add_child(toast_label)

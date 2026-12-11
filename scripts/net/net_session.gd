@@ -45,7 +45,8 @@ signal started
 ## Сесію завершено (End). Транспорт уже закрито.
 signal ended(reason: int)
 ## Rollback на цьому ПК зупинився помилкою (RollbackNet.failed: розсинхрон чи порушення інваріанту) — до BYE(DESYNC) і
-## ended: стан RollbackSession ще той, що на момент помилки (точка для дампу розсинхрону, крок 9 P7).
+## ended: стан RollbackSession ще той, що на момент помилки (точка для дампу розсинхрону, крок 9 P7). Напарник пише
+## свій дамп на ended(End.PARTNER_DESYNC): кадр і хеш із BYE — у partner_desync_frame / partner_desync_hash.
 signal rollback_failed(kind: int, frame: int)
 
 enum State { CONNECTING, HANDSHAKE, ROLES, STARTING, PLAYING, ENDED }
@@ -146,6 +147,10 @@ var guest_locked := false
 var lock_pending := false
 ## Останнє закріплення цього ПК відхилено (роль зайнята); скидається наступною дією гравця.
 var denied := false
+## Кадр і хеш із BYE(DESYNC) напарника (End.PARTNER_DESYNC): де він виявив розбіжність (−1 — не повідомив) і його
+## хеш стану цього кадру (0 — немає). Для дампу розсинхрону на цьому ПК.
+var partner_desync_frame := -1
+var partner_desync_hash := 0
 ## Ролі, які прийшли в START (ця сесія — local_role, напарник — partner_role).
 var local_role := -1
 var partner_role := -1
@@ -364,6 +369,9 @@ func _handle(bytes: PackedByteArray) -> void:
 				NetProtocol.Bye.TIMEOUT:
 					_end(End.TIMEOUT)
 				NetProtocol.Bye.DESYNC:
+					var bye_frame := int(msg.frame)
+					partner_desync_frame = bye_frame if bye_frame != NetProtocol.NO_FRAME else -1
+					partner_desync_hash = int(msg.hash)
 					_end(End.PARTNER_DESYNC)
 				_:
 					_end(End.PARTNER_QUIT)
@@ -509,7 +517,9 @@ func _on_rollback_failed(kind: int, frame: int) -> void:
 	rollback_failed.emit(kind, frame)
 	if state == State.ENDED:
 		return
-	_send(NetProtocol.encode_bye(NetProtocol.Bye.DESYNC))
+	# Кадр і свій хеш — щоб напарник написав дамп для того самого кадру (для помилки без розбіжності хешів хеш 0)
+	var own_hash := rollback.desync_local_hash if kind == RollbackNet.Fault.DESYNC else 0
+	_send(NetProtocol.encode_bye(NetProtocol.Bye.DESYNC, frame, own_hash))
 	_end(End.DESYNC)
 
 

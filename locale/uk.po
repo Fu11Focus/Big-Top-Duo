@@ -251,6 +251,10 @@ msgstr "У напарника розсинхрон. Граємо локальн�
 msgid "hud.net.end.desync"
 msgstr "Розсинхрон на кадрі {frame}. Граємо локально."
 
+#. Rollback: куди збережено дамп розсинхрону (рядки після повідомлення про кінець сесії); {file} — ім'я файлу, {folder} — папка
+msgid "hud.net.end.desync_dump"
+msgstr "Звіт про розсинхрон: {file}\nПапка: {folder}"
+
 msgid "hud.net.end.bad_start"
 msgstr "Хост надіслав хибний старт. Граємо локально."
 

@@ -227,6 +227,11 @@ class Crate extends Body:
 	var home := Vector2.ZERO
 	var moved_x := 0.0 # зсув за поточний крок (поштовхи, ліфт), щоб везти тих, хто стоїть зверху
 
+	## Назви полів to_array() у тому самому порядку: для дампу розсинхрону (DesyncDump) — diff показує поле по імені.
+	## Нове поле в to_array() — одразу й сюди (tests/test_desync_dump.gd звіряє кожну назву з її місцем у знімку).
+	const FIELDS: Array[String] = ["x", "y", "vx", "vy", "on_ground", "standing_on", "on_crate", "air_top_y",
+			"launched", "moved_x", "prev_x", "prev_y", "pull_n", "pull_k", "pull_x0", "pull_dx"]
+
 	## Повний стан ящика для знімка (Sim.snapshot). home і розмір сталі — не входять.
 	func to_array() -> Array:
 		return [x, y, vx, vy, on_ground, standing_on, on_crate, air_top_y, launched, moved_x,
@@ -310,6 +315,21 @@ class Player extends Body:
 	## Ривок у фазі завмирання: легкий висить на місці перед ривком.
 	func dash_frozen() -> bool:
 		return dash_left > DASH_STEPS
+
+	## Назви полів to_array() у тому самому порядку: для дампу розсинхрону (DesyncDump) — diff показує поле по імені.
+	## Нове поле в to_array() — одразу й сюди (tests/test_desync_dump.gd звіряє).
+	const FIELDS: Array[String] = ["x", "y", "vx", "vy", "on_ground", "standing_on", "coyote", "buffer", "prev_jump",
+			"facing", "launched", "bump_cd", "prev_bump", "prev_action", "aiming", "aim", "held_by",
+			"seesaw_flight", "seesaw_jump_from", "seesaw_jump_tick", "seesaw_launch_tick",
+			"seesaw_launch_y", "seesaw_timed_rise", "seesaw_memory", "seesaw_chain", "seesaw_bonus_ready",
+			"seesaw_launch_from",
+			"prev_ability", "whip_cd", "whip_aiming", "whip_aim", "whip_hold", "whip_hang_left", "whip_hanging",
+			"whip_hang_vy", "moved_x",
+			"pull_n", "pull_k", "pull_x0", "pull_dx",
+			"prev_dash", "dash_ready", "dash_left", "dash_dir", "dash_fall", "on_crate", "ring_pull",
+			"grip_rope", "on_rope", "lift_stand", "lift_air",
+			"air_top_y", "prev_x", "prev_y", "firm", "wants_bump", "wants_action", "released_action",
+			"wants_ability", "whip_fire"]
 
 	## Повний стан героя для знімка (Sim.snapshot): усе, що змінює step. Сталі id, body, w, h не входять.
 	## Порядок полів сталий (нові — лише в кінець: тести беруть зріз перших полів).
@@ -551,6 +571,12 @@ func restore(snap: Array) -> void:
 	seesaw_cue_edge.assign(wd[17])
 	level.tiles = (snap[SNAP_TILES] as PackedByteArray).duplicate()
 	events.clear()
+
+
+## Назви полів world_state() у тому самому порядку (для дампу розсинхрону, DesyncDump).
+const WORLD_FIELDS: Array[String] = ["star_taken", "completed", "seesaw_down", "plate_down", "plate_latched",
+		"door_open", "fragile_broken", "fragile_cracked", "fragile_load", "lift_offset", "lift_move", "lift_load",
+		"lift_prev", "rope_tension", "rope_taut", "seesaw_window", "seesaw_cue", "seesaw_cue_edge"]
 
 
 ## Стан об'єктів світу й кімнати (група «world» знімка). Тайли дверей і полиць — у level.tiles.
