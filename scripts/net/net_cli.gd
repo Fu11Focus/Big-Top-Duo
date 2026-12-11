@@ -10,7 +10,9 @@ extends RefCounted
 ##   --lag MS --jitter MS   штучна затримка відправлення пакетів і її розкид, мс
 ##   --loss P               частка загублених ненадійних пакетів, 0..1
 ##   --room N               хост: номер кімнати в послідовності, з якої почати (з 0)
-##   --delay N              хост: затримка вводу N кадрів замість автовибору за RTT (1..MAX_DELAY)
+##   --delay N              хост: затримка вводу N кадрів замість автовибору за RTT (1..MAX_DELAY; у rollback — не
+##                          більше RollbackNet.MAX_INPUT_DELAY)
+##   --lockstep             хост: грати lockstep P6 замість rollback P7 (для порівняння); гість режим бере зі START
 ##
 ## Невідомі аргументи пропускаємо мовчки: інші інструменти (tools/screenshot.gd) теж читають аргументи після «--».
 
@@ -21,10 +23,11 @@ const MAX_DELAY := NetProtocol.MAX_FRAMES_PER_PACKET - 1
 
 
 ## Розбирає аргументи. Повертає {mode: "" | "host" | "join", address, port, device, lag_ms, jitter_ms, loss, room,
-## delay (0 — автовибір за RTT), errors: Array[String]}. mode "" — локальна гра.
+## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), errors: Array[String]}.
+## mode "" — локальна гра.
 static func parse(args: PackedStringArray) -> Dictionary:
 	var out := {"mode": "", "address": "", "port": DEFAULT_PORT, "device": "", "lag_ms": 0.0, "jitter_ms": 0.0,
-			"loss": 0.0, "room": 0, "delay": 0, "errors": [] as Array[String]}
+			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "errors": [] as Array[String]}
 	var errors: Array[String] = out.errors
 	var i := 0
 	while i < args.size():
@@ -85,6 +88,8 @@ static func parse(args: PackedStringArray) -> Dictionary:
 					errors.append("--delay: очікується кількість кадрів 1..%d" % MAX_DELAY)
 				else:
 					out.delay = next.to_int()
+			"--lockstep":
+				out.lockstep = true
 		i += 1
 	return out
 

@@ -165,6 +165,10 @@ func advance() -> bool:
 		_fail(Fault.SESSION, session.fault_frame)
 		return false
 	_pull_hashes()
+	# Розсинхрон, виявлений на своїх нових підтверджених хешах: кадр уже симульовано, але тік не рахується кроком —
+	# сесія стоїть, а власник не показує записи цього тіку
+	if fault != Fault.NONE:
+		return false
 	if ok:
 		stall_ticks = 0
 	else:

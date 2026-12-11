@@ -247,6 +247,10 @@ msgstr "Connection closed. Playing locally."
 msgid "hud.net.end.partner_desync"
 msgstr "Your partner's game went out of sync. Playing locally."
 
+#. Rollback: desync or session error on this PC; {frame} — session frame number
+msgid "hud.net.end.desync"
+msgstr "Out of sync at frame {frame}. Playing locally."
+
 msgid "hud.net.end.bad_start"
 msgstr "The host sent an invalid start. Playing locally."
 
@@ -278,12 +282,24 @@ msgstr "{role} — online partner"
 msgid "hud.net.debug"
 msgstr "Online · RTT {rtt} ms · delay {delay} fr. · frame {frame} · F1 — details"
 
+#. Online debug line in rollback mode: {rtt} — round trip, ms; {delay} — input delay, frames; {frame} — frame
+msgid "hud.net.debug.rollback"
+msgstr "Online (rollback) · RTT {rtt} ms · delay {delay} fr. · frame {frame} · F1 — details"
+
 #. Online detailed HUD (F1): network line — see uk.po for placeholders
 msgid "hud.net.hud.rtt"
 msgstr "RTT {rtt} ms (median {avg}, jitter ±{jitter}) · input delay {delay} fr. ({delay_ms} ms)"
 
 msgid "hud.net.hud.frames"
 msgstr "Frame {frame} · partner ≈{remote} · behind: me {local_adv} (avg {local_avg}), partner {remote_adv} (avg {remote_avg})"
+
+#. Rollback frames: {frame} — next frame to simulate; {confirmed} — last frame with both inputs
+msgid "hud.net.hud.frames_rollback"
+msgstr "Frame {frame} · confirmed {confirmed} · behind: me {local_adv} (avg {local_avg}), partner {remote_adv} (avg {remote_avg})"
+
+#. Rollback: {prediction} — prediction limit, frames; {rollbacks} — rollbacks; {replayed} — frames replayed; {depth} — deepest
+msgid "hud.net.hud.rollback"
+msgstr "Prediction up to {prediction} fr. · {rollbacks} rollbacks, {replayed} fr. replayed, deepest {depth}"
 
 msgid "hud.net.hud.sync"
 msgstr "Time sync: last sleep {sleep} fr. at frame {frame} · {count} total"

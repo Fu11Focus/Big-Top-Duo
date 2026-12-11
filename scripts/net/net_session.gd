@@ -21,7 +21,7 @@ extends RefCounted
 ##   STARTING    START(room_index, input_delay, host_role, guest_role, max_prediction): обидва створюють Lockstep або
 ##               RollbackNet (local_slot = своя роль), сигнал started (гра завантажує кімнату; у rollback — ще й
 ##               RollbackNet.begin(flow)), шлють READY.
-##   PLAYING     READY відправлено й отримано: кадри з 0, ввід — через LockstepFrameSource.
+##   PLAYING     READY відправлено й отримано: кадри з 0, ввід — через LockstepFrameSource чи RollbackFrameSource.
 ##   ENDED       BYE, REJECT, тайм-аут чи розрив — end_reason; гра повертається в локальний режим.
 ##
 ## Тайм-аут: TIMEOUT_USEC без жодного пакета після з'єднання — BYE(TIMEOUT) і кінець. Щоб тиша не була нормою,
@@ -44,6 +44,9 @@ signal state_changed(state: int)
 signal started
 ## Сесію завершено (End). Транспорт уже закрито.
 signal ended(reason: int)
+## Rollback на цьому ПК зупинився помилкою (RollbackNet.failed: розсинхрон чи порушення інваріанту) — до BYE(DESYNC) і
+## ended: стан RollbackSession ще той, що на момент помилки (точка для дампу розсинхрону, крок 9 P7).
+signal rollback_failed(kind: int, frame: int)
 
 enum State { CONNECTING, HANDSHAKE, ROLES, STARTING, PLAYING, ENDED }
 ## Чому сесія скінчилась (для повідомлення гравцю).
@@ -487,7 +490,10 @@ func _begin(mine: int, theirs: int) -> void:
 
 ## Помилка rollback на цьому ПК (розсинхрон, порушення інваріанту): ПК далі мовчить, тож напарник дізнається явно —
 ## BYE(DESYNC) надійним каналом (транспорт досилає його перед закриттям), і сесія закінчується.
-func _on_rollback_failed(_kind: int, _frame: int) -> void:
+func _on_rollback_failed(kind: int, frame: int) -> void:
+	if state == State.ENDED:
+		return
+	rollback_failed.emit(kind, frame)
 	if state == State.ENDED:
 		return
 	_send(NetProtocol.encode_bye(NetProtocol.Bye.DESYNC))

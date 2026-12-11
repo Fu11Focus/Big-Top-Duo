@@ -31,6 +31,7 @@ const NET_END_KEYS := {
 	NetSession.End.CONNECT_FAILED: "hud.net.end.connect_failed",
 	NetSession.End.DISCONNECTED: "hud.net.end.disconnected",
 	NetSession.End.PARTNER_DESYNC: "hud.net.end.partner_desync",
+	NetSession.End.DESYNC: "hud.net.end.desync",
 	NetSession.End.BAD_START: "hud.net.end.bad_start",
 }
 const NET_REJECT_KEYS := {
@@ -46,10 +47,13 @@ const PX := WorldView.PX_PER_UNIT
 var sim: Sim
 ## Стан сесії: кімната, пауза, відлік переходу, команди (GameFlow, без вузлів).
 var flow: GameFlow
-## Звідки беремо кадри (ввід героїв і команди сесії): локально — LocalFrameSource, онлайн — через Lockstep (крок 7).
+## Звідки беремо кадри (ввід героїв і команди сесії): локально — LocalFrameSource, онлайн — LockstepFrameSource (P6)
+## або RollbackFrameSource (P7).
 var frames: FrameSource
 var input: InputManager
 var view: WorldView
+## Світло, фон і частинки: події кадрів отримує від main (лише показані, без повторів rollback).
+var atmosphere: Atmosphere
 var camera: GameCamera
 var edge_markers: EdgeMarkers
 var slot_labels: Array[Label] = []
@@ -87,6 +91,8 @@ var _desynced := false
 var commands := CommandTracker.new()
 ## Зараз показано тост «Напарник поставив паузу» (його знімає RESUME).
 var _partner_pause_toast := false
+## Що з тіку джерела кадрів показати (без повторів rollback, sim синхронізується до подій) і яку кімнату показано.
+var presenter := FramePresenter.new()
 
 const CRATE_SHAKE_DROP := 16.0 # ящик, що впав з висоти тайла й більше, гупає: трясіння камери
 const DASH_KICK := 7.0         # ривок легкого: на скільки px екрана кадр смикається в бік ривка
@@ -162,7 +168,10 @@ func _start_net() -> void:
 	var delay: int = net_cli.delay if int(net_cli.delay) > 0 else NetSession.AUTO_INPUT_DELAY
 	session = NetSession.new(transport, host, Engine.get_version_info().string, NetProtocol.data_hash(pools), start_room,
 			delay)
+	# Режим обирає хост: rollback P7 за замовчуванням, --lockstep — P6 для порівняння; гість бере режим зі START
+	session.use_rollback = host and not bool(net_cli.lockstep)
 	session.log_enabled = true
+	session.rollback_failed.connect(_on_rollback_failed)
 	session.started.connect(_on_net_started)
 	session.ended.connect(_on_net_ended)
 	session.state_changed.connect(_on_net_state)
@@ -185,15 +194,20 @@ func _online() -> bool:
 	return session != null and session.is_playing()
 
 
-## START: кімната з нуля (кадр 0 на обох ПК), джерело кадрів — Lockstep сесії.
+## START: кімната з нуля (кадр 0 на обох ПК), джерело кадрів — Lockstep чи RollbackNet сесії (режим зі START).
+## RollbackNet.begin(flow) — тут, до READY: сесія rollback будується над щойно завантаженою кімнатою.
 func _on_net_started() -> void:
 	flow = GameFlow.from_sequence(sequence, session.room_index)
 	menu.close()
 	_menu_blocking = false
 	_reset_command_state()
-	var source := LockstepFrameSource.new(session, _online_input)
-	source.desync.connect(_on_desync)
-	frames = source
+	if session.rollback != null:
+		session.rollback.begin(flow)
+		frames = RollbackFrameSource.new(session, _online_input)
+	else:
+		var source := LockstepFrameSource.new(session, _online_input)
+		source.desync.connect(_on_desync)
+		frames = source
 	_on_room_started()
 	_update_hud()
 
@@ -211,16 +225,35 @@ func _online_input() -> Dictionary:
 	return input.local_input()
 
 
+## Lockstep (P6): розсинхрон — гра стоїть із повідомленням.
 func _on_desync(frame: int) -> void:
 	_desynced = true
 	_toast(tr("hud.net.desync").format({"frame": frame}), 1.0e6)
 
 
+## Rollback (P7): розсинхрон чи порушення інваріанту на цьому ПК — до BYE(DESYNC) і кінця сесії, стан RollbackSession
+## ще той, що на момент помилки. Тут буде дамп розсинхрону user://desync/ (крок 9 P7); повідомлення гравцю —
+## у _on_net_ended (End.DESYNC).
+func _on_rollback_failed(kind: int, frame: int) -> void:
+	_dump_desync(kind, frame)
+
+
+## Заглушка дампу розсинхрону (крок 9 P7): поки лише запис у журнал розробника (англійською: tests/test_i18n.gd не
+## пускає кирилицю в рядки scripts/*.gd).
+func _dump_desync(kind: int, frame: int) -> void:
+	push_warning("Rollback: %s at frame %d, desync dump is not implemented yet (P7 step 9)" %
+			[RollbackNet.Fault.keys()[kind], frame])
+
+
 ## Сесія скінчилась: повідомлення й повернення в локальну гру в тій самій кімнаті (пауза напарника знімається).
 func _on_net_ended(reason: int) -> void:
 	var key: String = NET_END_KEYS.get(reason, "")
+	var text := tr(key) if key != "" else ""
 	if reason == NetSession.End.REJECTED:
-		key = NET_REJECT_KEYS.get(session.reject_reason, "hud.net.end.disconnected")
+		text = tr(NET_REJECT_KEYS.get(session.reject_reason, "hud.net.end.disconnected"))
+	elif reason == NetSession.End.DESYNC:
+		var frame := session.rollback.fault_frame if session.rollback != null else -1
+		text = tr("hud.net.end.desync").format({"frame": frame})
 	session = null
 	_desynced = false
 	frames = _local_frames()
@@ -230,8 +263,8 @@ func _on_net_ended(reason: int) -> void:
 	_menu_blocking = false
 	_reset_command_state()
 	role_view.visible = false
-	if key != "":
-		_toast(tr(key), NET_MESSAGE_TIME)
+	if text != "":
+		_toast(text, NET_MESSAGE_TIME)
 	_update_hud()
 
 
@@ -326,9 +359,9 @@ func _rumble(id: int, strength: float, seconds: float) -> void:
 		input.rumble_slot(id, strength, seconds)
 
 
-## Світло, фон і частинки (лише рендер, сам стежить за зміною кімнати й подіями Sim).
+## Світло, фон і частинки (лише рендер; сам стежить за зміною кімнати, події кадрів отримує з _physics_process).
 func _add_atmosphere() -> void:
-	var atmosphere := Atmosphere.new()
+	atmosphere = Atmosphere.new()
 	atmosphere.view = view
 	add_child(atmosphere)
 
@@ -346,6 +379,7 @@ func _is_generated(index: int) -> bool:
 ## Кімната почалась заново (вхід, вибір, перехід, перезапуск): GameFlow уже створив новий Sim, тут лише рендер і HUD.
 func _on_room_started() -> void:
 	sim = flow.sim
+	presenter.show_room(flow)
 	view.sim = sim
 	view.reset()
 	camera.snap(_tracked_boxes(), _room_size(), get_viewport_rect().size)
@@ -442,9 +476,12 @@ func _on_language_changed() -> void:
 	_toast(tr("hud.language_changed").format({"language": tr("lang.name")}), 1.5)
 
 
-## Тік 60 Гц: меню (локальний UI, його рішення — команди), опитування вводу, кадр із джерела кадрів → GameFlow.
+## Тік 60 Гц: меню (локальний UI, його рішення — команди), опитування вводу, тік джерела кадрів над GameFlow.
 ## Поки меню тримає гру, ввід не опитуємо (як і раніше): гравці не приєднуються, перезапуск не спрацьовує.
 ## Онлайн: спершу сесія (прийом пакетів, тайм-аути); поки ролі не обрано — лише екран ролей.
+## Джерело кадрів за тік може симулювати кілька кадрів (rollback: відкат, повтор, новий кадр); що показати, вирішує
+## FramePresenter: спершу показана sim наздоганяє flow.sim (нова кімната чи лише нове посилання), потім нові кадри —
+## звуки, частинки, вібрація, тости, CommandTracker — без повторів.
 func _physics_process(_delta: float) -> void:
 	if session != null:
 		session.update(Time.get_ticks_usec())
@@ -454,21 +491,27 @@ func _physics_process(_delta: float) -> void:
 		return
 	if not _update_menu():
 		input.poll()
-	var frame: Variant = frames.next_frame()
-	if frame == null:
-		view.hold_interpolation = true
-		return # онлайн: кадру напарника ще немає, вирівнюємо годинник чи розсинхрон — чекаємо
-	var result := flow.step_frame(frame)
-	view.hold_interpolation = not result.stepped
-	frames.on_frame_applied(flow)
-	if result.room_started:
-		_on_room_started()
-		if result.restarted:
-			_on_restarted()
-	_on_commands_applied(result.applied)
-	if result.stepped:
-		view.on_events(sim.events)
-		_feedback(sim.events)
+	# Онлайн кадру може не бути (немає вводу напарника, вирівнюємо годинник, розсинхрон): тоді записів немає
+	var plan := presenter.present(flow, frames.step(flow))
+	match plan.room:
+		FramePresenter.Room.ROOM:
+			_on_room_started()
+			if plan.restarted:
+				_on_restarted()
+		FramePresenter.Room.REBIND:
+			sim = flow.sim
+			view.sim = sim
+			atmosphere.adopt_sim()
+	var stepped := false
+	for fr: Dictionary in plan.frames:
+		_on_commands_applied(fr.applied)
+		if fr.stepped:
+			stepped = true
+			var events: Array[Dictionary] = fr.events
+			view.on_events(events)
+			atmosphere.on_events(events)
+			_feedback(events)
+	view.hold_interpolation = not stepped
 
 
 ## Вібрація й трясіння камери у відповідь на події симуляції.
@@ -616,6 +659,9 @@ func _action_labels() -> Array[String]:
 ## рекомендація сну, зупинки й сни вирівнювання за останні секунди, пакети, звірений хеш. Тут же напис «Чекаємо
 ## напарника…», коли гра стоїть через мережу.
 func _update_net_label() -> void:
+	if _online() and frames is RollbackFrameSource:
+		_update_rollback_label(frames as RollbackFrameSource)
+		return
 	var source := frames as LockstepFrameSource
 	if not _online() or source == null:
 		net_label.text = ""
@@ -655,6 +701,51 @@ func _update_net_label() -> void:
 	if lock.last_checked_frame >= 0:
 		lines.append(tr("hud.net.hud.hash").format({"hash": String.num_uint64(lock.last_checked_hash, 16),
 				"frame": lock.last_checked_frame}))
+	else:
+		lines.append(tr("hud.net.hud.hash_none"))
+	lines.append(tr("hud.net.hud.hint"))
+	net_label.text = "\n".join(lines)
+
+
+## Налагоджувальний HUD rollback (P7): згорнутий — рядок режиму, RTT, затримки й кадру; розгорнутий (F1 / L3+R3) — RTT і
+## затримка, кадр (новий і підтверджений), перевага кадрів і вирівнювання (як у lockstep), ліміт передбачення, відкати
+## (скільки, повторено кадрів, найглибший), зупинки й сни за останні секунди, пакети, кадр останньої звірки хешу.
+func _update_rollback_label(source: RollbackFrameSource) -> void:
+	var waiting := source.waiting_for_partner()
+	net_wait_label.visible = waiting
+	if waiting:
+		net_wait_label.text = tr("hud.net.waiting").format({"seconds": floori(source.waiting_seconds())})
+	if not _net_hud_full:
+		net_label.text = tr("hud.net.debug.rollback").format({"rtt": session.rtt_ms, "delay": session.input_delay,
+				"frame": source.last_frame()})
+		return
+	var net := source.net
+	var rs := net.session.stats()
+	var st := source.stats()
+	var lines: Array[String] = []
+	lines.append(tr("hud.net.hud.rtt").format({"rtt": session.rtt_ms, "avg": roundi(maxf(session.rtt_avg_ms, 0.0)),
+			"jitter": "%.1f" % session.jitter_ms, "delay": session.input_delay,
+			"delay_ms": roundi(session.input_delay * Lockstep.FRAME_MS)}))
+	lines.append(tr("hud.net.hud.frames_rollback").format({"frame": rs.frame, "confirmed": rs.confirmed,
+			"local_adv": "%+d" % session.local_frame_advantage, "remote_adv": "%+d" % session.remote_frame_advantage,
+			"local_avg": "%+.1f" % source.sync.local_average(), "remote_avg": "%+.1f" % source.sync.remote_average()}))
+	lines.append(tr("hud.net.hud.rollback").format({"prediction": net.max_prediction, "rollbacks": rs.rollbacks,
+			"replayed": rs.replayed, "depth": rs.max_depth}))
+	if source.sync.last_recommendation_frame >= 0:
+		lines.append(tr("hud.net.hud.sync").format({"sleep": source.sync.last_recommendation,
+				"frame": source.sync.last_recommendation_frame, "count": source.sync.recommendations}))
+	else:
+		lines.append(tr("hud.net.hud.sync_none"))
+	lines.append(tr("hud.net.hud.stalls").format({"seconds": roundi(int(st.ticks) * Sim.STEP), "stalls": st.stalls,
+			"stall_ms": roundi(int(st.stall_ticks) * Lockstep.FRAME_MS),
+			"longest_ms": roundi(int(st.longest) * Lockstep.FRAME_MS), "sleeps": st.sleeps,
+			"sleep_ms": roundi(int(st.sleep_ticks) * Lockstep.FRAME_MS)}))
+	lines.append(tr("hud.net.hud.packets").format({"received": net.rx_seq.unique,
+			"loss": "%.1f" % (net.packet_loss() * 100.0), "duplicates": net.rx_seq.duplicate,
+			"rejected": net.packets_rejected}))
+	if net.last_checked_frame >= 0:
+		lines.append(tr("hud.net.hud.hash").format({"hash": String.num_uint64(net.last_checked_hash, 16),
+				"frame": net.last_checked_frame}))
 	else:
 		lines.append(tr("hud.net.hud.hash_none"))
 	lines.append(tr("hud.net.hud.hint"))

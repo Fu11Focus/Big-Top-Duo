@@ -5,6 +5,9 @@ extends Node2D
 ## і частинки на події симуляції (StageFx). Суто рендер: читає стан Sim через WorldView
 ## і нічого в ньому не змінює, тож детермінізм не зачіпає.
 ##
+## Події кадрів подає main.gd (on_events) — лише показані кадри: без повторів після відкату rollback (P7) і без
+## повторного читання тих самих sim.events на тіках, коли Sim не ступив (пауза, очікування напарника).
+##
 ## Сяйво: рендерер Compatibility + rendering/viewport/hdr_2d. Колір із каналом > 1
 ## (див. Atmosphere.hdr()) світиться, усе ≤ 1 — ні. Тож світиться лише те, що ми самі
 ## зробили яскравішим за білий: неон зон, зірки, вихід, гірлянди, іскри.
@@ -27,8 +30,6 @@ var _sim: Sim
 
 
 func _ready() -> void:
-	# Події читаємо після кроку симуляції в main.gd (_physics_process з пріоритетом 0)
-	process_physics_priority = 100
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_CANVAS
@@ -56,13 +57,27 @@ func _ready() -> void:
 	_sim = view.sim
 
 
+## Події показаного кадру (main.gd, після кроку Sim).
+func on_events(events: Array[Dictionary]) -> void:
+	_check_room()
+	fx.on_events(events)
+
+
+## view.sim — новий об'єкт тієї самої кімнати (відкат rollback через перезапуск): частинки й фон не скидаємо.
+func adopt_sim() -> void:
+	_sim = view.sim
+
+
 func _physics_process(_delta: float) -> void:
+	_check_room()
+
+
+## Нова кімната (view.sim замінено): старі частинки й сліди не переносимо.
+func _check_room() -> void:
 	if view.sim != _sim:
-		# Нова кімната: старі частинки й сліди не переносимо
 		_sim = view.sim
 		fx.reset()
 		backdrop.reset()
-	fx.on_events(_sim.events)
 
 
 ## Колір, яскравіший за білий у k разів (альфа не змінюється): при k > 1 він світиться.

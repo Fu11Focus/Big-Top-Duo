@@ -247,6 +247,10 @@ msgstr "З'єднання розірвано. Граємо локально."
 msgid "hud.net.end.partner_desync"
 msgstr "У напарника розсинхрон. Граємо локально."
 
+#. Rollback: розсинхрон чи помилка сесії на цьому ПК; {frame} — номер кадру сесії
+msgid "hud.net.end.desync"
+msgstr "Розсинхрон на кадрі {frame}. Граємо локально."
+
 msgid "hud.net.end.bad_start"
 msgstr "Хост надіслав хибний старт. Граємо локально."
 
@@ -278,6 +282,10 @@ msgstr "{role} — напарник онлайн"
 msgid "hud.net.debug"
 msgstr "Онлайн · RTT {rtt} мс · затримка {delay} кадр. · кадр {frame} · F1 — докладно"
 
+#. Налагоджувальний рядок онлайну в режимі rollback: {rtt} — RTT, мс; {delay} — затримка вводу, кадрів; {frame} — кадр
+msgid "hud.net.debug.rollback"
+msgstr "Онлайн (rollback) · RTT {rtt} мс · затримка {delay} кадр. · кадр {frame} · F1 — докладно"
+
 #. Докладний HUD онлайну, рядок мережі: {rtt} — останній RTT, мс; {avg} — середній RTT, мс; {jitter} — розкид RTT, мс;
 #. {delay} — затримка вводу, кадрів; {delay_ms} — вона ж у мс
 msgid "hud.net.hud.rtt"
@@ -288,6 +296,16 @@ msgstr "RTT {rtt} мс (медіана {avg}, розкид ±{jitter}) · зат
 #. {remote_avg} — те саме, середнє за останні 40 кадрів
 msgid "hud.net.hud.frames"
 msgstr "Кадр {frame} · напарник ≈{remote} · відставання: я {local_adv} (сер. {local_avg}), напарник {remote_adv} (сер. {remote_avg})"
+
+#. Rollback, кадри: {frame} — наступний кадр до симуляції; {confirmed} — останній кадр із вводом обох;
+#. {local_adv}/{remote_adv} — відставання (знак GGPO), {local_avg}/{remote_avg} — середні по вікну
+msgid "hud.net.hud.frames_rollback"
+msgstr "Кадр {frame} · підтверджено {confirmed} · відставання: я {local_adv} (сер. {local_avg}), напарник {remote_adv} (сер. {remote_avg})"
+
+#. Rollback: {prediction} — ліміт передбачення, кадрів; {rollbacks} — відкатів; {replayed} — повторено кадрів;
+#. {depth} — найглибший відкат, кадрів
+msgid "hud.net.hud.rollback"
+msgstr "Передбачення до {prediction} кадр. · відкатів {rollbacks}, повторено {replayed} кадр., найглибший {depth}"
 
 #. Докладний HUD онлайну: остання рекомендація вирівнювання годинників. {sleep} — скільки кадрів проспали; {frame} — на
 #. якому кадрі; {count} — скільки разів за сесію

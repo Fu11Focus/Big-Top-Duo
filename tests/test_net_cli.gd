@@ -1,5 +1,6 @@
 extends SceneTree
-## Аргументи командного рядка онлайну (P6 крок 7): --host, --join, --device, --lag/--jitter/--loss, --room, --delay;
+## Аргументи командного рядка онлайну (P6 крок 7): --host, --join, --device, --lag/--jitter/--loss, --room, --delay,
+## --lockstep (P7 крок 5: хост грає lockstep замість rollback);
 ## хибні значення дають помилку, невідомі аргументи пропускаються, без аргументів — локальна гра.
 ## Запуск: godot --headless --path . --script res://tests/test_net_cli.gd
 
@@ -27,6 +28,13 @@ func _init() -> void:
 	_check(r.delay == 0, "без --delay — автовибір затримки за RTT (0)")
 	var dl := NetCli.parse(PackedStringArray(["--host", "--delay", "6"]))
 	_check(dl.delay == 6 and dl.errors.is_empty(), "--delay 6")
+	_check(not none.lockstep and not h.lockstep, "без --lockstep — rollback (lockstep = false)")
+	var ls := NetCli.parse(PackedStringArray(["--host", "7777", "--lockstep", "--delay", "4"]))
+	_check(ls.mode == "host" and ls.port == 7777 and ls.lockstep and ls.delay == 4 and ls.errors.is_empty(),
+			"--host 7777 --lockstep --delay 4")
+	var lsj := NetCli.parse(PackedStringArray(["--lockstep", "--join", "127.0.0.1"]))
+	_check(lsj.mode == "join" and lsj.lockstep and lsj.address == "127.0.0.1" and lsj.errors.is_empty(),
+			"--lockstep перед --join не з'їдає адресу")
 	var bad := [
 		["--host", "70000"], ["--join"], ["--join", "host:abc"], ["--device", "kb3"], ["--device", "pad"],
 		["--lag", "-5"], ["--loss", "1.5"], ["--room", "x"], ["--jitter"], ["--delay", "0"], ["--delay", "16"],
