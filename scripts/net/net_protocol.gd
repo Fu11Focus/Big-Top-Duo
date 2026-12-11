@@ -17,13 +17,18 @@ extends RefCounted
 ## 2 — повідомлення вибору ролі (ROLE_PICK, ROLE_STATE, ROLE_DENIED), крок 7.
 ## 3 — номер пакета INPUT (u16) для обліку втрат і повторів у налагоджувальному HUD; перевага кадрів у PING
 ##     (вирівнювання годинників за GGPO), крок 10.
-const PROTOCOL_VERSION := 3
+## 4 — ліміт передбачення rollback (u8) у START (P7 крок 4, ADR-0015): 0 — lockstep P6, 1.. — rollback; затримку вводу
+##     й ліміт обирає хост, гість бере їх зі START, тож command_lead на обох ПК гарантовано однаковий.
+const PROTOCOL_VERSION := 4
 ## Магія на початку кожного пакета: «D», «U». Чужий пакет на тому ж порту відкидаємо одразу.
 const MAGIC := 0x5544
 const HEADER_SIZE := 4
 const FRAME_SIZE := 6
 ## Скільки кадрів максимум в одному пакеті INPUT: свіжий кадр плюс надлишок попередніх на випадок втрати пакета.
 const MAX_FRAMES_PER_PACKET := 16
+## Як часто обидва ПК рахують і звіряють хеш стану в rollback: кожен N-й кадр (1 — щокадру; хеш ≈13–25 мкс).
+## Константа протоколу, а не налаштування: різна частота на двох ПК тихо вимкнула б звірку.
+const HASH_INTERVAL := 1
 ## Номер кадру «немає» (u32): ще нічого не підтверджено / хеш не додано.
 const NO_FRAME := 0xFFFFFFFF
 ## Межа квантованої осі стіка: вісь −1..1 передається цілим −127..127 (крок 1/127 ≈ 0,8% ходу стіка).
@@ -153,6 +158,18 @@ static func encode_input(from_frame: int, frames: Array[Dictionary], ack_frame: 
 	return buf.data_array
 
 
+## Перший кадр вікна пакета INPUT (до MAX_FRAMES_PER_PACKET кадрів поспіль, не далі за next − 1): oldest — найстаріший
+## свій кадр, якого напарник ще не підтвердив, next — наступний незапланований, seq — номер цього пакета. Якщо
+## непідтверджених ≤ MAX_FRAMES_PER_PACKET — від oldest. Якщо більше, пакети чергуються: непарний номер — від oldest
+## (без найстарішого напарник далі не піде), парний — найновіші (інакше за великого RTT новий кадр ішов би лише після
+## ack на кадр на 16 раніше). Так ack рухається за будь-якої затримки й тривалості втрат (P6 крок 10, після рев'ю).
+## Спільне для Lockstep і RollbackNet.
+static func input_window_from(oldest: int, next: int, seq: int) -> int:
+	if next - oldest > MAX_FRAMES_PER_PACKET and (seq & 1) == 0:
+		return next - MAX_FRAMES_PER_PACKET
+	return oldest
+
+
 ## Розмір пакета INPUT із count кадрами, байтів.
 static func input_packet_size(count: int) -> int:
 	return HEADER_SIZE + 4 + 1 + count * FRAME_SIZE + 4 + 4 + 8 + 2
@@ -181,13 +198,16 @@ static func encode_reject(reason: int) -> PackedByteArray:
 
 
 ## START (хост → гість): номер кімнати в RoomSequence (u16), затримка вводу в кадрах (u8), ролі хоста й гостя
-## (u8 кожна: Sim.HEAVY / Sim.LIGHT — номер героя, яким керує цей ПК).
-static func encode_start(room_index: int, input_delay: int, host_role: int, guest_role: int) -> PackedByteArray:
+## (u8 кожна: Sim.HEAVY / Sim.LIGHT — номер героя, яким керує цей ПК) і ліміт передбачення rollback у кадрах (u8,
+## v4: 0 — lockstep без передбачення).
+static func encode_start(room_index: int, input_delay: int, host_role: int, guest_role: int,
+		max_prediction: int = 0) -> PackedByteArray:
 	var buf := _header(Msg.START)
 	buf.put_u16(room_index)
 	buf.put_u8(input_delay)
 	buf.put_u8(host_role)
 	buf.put_u8(guest_role)
+	buf.put_u8(max_prediction)
 	return buf.data_array
 
 
@@ -247,7 +267,8 @@ static func encode_role_denied(role: int) -> PackedByteArray:
 
 ## Розбирає будь-який пакет. Завжди повертає {"type", "version"} і поля тіла; {} — якщо це не наш пакет, тіло обрізане,
 ## у кінці зайві байти або версія протоколу інша (крім HELLO: його тіло читаємо за будь-якої версії, щоб відповісти REJECT).
-## Поля: HELLO {godot, data_hash}; REJECT {reason}; START {room_index, input_delay, host_role, guest_role};
+## Поля: HELLO {godot, data_hash}; REJECT {reason}; START {room_index, input_delay, host_role, guest_role,
+## max_prediction};
 ## INPUT {from_frame, frames: Array[Dictionary], ack_frame, hash_frame, hash, seq}; PING {stamp, frame_advantage};
 ## PONG {stamp}; BYE {reason}; ROLE_PICK {role, lock: bool}; ROLE_STATE {host_role, host_locked, guest_role,
 ## guest_locked}; ROLE_DENIED {role}.
@@ -277,12 +298,13 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 				return {}
 			out["reason"] = buf.get_u8()
 		Msg.START:
-			if buf.get_available_bytes() < 5:
+			if buf.get_available_bytes() < 6:
 				return {}
 			out["room_index"] = buf.get_u16()
 			out["input_delay"] = buf.get_u8()
 			out["host_role"] = buf.get_u8()
 			out["guest_role"] = buf.get_u8()
+			out["max_prediction"] = buf.get_u8()
 		Msg.PING:
 			if buf.get_available_bytes() < 5:
 				return {}

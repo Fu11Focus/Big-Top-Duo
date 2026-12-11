@@ -146,7 +146,19 @@ func _test_control_messages() -> void:
 	_check(P.decode(P.encode_reject(P.Reject.DATA)).reason == P.Reject.DATA, "REJECT")
 	var s := P.decode(P.encode_start(300, 4, Sim.LIGHT, Sim.HEAVY))
 	_check(s.type == P.Msg.START and s.room_index == 300 and s.input_delay == 4 and s.host_role == Sim.LIGHT \
-			and s.guest_role == Sim.HEAVY, "START")
+			and s.guest_role == Sim.HEAVY and s.max_prediction == 0, "START (lockstep: max_prediction 0 за замовчуванням)")
+	var rs := P.decode(P.encode_start(7, 2, Sim.HEAVY, Sim.LIGHT, 8))
+	_check(rs.type == P.Msg.START and rs.input_delay == 2 and rs.max_prediction == 8, "START v4: ліміт передбачення")
+	_check(P.PROTOCOL_VERSION == 4, "версія протоколу 4 (START з max_prediction)")
+	# START v3 (без байта max_prediction, з версією 3 у заголовку) клієнт v4 не приймає
+	var v3 := P.encode_start(1, 4, 0, 1)
+	v3.resize(v3.size() - 1)
+	v3[2] = 3
+	_check(P.decode(v3).is_empty(), "START v3 відкидається")
+	# Вікно пакета INPUT: ≤ 16 непідтверджених — від найстарішого; більше — чергування (непарний — найстаріші)
+	_check(P.input_window_from(10, 20, 0) == 10 and P.input_window_from(10, 26, 0) == 10, "вікно: ≤ 16 — від найстарішого")
+	_check(P.input_window_from(10, 40, 1) == 10 and P.input_window_from(10, 40, 2) == 24,
+			"вікно: > 16 — непарний seq від найстарішого, парний — 16 найновіших")
 	_check(P.decode(P.encode_ready()).type == P.Msg.READY, "READY")
 	var ping := P.decode(P.encode_ping(0x1_2345_6789, -3))
 	_check(ping.type == P.Msg.PING and ping.stamp == 0x2345_6789, "PING: мітка за модулем 2^32")

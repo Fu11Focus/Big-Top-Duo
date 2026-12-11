@@ -2,7 +2,11 @@ class_name NetSession
 extends RefCounted
 ## Мережева сесія двох ПК (крок 7 P6, ADR-0014): рукостискання, вибір ролей, старт, PING/PONG, тайм-аут і вихід.
 ## Поверх будь-якого NetTransport (ENet у грі, LoopbackTransport у тестах). Lockstep і Sim про мережу не знають:
-## сесія лише створює Lockstep на START і передає в нього пакети INPUT.
+## сесія лише створює на START Lockstep (P6) або RollbackNet (P7, ADR-0015) і передає в нього пакети INPUT.
+##
+## Режим гри обирає хост (use_rollback) і передає в START (протокол v4): max_prediction 0 — lockstep, інакше rollback
+## з цим лімітом передбачення і затримкою вводу хоста. Гість бере обидва числа зі START (своїх налаштувань не
+## застосовує), тож command_lead rollback на обох ПК однаковий; невалідні параметри — BAD_START.
 ##
 ## Час сюди подає власник (update(now_usec)): у грі — Time.get_ticks_usec(), у тесті — змодельований годинник. Сам
 ## клас часу рушія не читає, тож увесь потік сесії відтворюється headless.
@@ -14,8 +18,9 @@ extends RefCounted
 ##   ROLES       кожен обирає роль сам (Sim.HEAVY / Sim.LIGHT) і закріплює її. Арбітр — хост: гість шле ROLE_PICK,
 ##               хост відповідає знімком ROLE_STATE; якщо роль уже закріпив напарник, той, хто закріплює другим, отримує
 ##               відмову (гість — ROLE_DENIED, хост — локально) і обирає іншу. Обидва закріпили різні — хост шле START.
-##   STARTING    START(room_index, input_delay, host_role, guest_role): обидва створюють Lockstep (local_slot = своя
-##               роль), сигнал started (гра завантажує кімнату), шлють READY.
+##   STARTING    START(room_index, input_delay, host_role, guest_role, max_prediction): обидва створюють Lockstep або
+##               RollbackNet (local_slot = своя роль), сигнал started (гра завантажує кімнату; у rollback — ще й
+##               RollbackNet.begin(flow)), шлють READY.
 ##   PLAYING     READY відправлено й отримано: кадри з 0, ввід — через LockstepFrameSource.
 ##   ENDED       BYE, REJECT, тайм-аут чи розрив — end_reason; гра повертається в локальний режим.
 ##
@@ -42,7 +47,9 @@ signal ended(reason: int)
 
 enum State { CONNECTING, HANDSHAKE, ROLES, STARTING, PLAYING, ENDED }
 ## Чому сесія скінчилась (для повідомлення гравцю).
-enum End { NONE, LOCAL_QUIT, PARTNER_QUIT, TIMEOUT, CONNECT_FAILED, DISCONNECTED, PARTNER_DESYNC, REJECTED, BAD_START }
+## DESYNC — у rollback на цьому ПК розсинхрон чи помилка сесії (RollbackNet.failed): BYE(DESYNC) напарнику, кінець.
+enum End { NONE, LOCAL_QUIT, PARTNER_QUIT, TIMEOUT, CONNECT_FAILED, DISCONNECTED, PARTNER_DESYNC, REJECTED, BAD_START,
+		DESYNC }
 
 ## Скільки чекати хоч якогось пакета від напарника, перш ніж вважати зв'язок втраченим і грати далі локально (10 с):
 ## довше, ніж будь-яке гикання Wi-Fi чи перетягування вікна, але гравець не сидить перед завислою грою вічно.
@@ -60,6 +67,12 @@ const PING_INTERVAL_SETUP_USEC := 100_000
 const RTT_HISTORY := 16
 ## Значення затримки для конструктора: «обрати за RTT на START» (лише хост).
 const AUTO_INPUT_DELAY := 0
+## Rollback-автозатримка: не менше 1 кадру (≈17 мс) — свій ввід іде в мережу на кадр раніше, ніж потрібен, і напарник
+## частіше вгадує його без відкату.
+const MIN_AUTO_ROLLBACK_DELAY := 1
+## Rollback-автозатримка: не більше 2 кадрів (≈33 мс) — решту затримки мережі маскує передбачення (ADR-0015; тонке
+## налаштування — P7 крок 8).
+const MAX_AUTO_ROLLBACK_DELAY := 2
 ## Без скількох замірів RTT хост не відправляє START при автозатримці (≈0,8 с PING-ів до старту, поки гравці ще на
 ## екрані ролей): з восьми замірів медіана витримує до трьох сплесків.
 const MIN_RTT_SAMPLES := 8
@@ -105,6 +118,13 @@ var auto_input_delay := false
 ## той, хто рахував, позаду.
 var local_frame_advantage := 0
 var remote_frame_advantage := 0
+
+## Режим гри для START (лише хост; гість бере режим зі START): rollback замість lockstep. Задати до старту гри.
+var use_rollback := false
+## Ліміт передбачення rollback зі START (0 — lockstep). Хост: те, що піде в START.
+var max_prediction := 0
+## Створюється на START у режимі rollback (тоді lockstep == null).
+var rollback: RollbackNet
 
 ## Вибір ролей. Хост тримає правду; гість — свій курсор і знімок від хоста.
 var host_role := Sim.HEAVY
@@ -188,8 +208,10 @@ func update(now_usec: int) -> void:
 	transport.flush()
 
 
-## Ввід кадрів (NetProtocol.encode_input від Lockstep) — ненадійним каналом.
+## Ввід кадрів (NetProtocol.encode_input від Lockstep чи RollbackNet) — ненадійним каналом. Порожній — пропускаємо.
 func send_input(bytes: PackedByteArray) -> void:
+	if bytes.is_empty():
+		return
 	if state == State.STARTING or state == State.PLAYING:
 		transport.send(bytes, false)
 		transport.flush() # не чекати наступного тіку: −до 16,7 мс затримки вводу в кожен бік
@@ -224,6 +246,13 @@ static func choose_input_delay(rtt_avg: float, jitter: float) -> int:
 	var budget_ms := maxf(rtt_avg, 0.0) * 0.5 + JITTER_MARGIN * maxf(jitter, 0.0)
 	var frames := ceili(budget_ms / Lockstep.FRAME_MS) + INPUT_DELAY_SLACK_FRAMES
 	return clampi(frames, MIN_AUTO_INPUT_DELAY, MAX_AUTO_INPUT_DELAY)
+
+
+## Затримка вводу rollback за RTT і розкидом: ceil((RTT/2 + JITTER_MARGIN × розкид) / кадр), у межах
+## MIN_AUTO_ROLLBACK_DELAY..MAX_AUTO_ROLLBACK_DELAY (у LAN — 1 кадр, далі — 2; решту маскує передбачення).
+static func choose_rollback_delay(rtt_avg: float, jitter: float) -> int:
+	var budget_ms := maxf(rtt_avg, 0.0) * 0.5 + JITTER_MARGIN * maxf(jitter, 0.0)
+	return clampi(ceili(budget_ms / Lockstep.FRAME_MS), MIN_AUTO_ROLLBACK_DELAY, MAX_AUTO_ROLLBACK_DELAY)
 
 
 # --- Вибір ролі (виклики з екрана вибору, лише в стані ROLES) ---
@@ -297,13 +326,18 @@ func cancel_role() -> void:
 func _handle(bytes: PackedByteArray) -> void:
 	var msg := NetProtocol.decode(bytes)
 	if msg.is_empty():
+		# Для налагоджувального HUD
 		if lockstep != null:
-			lockstep.packets_rejected += 1 # для налагоджувального HUD
+			lockstep.packets_rejected += 1
+		elif rollback != null:
+			rollback.packets_rejected += 1
 		return # чужий чи зламаний пакет (або іншої версії протоколу, крім HELLO)
 	match int(msg.type):
 		NetProtocol.Msg.INPUT:
 			if lockstep != null:
 				lockstep.receive_message(msg)
+			elif rollback != null:
+				rollback.receive_message(msg)
 		NetProtocol.Msg.PING:
 			transport.send(NetProtocol.encode_pong(int(msg.stamp)), false)
 			remote_frame_advantage = int(msg.frame_advantage)
@@ -396,10 +430,18 @@ func _send_role_state() -> void:
 
 
 func _start_game() -> void:
-	if auto_input_delay:
-		input_delay = choose_input_delay(rtt_avg_ms, jitter_ms) if _rtt_count >= MIN_RTT_SAMPLES \
-				else Lockstep.DEFAULT_INPUT_DELAY
-	_send(NetProtocol.encode_start(room_index, input_delay, host_role, guest_role))
+	var measured := _rtt_count >= MIN_RTT_SAMPLES
+	if use_rollback:
+		max_prediction = RollbackSession.MAX_PREDICTION
+		if auto_input_delay:
+			input_delay = choose_rollback_delay(rtt_avg_ms, jitter_ms) if measured else RollbackSession.INPUT_DELAY
+		else:
+			input_delay = clampi(input_delay, 0, RollbackNet.MAX_INPUT_DELAY)
+	else:
+		max_prediction = 0
+		if auto_input_delay:
+			input_delay = choose_input_delay(rtt_avg_ms, jitter_ms) if measured else Lockstep.DEFAULT_INPUT_DELAY
+	_send(NetProtocol.encode_start(room_index, input_delay, host_role, guest_role, max_prediction))
 	_begin(host_role, guest_role)
 
 
@@ -407,12 +449,17 @@ func _on_start(msg: Dictionary) -> void:
 	var h := int(msg.host_role)
 	var g := int(msg.guest_role)
 	var delay := int(msg.input_delay)
-	if h == g or h > 1 or g > 1 or delay < 1 or delay >= NetProtocol.MAX_FRAMES_PER_PACKET:
+	var prediction := int(msg.max_prediction)
+	var delay_ok := RollbackNet.params_valid(delay, prediction) if prediction > 0 \
+			else delay >= 1 and delay < NetProtocol.MAX_FRAMES_PER_PACKET
+	if h == g or h > 1 or g > 1 or not delay_ok:
 		_send(NetProtocol.encode_bye(NetProtocol.Bye.QUIT))
 		_end(End.BAD_START)
 		return
 	room_index = int(msg.room_index)
 	input_delay = delay
+	max_prediction = prediction
+	use_rollback = prediction > 0
 	host_role = h
 	guest_role = g
 	host_locked = true
@@ -420,11 +467,15 @@ func _on_start(msg: Dictionary) -> void:
 	_begin(g, h)
 
 
-## Спільна частина START: Lockstep зі своєю роллю, сигнал started (гра вантажить кімнату), READY.
+## Спільна частина START: Lockstep або RollbackNet зі своєю роллю, сигнал started (гра вантажить кімнату), READY.
 func _begin(mine: int, theirs: int) -> void:
 	local_role = mine
 	partner_role = theirs
-	lockstep = Lockstep.new(mine, input_delay)
+	if max_prediction > 0:
+		rollback = RollbackNet.new(mine, input_delay, max_prediction)
+		rollback.failed.connect(_on_rollback_failed)
+	else:
+		lockstep = Lockstep.new(mine, input_delay)
 	_set_state(State.STARTING)
 	started.emit()
 	if state == State.ENDED:
@@ -432,6 +483,15 @@ func _begin(mine: int, theirs: int) -> void:
 	_send(NetProtocol.encode_ready())
 	_ready_sent = true
 	_check_playing()
+
+
+## Помилка rollback на цьому ПК (розсинхрон, порушення інваріанту): ПК далі мовчить, тож напарник дізнається явно —
+## BYE(DESYNC) надійним каналом (транспорт досилає його перед закриттям), і сесія закінчується.
+func _on_rollback_failed(_kind: int, _frame: int) -> void:
+	if state == State.ENDED:
+		return
+	_send(NetProtocol.encode_bye(NetProtocol.Bye.DESYNC))
+	_end(End.DESYNC)
 
 
 func _check_playing() -> void:
@@ -468,7 +528,8 @@ func _set_state(s: State) -> void:
 	if log_enabled:
 		var extra := ""
 		if s == State.STARTING:
-			extra = " (кімната %d, затримка %d, роль %d)" % [room_index, input_delay, local_role]
+			extra = " (кімната %d, затримка %d, передбачення %d, роль %d)" % [room_index, input_delay, max_prediction,
+					local_role]
 		elif s == State.ENDED:
 			extra = " (причина %s, відмова %d)" % [End.keys()[end_reason], reject_reason]
 		print("[net %s] %s%s" % ["host" if is_host else "guest", State.keys()[s], extra])

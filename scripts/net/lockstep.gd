@@ -32,7 +32,7 @@ const HASH_HISTORY := 256
 ## Тривалість кадру Sim, мс (60 Гц): переводить RTT у кадри для оцінки, на якому кадрі напарник зараз.
 const FRAME_MS := Sim.STEP * 1000.0
 ## Скільки останніх номерів пакетів пам'ятаємо, щоб відрізнити повтор від запізнілого (біти int64).
-const SEQ_WINDOW := 64
+const SEQ_WINDOW := PacketSeq.WINDOW
 
 var local_slot := 0
 var remote_slot := 1
@@ -49,9 +49,16 @@ var packets_received := 0
 ## (NetSession).
 var packets_rejected := 0
 ## Пакети INPUT напарника: унікальні, повтори (той самий номер удруге) і запізнілі понад SEQ_WINDOW (не враховані).
-var packets_unique := 0
-var packets_duplicate := 0
-var packets_too_old := 0
+## Облік веде PacketSeq (спільний з RollbackNet); тут — лише читання.
+var packets_unique: int:
+	get:
+		return _rx_seq.unique
+var packets_duplicate: int:
+	get:
+		return _rx_seq.duplicate
+var packets_too_old: int:
+	get:
+		return _rx_seq.too_old
 ## Останній кадр, на якому хеші обох ПК збіглися, і сам хеш (−1 — ще не звіряли).
 var last_checked_frame := -1
 var last_checked_hash := 0
@@ -76,11 +83,8 @@ var _last_hash_frame := -1
 var _remote_max := -1
 ## Номер наступного свого пакета INPUT (u16 у пакеті).
 var _tx_seq := 0
-## Облік номерів пакетів напарника: найбільший (розгорнутий за модулем 2^16), перший і вікно отриманих:
-## біт i — пакет _rx_top − i уже був.
-var _rx_top := -1
-var _rx_first := -1
-var _rx_window := 0
+## Облік номерів пакетів напарника.
+var _rx_seq := PacketSeq.new()
 
 
 func _init(local_slot_value: int, input_delay_value: int = DEFAULT_INPUT_DELAY,
@@ -190,10 +194,7 @@ func local_frame_advantage(rtt_ms: float) -> int:
 ## Частка загублених пакетів напарника, 0..1 (з початку сесії; запізнілі, що таки дійшли, втратою не рахуються;
 ## пакети з номером до першого отриманого не рахуються ні в очікуваних, ні в унікальних).
 func packet_loss() -> float:
-	if _rx_top < 0:
-		return 0.0
-	var expected := _rx_top - _rx_first + 1
-	return clampf(float(expected - packets_unique) / float(expected), 0.0, 1.0)
+	return _rx_seq.loss()
 
 
 # --- Пакети ---
@@ -211,9 +212,7 @@ func packet_loss() -> float:
 ## втрат, щойно пакети знову доходять.
 func make_input_packet() -> PackedByteArray:
 	var oldest := clampi(_acked + 1, _local_low, _local_next - 1)
-	var from := oldest
-	if _local_next - oldest > NetProtocol.MAX_FRAMES_PER_PACKET and (_tx_seq & 1) == 0:
-		from = _local_next - NetProtocol.MAX_FRAMES_PER_PACKET
+	var from := NetProtocol.input_window_from(oldest, _local_next, _tx_seq)
 	var to := mini(from + NetProtocol.MAX_FRAMES_PER_PACKET, _local_next) # не включно
 	var frames: Array[Dictionary] = []
 	for f in range(from, to):
@@ -239,7 +238,7 @@ func receive(bytes: PackedByteArray) -> bool:
 ## Те саме для вже розібраного пакета INPUT (NetProtocol.decode).
 func receive_message(msg: Dictionary) -> void:
 	packets_received += 1
-	_track_seq(int(msg.get("seq", 0)))
+	_rx_seq.track(int(msg.get("seq", 0)))
 	# Кадри напарника: старі (уже ступлені) і наявні пропускаємо; задалеко вперед справний напарник не відправить
 	var from: int = msg.from_frame
 	var frames: Array = msg.frames
@@ -303,34 +302,6 @@ func _compare_hash(frame: int, mine: int, theirs: int) -> void:
 		desync_frame = frame
 	if first:
 		desync_detected.emit(frame)
-
-
-## Облік номера пакета напарника (u16 за модулем): унікальний, повтор чи надто старий.
-func _track_seq(seq: int) -> void:
-	if _rx_top < 0:
-		_rx_top = seq
-		_rx_first = seq
-		_rx_window = 1
-		packets_unique = 1
-		return
-	# Різниця з найбільшим за модулем 2^16 у межах −32768..32767
-	var delta := ((seq - (_rx_top & 0xffff) + 0x8000) & 0xffff) - 0x8000
-	if delta > 0:
-		_rx_window = (_rx_window << delta) | 1 if delta < SEQ_WINDOW else 1
-		_rx_top += delta
-		packets_unique += 1
-		return
-	var back := -delta
-	if back >= SEQ_WINDOW:
-		packets_too_old += 1
-	elif (_rx_window & (1 << back)) != 0:
-		packets_duplicate += 1
-	else:
-		_rx_window |= 1 << back
-		packets_unique += 1
-		# Запізнілий пакет, відправлений раніше за перший отриманий: розширюємо облік назад, інакше він рахувався б
-		# унікальним поза очікуваним діапазоном і занижував би втрату
-		_rx_first = mini(_rx_first, _rx_top - back)
 
 
 ## Прибирає свої кадри, які вже ступлені й підтверджені напарником; останній запланований лишається (носій пакета).

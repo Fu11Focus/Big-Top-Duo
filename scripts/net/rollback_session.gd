@@ -30,8 +30,16 @@ extends RefCounted
 ## лише хеш підтвердженого кадру (confirmed_frame / confirmed_hash) — коли ввід обох відомий і можливий повтор уже
 ## зроблено. Хеші передбачених кадрів назовні не виходять.
 ##
+## Порушення інваріантів (знімка кадру відкату вже немає в кільці; команди непідтвердженого кадру — так буває, якщо
+## параметри сесії на двох ПК різні чи хтось змінив їх посеред гри) не пропускаються мовчки й у release: сесія
+## переходить у стан fault (Fault, fault_frame), push_error, і далі advance() лише повертає false. Мережевий шар
+## (RollbackNet) показує це так само, як розсинхрон.
+##
 ## Типовий цикл на тіку 60 Гц: add_remote_input() для всього, що прийшло; якщо wants_local_input() — add_local_input();
 ## advance(); забрати take_effects(); якщо sim_replaced — перечитати flow.sim.
+
+## Порушення інваріанту сесії: стан далі не можна вважати правильним.
+enum Fault { NONE, SNAPSHOT_LOST, UNCONFIRMED_COMMANDS }
 
 ## Затримка свого вводу за замовчуванням, кадрів (≈33 мс): решту затримки мережі маскує передбачення.
 const INPUT_DELAY := 2
@@ -44,8 +52,9 @@ const COMMAND_LEAD := MAX_PREDICTION + 1
 ## Скільки останніх хешів кадрів тримаємо (кільце): з запасом більше за вікно передбачення, щоб власник встиг
 ## забрати хеші всіх нових підтверджених кадрів навіть після довгої зупинки.
 const HASH_RING := 64
-## Як часто рахувати хеш стану: кожен N-й кадр (1 — щокадру; хеш коштує ≈13–25 мкс).
-const DEFAULT_HASH_INTERVAL := 1
+## Як часто рахувати хеш стану за замовчуванням: частота протоколу (NetProtocol.HASH_INTERVAL); інше значення —
+## лише для офлайн-тестів ядра.
+const DEFAULT_HASH_INTERVAL := NetProtocol.HASH_INTERVAL
 
 var flow: GameFlow
 var local_slot := 0
@@ -67,6 +76,9 @@ var max_depth := 0
 var stall_frames := 0
 ## Скільки відкатів повернули іншу кімнату (GameFlow.load_state перебудував Sim).
 var room_rebuilds := 0
+## Порушення інваріанту (Fault) і кадр, на якому його виявлено (−1 — немає). Після нього сесія стоїть.
+var fault := Fault.NONE
+var fault_frame := -1
 ## За останній advance(): GameFlow.sim замінено (відкат через межу кімнати чи зміна кімнати) — малюванню перечитати.
 var sim_replaced := false
 
@@ -192,20 +204,28 @@ func can_advance() -> bool:
 ## щоб підтверджені хеші йшли далі).
 func advance() -> bool:
 	sim_replaced = false
+	if fault != Fault.NONE:
+		return false
 	if _first_wrong >= 0:
 		_rollback(_first_wrong)
 		_first_wrong = -1
+		if fault != Fault.NONE:
+			return false
 	if not can_advance():
 		stall_frames += 1
 		return false
-	_simulate(current_frame, false)
+	if not _simulate(current_frame, false):
+		return false
 	current_frame += 1
 	_prune()
 	return true
 
 
-## Останній кадр, де відомий ввід обох і стан остаточний (повтор, якщо був потрібен, уже зроблено); −1 — немає.
+## Останній кадр, де відомий ввід обох і стан остаточний (повтор, якщо був потрібен, уже зроблено); −1 — немає
+## (зокрема після помилки сесії: її стан уже не остаточний, хеші назовні не віддаються).
 func confirmed_frame() -> int:
+	if fault != Fault.NONE:
+		return -1
 	var f := mini(_remote_contig, current_frame - 1)
 	if _first_wrong >= 0:
 		f = mini(f, _first_wrong - 1)
@@ -236,7 +256,8 @@ func take_effects() -> Array[Dictionary]:
 ## Лічильники одним словником (HUD, тести).
 func stats() -> Dictionary:
 	return {"frame": current_frame, "confirmed": confirmed_frame(), "rollbacks": rollbacks,
-			"replayed": replayed_frames, "max_depth": max_depth, "stalls": stall_frames, "rebuilds": room_rebuilds}
+			"replayed": replayed_frames, "max_depth": max_depth, "stalls": stall_frames, "rebuilds": room_rebuilds,
+			"fault": fault}
 
 
 # --- Внутрішнє ---
@@ -244,7 +265,9 @@ func stats() -> Dictionary:
 ## Відкат до кадру frame і повтор до current_frame − 1.
 func _rollback(frame: int) -> void:
 	var i := frame % _snaps.size()
-	assert(_snap_frames[i] == frame, "RollbackSession: знімка кадру %d уже немає в кільці" % frame)
+	if _snap_frames[i] != frame:
+		_fail(Fault.SNAPSHOT_LOST, frame)
+		return
 	var depth := current_frame - frame
 	rollbacks += 1
 	replayed_frames += depth
@@ -253,12 +276,17 @@ func _rollback(frame: int) -> void:
 		room_rebuilds += 1
 		sim_replaced = true
 	for f in range(frame, current_frame):
-		_simulate(f, true)
+		if not _simulate(f, true):
+			return
 
 
 ## Симулює кадр f: знімок стану на початку, ввід (передбачений чи підтверджений), команди з кадру f − command_lead,
-## крок GameFlow, хеш і запис ефектів.
-func _simulate(f: int, replay: bool) -> void:
+## крок GameFlow, хеш і запис ефектів. false — кадр не симульовано: команди кадру f − command_lead ще не підтверджені
+## (Fault.UNCONFIRMED_COMMANDS; при правильних параметрах неможливо, бо ліміт передбачення < command_lead).
+func _simulate(f: int, replay: bool) -> bool:
+	if f - command_lead > _remote_contig:
+		_fail(Fault.UNCONFIRMED_COMMANDS, f - command_lead)
+		return false
 	var si := f % _snaps.size()
 	_snaps[si] = flow.save_state()
 	_snap_frames[si] = f
@@ -279,6 +307,7 @@ func _simulate(f: int, replay: bool) -> void:
 		events = flow.sim.events.duplicate(true)
 	effects.append({"frame": f, "replay": replay, "confirmed": f <= _remote_contig, "result": result,
 			"events": events})
+	return true
 
 
 ## Ввід напарника на кадр f: справжній, якщо вже прийшов, інакше найновіший отриманий з кадром < f. Пошук униз до
@@ -294,16 +323,25 @@ func _remote_input(f: int) -> Dictionary:
 
 
 ## Команди сесії, додані до вводу кадру f, у форматі GameFlow.step_frame: [{slot, cmd, arg}], слот 0, потім слот 1.
-## Кадр f на момент виклику завжди підтверджений (ліміт передбачення < command_lead).
+## Кадр f на момент виклику завжди підтверджений (перевіряє _simulate).
 func _commands_at(f: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if f < 0:
 		return out
-	assert(f <= _remote_contig, "RollbackSession: команди непідтвердженого кадру %d" % f)
 	for slot in 2:
 		for c: Dictionary in _commands[slot].get(f, []):
 			out.append({"slot": slot, "cmd": int(c.cmd), "arg": int(c.get("arg", 0))})
 	return out
+
+
+## Перше порушення інваріанту: запам'ятати, повідомити в журнал і зупинити сесію.
+func _fail(kind: Fault, frame: int) -> void:
+	if fault != Fault.NONE:
+		return
+	fault = kind
+	fault_frame = frame
+	push_error("RollbackSession: %s на кадрі %d (поточний %d) — сесію зупинено" % [Fault.keys()[kind], frame,
+			current_frame])
 
 
 ## Команди без NONE у вигляді [{cmd, arg}] (копія: власник може змінювати свій масив далі).
