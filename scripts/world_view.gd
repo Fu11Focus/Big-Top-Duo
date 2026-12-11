@@ -140,6 +140,9 @@ var action_labels: Array[String] = ["", ""]
 ## Цей тік Sim не ступив (онлайн чекає напарника чи вирівнює годинник, пауза): малюємо поточний стан, а не
 ## повторюємо інтерполяцію від prev до поточного — інакше рухоме тіло смикалося б назад на кадр.
 var hold_interpolation := false
+## Згладжування виправлень після відкату онлайн (CorrectionSmoother): зсуви героїв і ящиків, що згасають самі.
+## Заповнює main.gd (capture / correct навколо тіку rollback); локально зсуви завжди нульові.
+var smoother := CorrectionSmoother.new()
 var _time := 0.0
 
 ## Візуальний стан героїв: масштаб squash & stretch, що пружно повертається до 1.
@@ -195,6 +198,7 @@ func _ready() -> void:
 
 ## Після заміни sim (нова кімната) скидає візуальний стан.
 func reset() -> void:
+	smoother.reset()
 	_squash.clear()
 	_squash_vel.clear()
 	_debris.clear()
@@ -243,10 +247,10 @@ func interp_fraction() -> float:
 	return 1.0 if hold_interpolation else Engine.get_physics_interpolation_fraction()
 
 
-## Позиція героя між попереднім і поточним кроком симуляції.
+## Позиція героя між попереднім і поточним кроком симуляції, зі зсувом згладжування після відкату (онлайн).
 func interpolated_pos(p: Sim.Player) -> Vector2:
 	var t := interp_fraction()
-	return Vector2(lerpf(p.prev_x, p.x, t), lerpf(p.prev_y, p.y, t))
+	return Vector2(lerpf(p.prev_x, p.x, t), lerpf(p.prev_y, p.y, t)) + smoother.player_offset(p.id)
 
 
 ## Важкий, якого малює риг, або null (риг вимкнено чи важкого в кімнаті немає).
@@ -377,6 +381,7 @@ func _spawn_chip(pos: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	smoother.decay(delta)
 	# Пружина: масштаб повертається до (1, 1) з легким «перескоком»
 	for i in _squash.size():
 		var force := (Vector2.ONE - _squash[i]) * 320.0 - _squash_vel[i] * 18.0
@@ -902,7 +907,7 @@ func _draw_crates() -> void:
 	var it := interp_fraction()
 	for i in sim.crates.size():
 		var c := sim.crates[i]
-		var pos := Vector2(lerpf(c.prev_x, c.x, it), lerpf(c.prev_y, c.y, it))
+		var pos := Vector2(lerpf(c.prev_x, c.x, it), lerpf(c.prev_y, c.y, it)) + smoother.crate_offset(i)
 		var s := _crate_squash[i]
 		var base := pos + Vector2(c.w / 2, c.h)
 		# Тінь

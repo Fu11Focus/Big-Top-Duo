@@ -73,9 +73,15 @@ const AUTO_INPUT_DELAY := 0
 ## Rollback-автозатримка: не менше 1 кадру (≈17 мс) — свій ввід іде в мережу на кадр раніше, ніж потрібен, і напарник
 ## частіше вгадує його без відкату.
 const MIN_AUTO_ROLLBACK_DELAY := 1
-## Rollback-автозатримка: не більше 2 кадрів (≈33 мс) — решту затримки мережі маскує передбачення (ADR-0015; тонке
-## налаштування — P7 крок 8).
-const MAX_AUTO_ROLLBACK_DELAY := 2
+## Rollback-автозатримка: не більше 3 кадрів (50 мс) — далі керування платформера стає «ватним»; решту затримки
+## мережі маскує передбачення (ADR-0015).
+const MAX_AUTO_ROLLBACK_DELAY := 3
+## Rollback-автозатримка за типовим RTT (rtt_avg_ms — попри назву, це медіана замірів), як заведено в rollback-іграх: до цього RTT (мс) — 1 кадр (LAN,
+## одне місто), від нього — 2 кадри.
+const ROLLBACK_DELAY_2_RTT_MS := 30.0
+## Від цього RTT (мс) — 3 кадри: кожен кадр затримки на кадр скорочує відкати дій напарника й на кадр звільняє вікно
+## передбачення для сплесків мережі.
+const ROLLBACK_DELAY_3_RTT_MS := 100.0
 ## Без скількох замірів RTT хост не відправляє START при автозатримці (≈0,8 с PING-ів до старту, поки гравці ще на
 ## екрані ролей): з восьми замірів медіана витримує до трьох сплесків.
 const MIN_RTT_SAMPLES := 8
@@ -126,6 +132,8 @@ var remote_frame_advantage := 0
 var use_rollback := false
 ## Ліміт передбачення rollback зі START (0 — lockstep). Хост: те, що піде в START.
 var max_prediction := 0
+## Хост: ліміт передбачення, який піде в START у режимі rollback (гість бере зі START). Задати до старту гри.
+var rollback_max_prediction := RollbackSession.MAX_PREDICTION
 ## Створюється на START у режимі rollback (тоді lockstep == null).
 var rollback: RollbackNet
 
@@ -251,11 +259,16 @@ static func choose_input_delay(rtt_avg: float, jitter: float) -> int:
 	return clampi(frames, MIN_AUTO_INPUT_DELAY, MAX_AUTO_INPUT_DELAY)
 
 
-## Затримка вводу rollback за RTT і розкидом: ceil((RTT/2 + JITTER_MARGIN × розкид) / кадр), у межах
-## MIN_AUTO_ROLLBACK_DELAY..MAX_AUTO_ROLLBACK_DELAY (у LAN — 1 кадр, далі — 2; решту маскує передбачення).
-static func choose_rollback_delay(rtt_avg: float, jitter: float) -> int:
-	var budget_ms := maxf(rtt_avg, 0.0) * 0.5 + JITTER_MARGIN * maxf(jitter, 0.0)
-	return clampi(ceili(budget_ms / Lockstep.FRAME_MS), MIN_AUTO_ROLLBACK_DELAY, MAX_AUTO_ROLLBACK_DELAY)
+## Затримка вводу rollback за типовим RTT (хост передає rtt_avg_ms — медіану замірів): 1 кадр до ROLLBACK_DELAY_2_RTT_MS, 2 кадри до ROLLBACK_DELAY_3_RTT_MS,
+## далі 3. Розкид RTT тут не враховуємо (на відміну від lockstep): запізнілий пакет у rollback — це відкат, а не
+## зупинка, а сплески покриває вікно передбачення.
+static func choose_rollback_delay(rtt_avg: float, _jitter: float = 0.0) -> int:
+	var frames := MIN_AUTO_ROLLBACK_DELAY
+	if rtt_avg >= ROLLBACK_DELAY_3_RTT_MS:
+		frames = 3
+	elif rtt_avg >= ROLLBACK_DELAY_2_RTT_MS:
+		frames = 2
+	return clampi(frames, MIN_AUTO_ROLLBACK_DELAY, MAX_AUTO_ROLLBACK_DELAY)
 
 
 # --- Вибір ролі (виклики з екрана вибору, лише в стані ROLES) ---
@@ -435,7 +448,7 @@ func _send_role_state() -> void:
 func _start_game() -> void:
 	var measured := _rtt_count >= MIN_RTT_SAMPLES
 	if use_rollback:
-		max_prediction = RollbackSession.MAX_PREDICTION
+		max_prediction = clampi(rollback_max_prediction, 1, RollbackNet.MAX_PREDICTION_LIMIT)
 		if auto_input_delay:
 			input_delay = choose_rollback_delay(rtt_avg_ms, jitter_ms) if measured else RollbackSession.INPUT_DELAY
 		else:

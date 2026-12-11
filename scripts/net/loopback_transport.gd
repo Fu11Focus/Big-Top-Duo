@@ -13,7 +13,8 @@ extends NetTransport
 ## встановилось): усі пакети в кожен бік — одним потоком, строго по порядку, без втрат, але з періодичними сплесками
 ## затримки (head-of-line: TCP перевідправляє загублений сегмент, і все, що надіслано за цей час, чекає й потім
 ## приходить пачкою). Сплески в кожен бік — свої, розклад береться з того самого RNG каналу. Поки режим не ввімкнено,
-## RNG використовується так само, як раніше, тож наявні сценарії не змінюються.
+## RNG використовується так само, як раніше, тож наявні сценарії не змінюються. Ті самі сплески без реле (Wi-Fi,
+## перевантажений маршрут; втрати й перемішування лишаються) — Link.set_bursts.
 
 ## Спільний канал пари кінців: годинник, черги в польоті, налаштування мережі й лічильники.
 class Link:
@@ -56,6 +57,14 @@ class Link:
 	func set_relay(gap_min_ms: float, gap_max_ms: float, spike_min_ms: float, spike_max_ms: float) -> void:
 		in_order = true
 		loss = 0.0
+		spike_gap_min_usec = roundi(gap_min_ms * 1000.0)
+		spike_gap_max_usec = roundi(gap_max_ms * 1000.0)
+		spike_min_usec = roundi(spike_min_ms * 1000.0)
+		spike_max_usec = roundi(spike_max_ms * 1000.0)
+
+	## Сплески без реле (Wi-Fi, перевантажений маршрут): ненадійні пакети, як і раніше, губляться й перемішуються, але
+	## раз на gap_min..gap_max мс у кожен бік усе, надіслане за spike_min..spike_max мс, приходить пачкою після сплеску.
+	func set_bursts(gap_min_ms: float, gap_max_ms: float, spike_min_ms: float, spike_max_ms: float) -> void:
 		spike_gap_min_usec = roundi(gap_min_ms * 1000.0)
 		spike_gap_max_usec = roundi(gap_max_ms * 1000.0)
 		spike_min_usec = roundi(spike_min_ms * 1000.0)
@@ -108,9 +117,10 @@ class Link:
 		if loss > 0.0 and rng.randf() < loss:
 			lost += 1
 			return
-		_enqueue(to, now_usec + _delay(), bytes)
+		# Сплеск (set_bursts) затримує пакет до свого кінця; без сплесків _spike_release — 0 і RNG не чіпає
+		_enqueue(to, maxi(now_usec + _delay(), _spike_release(to)), bytes)
 		if duplicate_chance > 0.0 and rng.randf() < duplicate_chance:
-			_enqueue(to, now_usec + _delay(), bytes)
+			_enqueue(to, maxi(now_usec + _delay(), _spike_release(to)), bytes)
 
 	func _enqueue(to: int, at: int, bytes: PackedByteArray) -> void:
 		var q: Array = _queues[to]

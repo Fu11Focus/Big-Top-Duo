@@ -34,6 +34,12 @@ extends RefCounted
 ## сон — це завмирання. Тож QUIET_AFTER_STALL_FRAMES кадрів після довгої зупинки сну не рекомендуємо (note_stall).
 ## Різницю годинників це не зачіпає: від неї зупинки по 1–2 тіки.
 ##
+## Rollback (P7 крок 8, RollbackFrameSource): там хибний сон майже нічого не коштує, зате кожен кадр переваги з'їдає
+## вікно передбачення, тож параметри інші — ROLLBACK_* нижче (configure_rollback): поріг 1 кадр із відкиданням
+## дробової частини, як у GGRS (github.com/gschup/ggrs, time_sync.rs: average_frame_advantage), без тиші після зупинок
+## (як у GGPO й GGRS), з підтвердженням переваги двома вікнами поспіль (ROLLBACK_CONFIRM_FRAMES — наше, проти хибних
+## снів на сплесках мережі). Сам сон RollbackFrameSource розтягує по одному тіку (а не блоком), як bevy_ggrs.
+##
 ## Детермінізм: FrameSync впливає лише на те, КОЛИ ПК ступає кадр, а не на те, що в ньому.
 
 ## Скільки останніх кадрів усереднюємо переваги (GGPO FRAME_WINDOW_SIZE = 40, timesync.h:14): ≈0,67 с гри, згладжує
@@ -52,7 +58,7 @@ const MIN_FRAME_ADVANTAGE := 2
 const MAX_FRAME_ADVANTAGE := 9
 ## Після рекомендованого сну наступна — не раніше ніж через стільки кадрів (1 с). GGPO RECOMMENDATION_INTERVAL = 240
 ## (p2p.cpp:10, 4 с). Адаптовано до 60: у rollback між снами годинник може «відпливти» на кілька кадрів без жодної
-## зупинки (вікно передбачення 8 кадрів), а в lockstep запас лише ≈ input_delay − RTT/2 кадрів: що далі між снами
+## зупинки (вікно передбачення — RollbackSession.MAX_PREDICTION кадрів), а в lockstep запас лише ≈ input_delay − RTT/2 кадрів: що далі між снами
 ## відпливає швидший ПК, то більше він стоїть на межі зупинками. За звичайних годинників (розбіжність у мільйонних)
 ## різниці між 60 і 240 немає; за різниці частот 3% з інтервалом 240 зупинок майже стільки ж, як без вирівнювання.
 ## Інваріант GGPO зберігається: інтервал більший за вікно (40), тож кожна рекомендація бачить наслідки попереднього сну.
@@ -66,6 +72,23 @@ const LONG_STALL_TICKS := 6
 ## разом ≈ 85–100 кадрів, з запасом. Коротша тиша (100) пропускала хибні сни на реле (tests/test_net_sync.gd).
 const QUIET_AFTER_STALL_FRAMES := 120
 
+## Rollback: гальмуємо, щойно ми попереду в середньому на цілий кадр (GGRS рахує int((remote − local) / 2) і в
+## bevy_ggrs сповільнює гру за будь-якого значення > 0). Перевага з'їдає вікно передбачення того, хто попереду: він
+## раніше впирається в ліміт і зупиняється.
+const ROLLBACK_MIN_FRAME_ADVANTAGE := 1
+## Rollback: наступна рекомендація — не раніше ніж через стільки кадрів (1 с, як RECOMMENDATION_INTERVAL у GGRS):
+## вікно (40 кадрів) і звіт напарника (PING раз на 15 кадрів + дорога) мають побачити наслідки попереднього сну.
+const ROLLBACK_RECOMMENDATION_INTERVAL := 60
+
+## Rollback: рекомендація видається, лише якщо перевага тримається стільки кадрів поспіль (два вікна, ≈1,3 с). Сплеск
+## затримки мережі на кілька кадрів занижує свою оцінку (кадр напарника застарів — «ми попереду») і за поріг в 1 кадр
+## давав хибний сон, після якого «попереду» опинявся напарник і спав уже він: у профілі плейтесту (tools/net_lab.gd,
+## сплески до 300 мс) обидва ПК пропускали по ≈30–37 тіків за хвилину. Сплеск минає швидше, ніж за два вікна, а різниця
+## годинників — ні; з підтвердженням там само 2–5 тіків. Ціна: справжню перевагу знімаємо на ≈1,3 с пізніше (при
+## різниці частот 1% швидший ПК тримається попереду на ≈1,6 кадру замість ≈0,8). Медіана по вікну замість
+## середнього не допомогла: сплеск до 12 кадрів займає чималу частку вікна з 40.
+const ROLLBACK_CONFIRM_FRAMES := 2 * FRAME_WINDOW_SIZE
+
 ## Параметри алгоритму (за замовчуванням — константи вище; тест підміняє їх, щоб порівняти з оригінальними GGPO).
 var min_frame_advantage := MIN_FRAME_ADVANTAGE
 var max_frame_advantage := MAX_FRAME_ADVANTAGE
@@ -73,6 +96,10 @@ var recommendation_interval := RECOMMENDATION_INTERVAL
 ## 0 — тиша після довгої зупинки вимкнена (тест порівнює з поведінкою до виправлення).
 var long_stall_ticks := LONG_STALL_TICKS
 var quiet_after_stall_frames := QUIET_AFTER_STALL_FRAMES
+## Округлення половини різниці: true — до найближчого (GGPO: int(x + 0,5)), false — відкинути дробову частину (GGRS).
+var round_half_up := true
+## Скільки кадрів поспіль рекомендація має лишатись ненульовою, перш ніж її видати (0 — одразу, як у GGPO).
+var confirm_frames := 0
 
 ## Остання ненульова рекомендація сну (кадрів) і кадр, на якому її дано (−1 — ще не було); для HUD.
 var last_recommendation := 0
@@ -86,6 +113,8 @@ var _local := PackedInt32Array()
 var _remote := PackedInt32Array()
 ## Наступна рекомендація — лише коли current_frame більший за це (GGPO _next_recommended_sleep).
 var _next_recommended_sleep := 0
+## Кадр, з якого рекомендація безперервно ненульова (−1 — зараз нульова); для confirm_frames.
+var _pending_since := -1
 ## Кадр, на якому була остання довга зупинка (нема — далеко в минулому).
 var _last_long_stall_frame := -(1 << 30)
 
@@ -95,6 +124,16 @@ func _init() -> void:
 	_remote.resize(FRAME_WINDOW_SIZE)
 	_local.fill(0)
 	_remote.fill(0)
+
+
+## Параметри для rollback (див. опис класу): поріг 1 кадр без округлення вгору, інтервал 60, без тиші після зупинок,
+## рекомендація — лише після ROLLBACK_CONFIRM_FRAMES кадрів стійкої переваги.
+func configure_rollback() -> void:
+	min_frame_advantage = ROLLBACK_MIN_FRAME_ADVANTAGE
+	recommendation_interval = ROLLBACK_RECOMMENDATION_INTERVAL
+	round_half_up = false
+	long_stall_ticks = 0
+	confirm_frames = ROLLBACK_CONFIRM_FRAMES
 
 
 ## Замір на свій кадр вводу frame (GGPO TimeSync::advance_frame, викликається з SendInput): своя перевага local і
@@ -123,7 +162,7 @@ func recommend_frame_wait_duration() -> int:
 	if advantage >= radvantage:
 		return 0
 	# Половина різниці: поки ми спимо, напарник ступає й закриває другу половину
-	var sleep_frames := int((radvantage - advantage) / 2.0 + 0.5)
+	var sleep_frames := int((radvantage - advantage) / 2.0 + (0.5 if round_half_up else 0.0))
 	if sleep_frames < min_frame_advantage:
 		return 0
 	return mini(sleep_frames, max_frame_advantage)
@@ -151,7 +190,15 @@ func poll(current_frame: int) -> int:
 		return 0
 	var sleep_frames := recommend_frame_wait_duration()
 	if sleep_frames <= 0:
+		_pending_since = -1
 		return 0
+	# Перевага має протриматись confirm_frames кадрів поспіль: сплеск мережі за цей час минає, годинник — ні
+	if confirm_frames > 0:
+		if _pending_since < 0:
+			_pending_since = current_frame
+		if current_frame - _pending_since < confirm_frames:
+			return 0
+		_pending_since = -1
 	_next_recommended_sleep = current_frame + recommendation_interval
 	last_recommendation = sleep_frames
 	last_recommendation_frame = current_frame
@@ -165,3 +212,4 @@ func _average(ring: PackedInt32Array) -> float:
 	for v in ring:
 		sum += v
 	return float(sum) / float(ring.size())
+

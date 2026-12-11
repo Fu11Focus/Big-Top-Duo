@@ -10,8 +10,10 @@ extends FrameSource
 ## 2. Ввід свого героя (input_provider) опитується щотіку. Якщо сесія чекає свого вводу — він (разом з натисканнями,
 ##    накопиченими в InputLatch за тіки без зразка) і ОДНА команда сесії з черги йдуть у RollbackNet.push_local на
 ##    кадр current_frame + input_delay; інакше натискання накопичуються в latch, щоб короткий тап не загубився.
-## 3. Якщо FrameSync рекомендує сон на N кадрів — N тіків поспіль не ступаємо (лише шлемо пакет), як у LockstepFrameSource.
-##    Відкат теж чекає першого тіку після сну: сон ≤ FrameSync.MAX_FRAME_ADVANTAGE кадрів.
+## 3. Якщо FrameSync рекомендує сон на N кадрів — пропускаємо N тіків (лише шлемо пакет), але не поспіль, а по одному
+##    раз на SLEEP_SPACING_TICKS тіків: гра не завмирає блоком, а ледь помітно сповільнюється (як bevy_ggrs, що
+##    розтягує кадр, поки session.frames_ahead() > 0). Зупинка на ліміті передбачення за цей час теж рахується як
+##    пропущений тік: вона так само відкидає нас назад на кадр.
 ## 4. RollbackNet.advance(): відкат і повтор, якщо треба, і новий кадр (або «стоп» на ліміті передбачення); звірка
 ##    хешів підтверджених кадрів — усередині RollbackNet. Записи симульованих кадрів (RollbackSession.take_effects) —
 ##    результат step(); що з них показувати — вирішує FramePresenter (дедуп повторів, важливі події — лише після
@@ -29,10 +31,15 @@ extends FrameSource
 ## Пакети від напарника приймає NetSession.update() (до step() того самого тіку).
 
 ## Що сталося в тіку (історія для HUD).
-enum Tick { STEP, STALL, SLEEP }
+## SLEEP_FIRST — перший пропущений тік рекомендації FrameSync, SLEEP — решта її тіків (сон розтягнутий, тож серії
+## тіків сну поспіль уже не відповідають рекомендаціям).
+enum Tick { STEP, STALL, SLEEP, SLEEP_FIRST }
 
 ## Скільки останніх тіків тримаємо для статистики зупинок у HUD (10 с).
 const STATS_WINDOW_TICKS := 600
+## Вирівнювання годинників: пропускаємо один тік раз на стільки тіків (≈ −12% швидкості гри на час вирівнювання), а
+## не кілька поспіль: один пропущений тік гравець майже не бачить, а блок із 2–9 — це завмирання на 33–150 мс.
+const SLEEP_SPACING_TICKS := 8
 
 var session: NetSession
 var net: RollbackNet
@@ -44,6 +51,12 @@ var align_enabled := true
 ## Скільки тіків сну ще лишилось з останньої рекомендації FrameSync, і скільки тіків проспано всього.
 var sleep_left := 0
 var total_sleep_ticks := 0
+## Раз на скільки тіків пропускаємо тік під час вирівнювання (1 — поспіль, блоком; тест порівнює з поведінкою P6).
+var sleep_spacing := SLEEP_SPACING_TICKS
+## Скільки тіків ще чекати до наступного пропуску (розтягнутий сон).
+var _sleep_wait := 0
+## Наступний пропущений тік — перший у своїй рекомендації (для статистики HUD).
+var _sleep_first := false
 ## Тіки без кадру (ліміт передбачення) поспіль і всього.
 var stall_ticks := 0
 var total_stalls := 0
@@ -62,6 +75,7 @@ func _init(session_value: NetSession, provider: Callable) -> void:
 	net = session.rollback
 	input_provider = provider
 	_history.resize(STATS_WINDOW_TICKS)
+	sync.configure_rollback()
 
 
 func queue_command(cmd: int, arg: int = 0) -> void:
@@ -99,12 +113,19 @@ func step(_flow: GameFlow) -> Array[Dictionary]:
 			sync.advance_frame(f, advantage, session.remote_frame_advantage)
 	if align_enabled and sleep_left == 0:
 		sleep_left = sync.poll(net.session.current_frame)
+		_sleep_wait = 0
+		_sleep_first = sleep_left > 0
 	if sleep_left > 0:
-		sleep_left -= 1
-		total_sleep_ticks += 1
-		_record(Tick.SLEEP)
-		session.send_input(net.make_input_packet())
-		return out
+		if _sleep_wait > 0:
+			_sleep_wait -= 1
+		else:
+			sleep_left -= 1
+			_sleep_wait = maxi(sleep_spacing, 1) - 1
+			total_sleep_ticks += 1
+			_record(Tick.SLEEP_FIRST if _sleep_first else Tick.SLEEP)
+			_sleep_first = false
+			session.send_input(net.make_input_packet())
+			return out
 	var ok := net.advance()
 	if net.session != null:
 		out = net.session.take_effects()
@@ -117,6 +138,9 @@ func step(_flow: GameFlow) -> Array[Dictionary]:
 	else:
 		stall_ticks += 1
 		total_stalls += 1
+		# Зупинка вже відкинула нас на кадр назад — стільки ж із рекомендованого сну знімаємо
+		if sleep_left > 0:
+			sleep_left -= 1
 		if net.session != null:
 			sync.note_stall(net.session.current_frame, stall_ticks)
 		_record(Tick.STALL)
@@ -147,7 +171,8 @@ func waiting_seconds() -> float:
 
 
 ## Статистика за останні STATS_WINDOW_TICKS тіків, формат LockstepFrameSource.stats(): {ticks, stalls — серій тіків
-## без кадру, stall_ticks, longest — найдовша зупинка в тіках, sleeps — снів вирівнювання, sleep_ticks}.
+## без кадру, stall_ticks, longest — найдовша зупинка в тіках, sleeps — снів вирівнювання (рекомендацій FrameSync, що
+## почались у вікні; їхні тіки розтягнуті в часі), sleep_ticks — пропущених тіків}.
 func stats() -> Dictionary:
 	var n := mini(_ticks, STATS_WINDOW_TICKS)
 	var out := {"ticks": n, "stalls": 0, "stall_ticks": 0, "longest": 0, "sleeps": 0, "sleep_ticks": 0}
@@ -162,8 +187,8 @@ func stats() -> Dictionary:
 			run += 1
 			out.stall_ticks += 1
 			out.longest = maxi(int(out.longest), run)
-		elif t == Tick.SLEEP:
-			if prev != Tick.SLEEP:
+		elif t == Tick.SLEEP or t == Tick.SLEEP_FIRST:
+			if t == Tick.SLEEP_FIRST:
 				out.sleeps += 1
 			out.sleep_ticks += 1
 		prev = t

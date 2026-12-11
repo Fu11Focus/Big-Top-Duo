@@ -411,7 +411,7 @@ func _test_commands() -> void:
 		800: [{"cmd": c.RESTART}],
 	}
 	var frames := 1000
-	var cfg := _lag_cfg(room, 230.0, 150.0, 4404)
+	var cfg := _lag_cfg(room, 230.0, 150.0, 4408)
 	cfg.frames = frames
 	cfg.plans = [plan_host, plan_guest]
 	var res := _run(cfg)

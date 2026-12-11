@@ -483,7 +483,8 @@ func _on_language_changed() -> void:
 ## Джерело кадрів за тік може симулювати кілька кадрів (rollback: відкат, повтор, новий кадр); що показати, вирішує
 ## FramePresenter: спершу показана sim наздоганяє flow.sim (нова кімната чи лише нове посилання), потім кадри по
 ## порядку: команди (CommandTracker) — з нових кадрів; події (частинки, вібрація, тости) — косметичні з дедупом при
-## повторі, важливі (номер виконано, вихід відчинено) — лише з підтверджених кадрів, рівно раз.
+## повторі, важливі (номер виконано, вихід відчинено) — лише з підтверджених кадрів, рівно раз. Позиції героїв і ящиків,
+## які відкат виправив, рендер підтягує плавно (WorldView.smoother, P7 крок 7).
 func _physics_process(_delta: float) -> void:
 	if session != null:
 		session.update(Time.get_ticks_usec())
@@ -493,6 +494,10 @@ func _physics_process(_delta: float) -> void:
 		return
 	if not _update_menu():
 		input.poll()
+	# Rollback: запам'ятати, де тіла зараз, — після відкату рендер згладить різницю (CorrectionSmoother)
+	var smoothing := frames is RollbackFrameSource
+	if smoothing:
+		view.smoother.capture(sim)
 	# Онлайн кадру може не бути (немає вводу напарника, вирівнюємо годинник, розсинхрон): тоді записів немає
 	var records := frames.step(flow)
 	var plan := presenter.present(flow, records, frames.confirmed_frame())
@@ -516,6 +521,9 @@ func _physics_process(_delta: float) -> void:
 			atmosphere.on_events(events)
 			_feedback(events, int(fr.late))
 	view.hold_interpolation = not stepped
+	# Нова кімната — зсуви скидаються; відкат у тій самій кімнаті — виправлення згладжується
+	if smoothing:
+		view.smoother.after_tick(plan, flow.sim)
 
 
 ## Вібрація й трясіння камери у відповідь на події симуляції. late — на скільки кадрів події запізнились (онлайн:
