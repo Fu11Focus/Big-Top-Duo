@@ -30,7 +30,8 @@ func on_frame_applied(_flow: GameFlow) -> void:
 ## RollbackSession.effects: {"frame": номер кадру сесії (−1 — невідомий), "replay": повтор після відкату,
 ## "confirmed": ввід обох відомий, "result": результат GameFlow.step_frame, "events": події Sim цього кадру (порожньо,
 ## якщо Sim не ступив)}. Порожній список — цього тіку кадру немає.
-## Що з цього показувати гравцю (без повторів, синхронізація sim до подій) — вирішує FramePresenter.
+## Що з цього показувати гравцю (дедуп повторів, підтвердження важливих подій, синхронізація sim до подій) —
+## вирішує FramePresenter.
 func step(flow: GameFlow) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var frame: Variant = next_frame()
@@ -44,3 +45,10 @@ func step(flow: GameFlow) -> Array[Dictionary]:
 	out.append({"frame": -1, "replay": false, "confirmed": true, "result": result, "events": events})
 	return out
 
+
+
+## Останній кадр сесії, чий стан остаточний (ввід обох відомий, повтор, якщо був потрібен, уже зроблено), після
+## останнього step(): до нього FramePresenter показує відкладені важливі події. −1 — немає. Локальна гра й lockstep
+## дають лише остаточні записи (confirmed = true), тож їм це не потрібно.
+func confirmed_frame() -> int:
+	return -1

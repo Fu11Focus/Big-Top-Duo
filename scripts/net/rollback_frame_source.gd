@@ -14,7 +14,8 @@ extends FrameSource
 ##    Відкат теж чекає першого тіку після сну: сон ≤ FrameSync.MAX_FRAME_ADVANTAGE кадрів.
 ## 4. RollbackNet.advance(): відкат і повтор, якщо треба, і новий кадр (або «стоп» на ліміті передбачення); звірка
 ##    хешів підтверджених кадрів — усередині RollbackNet. Записи симульованих кадрів (RollbackSession.take_effects) —
-##    результат step(); що з них показувати — вирішує FramePresenter (без повторів).
+##    результат step(); що з них показувати — вирішує FramePresenter (дедуп повторів, важливі події — лише після
+##    підтвердження кадру, confirmed_frame()).
 ## 5. Пакет INPUT напарнику — після advance(), щоб ack і хеш підтвердженого кадру були найсвіжіші.
 ##
 ## Команди сесії (пауза, перезапуск, вибір кімнати) їдуть у кадрі вводу й застосовуються на кадрі
@@ -121,6 +122,13 @@ func step(_flow: GameFlow) -> Array[Dictionary]:
 		_record(Tick.STALL)
 	session.send_input(net.make_input_packet())
 	return out
+
+
+## Підтверджений кадр сесії після останнього step() (RollbackSession.confirmed_frame); −1 — сесії вже немає.
+func confirmed_frame() -> int:
+	if not net.is_running() or net.session == null:
+		return -1
+	return net.session.confirmed_frame()
 
 
 ## Номер останнього нового симульованого кадру сесії (−1 — ще жодного).

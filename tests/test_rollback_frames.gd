@@ -4,7 +4,8 @@ extends SceneTree
 ## (спершу синхронізація показаної sim, потім показані кадри без повторів); команди сесії — через CommandTracker.
 ##
 ## Перевіряє: обидва ПК грають з відкатами, хеші підтверджених кадрів збігаються (звірка RollbackNet без помилок);
-## показані записи — кожен кадр рівно раз і по порядку, повтори не показуються; команди сесії з черги обох ПК
+## нові кадри плану — кожен рівно раз і по порядку (повтори й досилання подій — окремо, без команд); важливі події
+## (room_complete, exit_open) під 60±25 і 230±150 мс — рівно ті, що в еталонному прогоні, рівно раз; команди сесії з черги обох ПК
 ## застосовуються на обох однаково, тости про дії напарника — рівно раз; після відкату через перезапуск flow.sim —
 ## новий об'єкт тієї самої кімнати (REBIND), показана sim завжди наздоганяє flow.sim; розсинхрон — сигнал
 ## NetSession.rollback_failed (точка дампу) приходить до ended, а розсинхрон, виявлений усередині step() (звірка своїх
@@ -31,7 +32,45 @@ const PLAY_TICKS := 900
 ## Скільки тіків після псування стану даємо на кінець сесії.
 const END_DEADLINE_TICKS := 300
 
+## Кімната для важливих подій: зірка посередині (exit_open), вихід праворуч (room_complete); номер виконано —
+## перехід через GameFlow.NEXT_ROOM_FRAMES знову в неї ж (одна кімната).
+const EXIT_ROOM: Array[String] = [
+	"##########################",
+	"#........................#",
+	"#........................#",
+	"#........................#",
+	"#.1.2.......*.......EE...#",
+	"##########################",
+]
+## Скільки тіків грають сценарії важливих подій (за висока затримка гра часто стоїть на ліміті передбачення).
+const IMPORTANT_TICKS := 2400
+
 var failures := 0
+
+
+## Ввід героя для кімнати EXIT_ROOM: здалеку йде до виходу, поблизу — блукає туди-сюди й підстрибує, тож номер
+## виконується в непередбачуваний кадр (передбачення вводу напарника часто помиляється саме тут).
+class ExitWalker:
+	extends RefCounted
+	## Кадрів між змінами наміру.
+	const BLOCK := 3
+	## Ближче за стільки тайлів до виходу — блукання.
+	const NEAR_TILES := 2.5
+	var seed_value := 0
+
+	func _init(s: int) -> void:
+		seed_value = s
+
+	func input_for(f: int, w: Sim, slot: int) -> Dictionary:
+		var h := (((seed_value * 7919 + (f / BLOCK) * 104729) * 1103515245 + 12345) & 0x7fffffff) >> 8
+		var p := w.players[slot]
+		var ex := 0.0
+		for c: Vector2i in w.level.exit_cells:
+			ex += (c.x + 0.5) * Sim.TILE
+		ex /= maxf(1.0, w.level.exit_cells.size())
+		var dx := ex - (p.x + p.w * 0.5)
+		var move := signf(dx) if absf(dx) > NEAR_TILES * Sim.TILE else float(h % 3 - 1)
+		return {"move_x": move, "jump": f % BLOCK == 0 and (h / 3) % 3 == 0}
 
 
 ## Один ПК: сесія, гра, джерело кадрів і все, що «показано» (як у main.gd).
@@ -63,6 +102,15 @@ class Peer:
 	var notices: Array[int] = []
 	## Порядок сигналів кінця сесії ("failed", "ended").
 	var signals: Array[String] = []
+	## Кімната гри (Callable(index) → LevelData); невалідний — кімнати Rooms.
+	var loader: Callable
+	## Показані важливі події FramePresenter у порядку показу: "кадр:тип".
+	var important: Array[String] = []
+	## Важливі події з непідтверджених записів ("кадр:тип" → true) і з першого прогону кадрів — для статистики.
+	var predicted_important := {}
+	var first_important := {}
+	## Свій квантований ввід за кадрами сесії (для еталонного прогону).
+	var inputs: Array[Dictionary] = []
 
 	func net() -> RollbackNet:
 		return session.rollback
@@ -76,6 +124,7 @@ class Peer:
 func _init() -> void:
 	_test_play()
 	_test_commands()
+	_test_important_events()
 	_test_desync_signal()
 	_test_desync_in_step()
 	_test_presenter()
@@ -128,7 +177,7 @@ func _pair(cfg: Dictionary) -> Dictionary:
 
 ## Сигнал started — як main.gd _on_net_started: кімната з нуля, RollbackNet.begin(flow) до READY, джерело кадрів.
 func _on_started(p: Peer) -> void:
-	p.flow = _flow(p.session.room_index)
+	p.flow = _flow(p.session.room_index) if not p.loader.is_valid() else GameFlow.new(p.loader, 1, 0)
 	p.tracker.reset(p.session.local_role)
 	if p.session.rollback != null:
 		p.session.rollback.begin(p.flow)
@@ -157,7 +206,8 @@ func _handshake(peers: Array[Peer], link: LoopbackTransport.Link) -> bool:
 
 
 ## Тік ПК t — як main.gd _physics_process: сесія, команди з плану в чергу (CommandTracker.on_queued), тік джерела кадрів,
-## план FramePresenter: спершу кімната / перечитання sim, потім показані кадри. Повертає записи тіку.
+## план FramePresenter: спершу кімната / перечитання sim, потім показані кадри (команди — з нових, важливі події — у
+## Peer.important). Повертає записи тіку.
 func _tick(p: Peer, t: int, now: int) -> Array[Dictionary]:
 	var none: Array[Dictionary] = []
 	p.session.update(now)
@@ -172,19 +222,36 @@ func _tick(p: Peer, t: int, now: int) -> Array[Dictionary]:
 		if rec.replay:
 			p.replay_count += 1
 			p.replay_events += (rec.events as Array).size()
-	var plan := p.presenter.present(p.flow, records)
+		for e: Dictionary in rec.events:
+			if FramePresenter.IMPORTANT_EVENTS.has(String(e.type)):
+				var k := "%d:%s" % [int(rec.frame), String(e.type)]
+				if not rec.confirmed:
+					p.predicted_important[k] = true
+				if not rec.replay:
+					p.first_important[k] = true
+	var rs := p.net().session if p.net() != null else null
+	if rs != null:
+		while p.inputs.size() < rs.local_next():
+			p.inputs.append(rs.local_frame(p.inputs.size()).input)
+	var plan := p.presenter.present(p.flow, records, p.source.confirmed_frame())
 	match plan.room:
 		FramePresenter.Room.REBIND:
 			p.rebinds += 1
 		FramePresenter.Room.ROOM:
-			# Нова кімната не з показаного кадру, а лише з повтору
-			if not FramePresenter.shown_records(records).any(func(r: Dictionary) -> bool: return r.result.room_started):
+			# Нова кімната не з нового кадру, а лише з повтору
+			if not records.any(func(r: Dictionary) -> bool: return not r.replay and r.result.room_started):
 				p.room_changes += 1
 	# Події показуються вже після синхронізації: показана sim — та, на яку вони посилаються
 	if p.presenter.shown_sim != p.flow.sim or p.presenter.shown_room != p.flow.room_index:
 		p.stale_sim += 1
 	for fr: Dictionary in plan.frames:
 		var f: int = fr.frame
+		for e: Dictionary in fr.events:
+			if FramePresenter.IMPORTANT_EVENTS.has(String(e.type)):
+				p.important.append("%d:%s" % [f, String(e.type)])
+		if not fr.new:
+			_check(fr.applied.is_empty() and not fr.stepped, "%s: досилання подій із командами чи кроком" % p.name)
+			continue
 		if f >= 0:
 			if f != p.shown_next:
 				p.shown_bad += 1
@@ -315,6 +382,73 @@ func _test_commands() -> void:
 					p.flow.room_index, room])
 		_stats_line(what, peers)
 	_release(peers)
+
+
+## Важливі події (room_complete, exit_open) під 60±25 і 230±150 мс: на кожному ПК кожна показана рівно раз, у
+## порядку кадрів і точно ті, що в еталонному прогоні (той самий ввід обох, підтверджений, без мережі), до
+## підтвердженого кадру ПК; жодної хибної з передбачення (а хибні в передбаченні мають траплятися — ExitWalker
+## блукає біля виходу). Подія лише в повторі тут рідкісна (передбачення частіше дає зайве, ніж пропускає) — її
+## точно перевіряє tests/test_frame_presenter.gd.
+func _test_important_events() -> void:
+	var loader := func(_index: int) -> LevelData:
+		return LevelData.parse(EXIT_ROOM)
+	var cases: Array[Dictionary] = [{"seed": 9507, "latency_ms": 60.0, "jitter_ms": 25.0, "loss": 0.02},
+			{"seed": 9508, "latency_ms": 230.0, "jitter_ms": 150.0, "loss": 0.02}]
+	# Скільки важливих подій з'являлось у передбаченні, але не в еталоні (хибні, мали не показатись), — за всі випадки
+	var false_total := 0
+	for cfg in cases:
+		var what := "важливі події %d±%d мс" % [int(cfg.latency_ms), int(cfg.jitter_ms)]
+		var r := _pair(cfg)
+		var peers: Array[Peer] = r.peers
+		for i in 2:
+			peers[i].loader = loader
+			peers[i].gen = ExitWalker.new(int(cfg.seed) * 31 + i)
+		if not _handshake(peers, r.link):
+			_check(false, "%s: рукостискання" % what)
+			_release(peers)
+			continue
+		if _play(peers, r.link, IMPORTANT_TICKS, what):
+			_check_clean(peers, what)
+			# Еталон: той самий ввід обох героїв без мережі й відкатів
+			var last := maxi(peers[0].net().session.confirmed_frame(), peers[1].net().session.confirmed_frame())
+			var ref_flow := GameFlow.new(loader, 1, 0)
+			var ref: Array[String] = []
+			var ref_frames: Array[int] = []
+			for f in last + 1:
+				var inputs: Array = [{}, {}]
+				for p in peers:
+					inputs[p.session.local_role] = p.inputs[f]
+				if ref_flow.step_frame({"inputs": inputs, "commands": []}).stepped:
+					for e: Dictionary in ref_flow.sim.events:
+						if FramePresenter.IMPORTANT_EVENTS.has(String(e.type)):
+							ref.append("%d:%s" % [f, String(e.type)])
+							ref_frames.append(f)
+			var completes := ref.filter(func(k: String) -> bool: return k.ends_with("room_complete")).size()
+			_check(completes >= 3, "%s: в еталоні лише %d room_complete — тест нічого не перевіряє" % [what, completes])
+			var parts: Array[String] = []
+			for p in peers:
+				var c := p.net().session.confirmed_frame()
+				var expected: Array[String] = []
+				for i in ref.size():
+					if ref_frames[i] <= c:
+						expected.append(ref[i])
+				_check(p.important == expected, "%s: %s — показано %s, еталон %s" % [what, p.name, str(p.important),
+						str(expected)])
+				var false_pred := 0
+				for k: String in p.predicted_important:
+					if not ref.has(k):
+						false_pred += 1
+						false_total += 1
+				var replay_only := 0
+				for k: String in expected:
+					if not p.first_important.has(k):
+						replay_only += 1
+				parts.append("%s: показано %d (хибних у передбаченні %d, лише в повторі %d)" % [p.name,
+						p.important.size(), false_pred, replay_only])
+			print("  %s — еталон %d (room_complete %d); %s" % [what, ref.size(), completes, "; ".join(parts)])
+			_stats_line(what, peers)
+		_release(peers)
+	_check(false_total > 0, "важливі події: жодної хибної в передбаченні — тест не перевіряє, що їх не показано")
 
 
 ## Зіпсований стан на хості: розсинхрон виявлено, NetSession.rollback_failed (точка дампу, крок 9) — до ended, кінець

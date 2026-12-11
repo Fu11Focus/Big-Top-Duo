@@ -24,7 +24,8 @@ extends RefCounted
 ## само, як уперше. Порядок — як у GameFlow.step_frame (слот 0, потім слот 1).
 ##
 ## Побічні ефекти: кожен симульований кадр (і новий, і повтор) кладе в effects запис {frame, replay, confirmed, result
-## (результат GameFlow.step_frame), events (копія sim.events, якщо Sim ступив)}. Без дедупу — це крок 6.
+## (результат GameFlow.step_frame), events (копія sim.events, якщо Sim ступив)}. Без дедупу: що показувати, вирішує
+## FramePresenter (крок 6). confirmed = true означає остаточний прогін кадру: він уже ніколи не повториться.
 ##
 ## Хеші: після кожного кадру (кратного hash_interval) рахується GameFlow.state_hash(); для звірки між ПК віддається
 ## лише хеш підтвердженого кадру (confirmed_frame / confirmed_hash) — коли ввід обох відомий і можливий повтор уже

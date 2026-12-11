@@ -272,6 +272,7 @@ func _on_net_ended(reason: int) -> void:
 func _reset_command_state() -> void:
 	commands.reset(_my_slot())
 	_partner_pause_toast = false
+	presenter.reset_effects()
 
 
 ## Кадр екрана ролей: ←/→ (хрестовина, стік, A/D, стрілки) — курсор, A — закріпити, B — скасувати.
@@ -480,8 +481,9 @@ func _on_language_changed() -> void:
 ## Поки меню тримає гру, ввід не опитуємо (як і раніше): гравці не приєднуються, перезапуск не спрацьовує.
 ## Онлайн: спершу сесія (прийом пакетів, тайм-аути); поки ролі не обрано — лише екран ролей.
 ## Джерело кадрів за тік може симулювати кілька кадрів (rollback: відкат, повтор, новий кадр); що показати, вирішує
-## FramePresenter: спершу показана sim наздоганяє flow.sim (нова кімната чи лише нове посилання), потім нові кадри —
-## звуки, частинки, вібрація, тости, CommandTracker — без повторів.
+## FramePresenter: спершу показана sim наздоганяє flow.sim (нова кімната чи лише нове посилання), потім кадри по
+## порядку: команди (CommandTracker) — з нових кадрів; події (частинки, вібрація, тости) — косметичні з дедупом при
+## повторі, важливі (номер виконано, вихід відчинено) — лише з підтверджених кадрів, рівно раз.
 func _physics_process(_delta: float) -> void:
 	if session != null:
 		session.update(Time.get_ticks_usec())
@@ -492,7 +494,8 @@ func _physics_process(_delta: float) -> void:
 	if not _update_menu():
 		input.poll()
 	# Онлайн кадру може не бути (немає вводу напарника, вирівнюємо годинник, розсинхрон): тоді записів немає
-	var plan := presenter.present(flow, frames.step(flow))
+	var records := frames.step(flow)
+	var plan := presenter.present(flow, records, frames.confirmed_frame())
 	match plan.room:
 		FramePresenter.Room.ROOM:
 			_on_room_started()
@@ -507,15 +510,17 @@ func _physics_process(_delta: float) -> void:
 		_on_commands_applied(fr.applied)
 		if fr.stepped:
 			stepped = true
-			var events: Array[Dictionary] = fr.events
+		var events: Array[Dictionary] = fr.events
+		if not events.is_empty():
 			view.on_events(events)
 			atmosphere.on_events(events)
-			_feedback(events)
+			_feedback(events, int(fr.late))
 	view.hold_interpolation = not stepped
 
 
-## Вібрація й трясіння камери у відповідь на події симуляції.
-func _feedback(events: Array[Dictionary]) -> void:
+## Вібрація й трясіння камери у відповідь на події симуляції. late — на скільки кадрів події запізнились (онлайн:
+## важливі показуються лише з підтвердженого кадру; FramePresenter), щоб тост не пережив відлік до наступної кімнати.
+func _feedback(events: Array[Dictionary], late: int = 0) -> void:
 	for e in events:
 		var id: int = e.id
 		match e.type:
@@ -554,7 +559,7 @@ func _feedback(events: Array[Dictionary]) -> void:
 			"room_complete":
 				_rumble(0, 0.5, 0.3)
 				_rumble(1, 0.5, 0.3)
-				_toast(tr("hud.room_complete"), GameFlow.NEXT_ROOM_FRAMES * Sim.STEP)
+				_toast(tr("hud.room_complete"), maxi(GameFlow.NEXT_ROOM_FRAMES - late, 1) * Sim.STEP)
 			"bump":
 				if e.target != -1:
 					_rumble(id, 0.5, 0.1)
