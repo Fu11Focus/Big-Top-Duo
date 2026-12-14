@@ -107,9 +107,19 @@ const DASH_KICK := 7.0         # ривок легкого: на скільки 
 const KICK_DECAY := 14.0       # як швидко поштовх камери повертається на місце (1/с; більше — коротший)
 ## Для розробника: дописати в кінець послідовності заморожений пул H (ADR-0013) блоком «Архів».
 const INCLUDE_FROZEN_POOLS := false
+## Для розробника: «-- --steam-probe» замість гри відкриває технічну пробу Steam (tools/steam_probe.tscn).
+## У звичайній збірці гри папки tools/ немає — тоді прапорець нічого не робить.
+const STEAM_PROBE_ARG := "--steam-probe"
+const STEAM_PROBE_SCENE := "res://tools/steam_probe.tscn"
 
 
 func _ready() -> void:
+	if OS.get_cmdline_user_args().has(STEAM_PROBE_ARG) and ResourceLoader.exists(STEAM_PROBE_SCENE):
+		set_process(false)
+		set_physics_process(false)
+		set_process_unhandled_key_input(false)
+		get_tree().change_scene_to_file.call_deferred(STEAM_PROBE_SCENE)
+		return
 	var frozen: Array[RoomPool] = []
 	if INCLUDE_FROZEN_POOLS:
 		frozen = [RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)]
