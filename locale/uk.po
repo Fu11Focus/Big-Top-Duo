@@ -153,6 +153,16 @@ msgstr "Грати разом"
 msgid "menu.main.quit"
 msgstr "Вийти"
 
+msgid "menu.main.play_online"
+msgstr "Грати онлайн"
+
+#. Пояснення на недоступному пункті «Грати онлайн»: у збірці немає Steam; клієнт Steam не запущено
+msgid "menu.main.online.no_plugin"
+msgstr "без Steam"
+
+msgid "menu.main.online.no_client"
+msgstr "запустіть Steam"
+
 #. Кнопки-підказки внизу меню (ButtonPrompt): підпис дії біля значка кнопки
 msgid "ui.prompt.select"
 msgstr "Вибрати"
@@ -202,6 +212,98 @@ msgstr "Складні"
 msgid "menu.rooms.block.frozen"
 msgstr "Архів генератора"
 
+#. Екран «Грати онлайн» (через Steam): заголовок і пункти
+msgid "menu.online.title"
+msgstr "Грати онлайн"
+
+msgid "menu.online.invite_friend"
+msgstr "Запросити друга"
+
+msgid "menu.online.wait_invite"
+msgstr "Чекати запрошення"
+
+msgid "menu.online.back"
+msgstr "Назад"
+
+#. Екран «Грати онлайн»: відповідь на запрошення друга
+msgid "menu.online.invited.title"
+msgstr "Запрошення"
+
+msgid "menu.online.accept"
+msgstr "Прийняти"
+
+msgid "menu.online.decline"
+msgstr "Відхилити"
+
+#. Екран «Грати онлайн»: скасувати очікування чи з'єднання; спробувати ще раз після помилки
+msgid "menu.online.cancel"
+msgstr "Скасувати"
+
+msgid "menu.online.retry"
+msgstr "Спробувати ще раз"
+
+#. Екран «Грати онлайн»: рядок над списком друзів, поки нікого не запрошено
+msgid "menu.online.status.pick_friend"
+msgstr "Кого запросити? Тут друзі, які зараз у мережі Steam."
+
+#. Екран «Грати онлайн»: запрошення надіслано. {name} — нік друга в Steam
+msgid "menu.online.status.waiting_for"
+msgstr "Запрошення надіслано. Чекаємо на {name}…"
+
+#. Екран «Грати онлайн»: у гравця взагалі немає друзів у Steam
+msgid "menu.online.status.no_friends"
+msgstr "У вашому списку друзів Steam поки нікого немає."
+
+#. Екран «Грати онлайн»: друзі є, але всі не в мережі
+msgid "menu.online.status.none_online"
+msgstr "Нікого з друзів зараз немає в мережі. Щойно друг зайде в Steam, він з'явиться тут."
+
+#. Екран «Грати онлайн»: Steam не прийняв запрошення
+msgid "menu.online.status.invite_failed"
+msgstr "Не вдалося надіслати запрошення. Спробуйте ще раз."
+
+#. Екран «Грати онлайн»: гість чекає запрошення
+msgid "menu.online.status.waiting_invite"
+msgstr "Чекаємо запрошення. Попросіть друга вибрати у своїй грі «Запросити друга»."
+
+#. Екран «Грати онлайн»: прийшло запрошення. {name} — нік друга в Steam
+msgid "menu.online.status.invited"
+msgstr "{name} запрошує в гру"
+
+#. Екран «Грати онлайн»: позначки на квитку друга в списку
+msgid "menu.online.friend.invited"
+msgstr "запрошено"
+
+#. Друг заходив у лобі й вийшов до початку гри
+msgid "menu.online.friend.left"
+msgstr "запросити ще раз"
+
+msgid "menu.online.friend.in_game"
+msgstr "у цій грі"
+
+#. Екран «Грати онлайн»: чому скінчилась онлайн-гра (ті самі причини, що hud.net.end.*, але гравець уже в меню)
+msgid "menu.online.end.partner_quit"
+msgstr "Напарник вийшов із гри."
+
+msgid "menu.online.end.timeout"
+msgstr "Зв'язок з напарником втрачено."
+
+msgid "menu.online.end.connect_failed"
+msgstr "Не вдалося під'єднатися до напарника."
+
+msgid "menu.online.end.disconnected"
+msgstr "З'єднання розірвано."
+
+msgid "menu.online.end.partner_desync"
+msgstr "У напарника розсинхрон. Гру зупинено."
+
+#. {frame} — номер кадру сесії
+msgid "menu.online.end.desync"
+msgstr "Розсинхрон на кадрі {frame}. Гру зупинено."
+
+msgid "menu.online.end.bad_start"
+msgstr "Не вдалося почати гру: хост надіслав хибний старт."
+
 #. Онлайн (P6): заголовок вікна гри, щоб розрізнити два вікна на одному ПК
 msgid "hud.net.window.host"
 msgstr "Duo — хост"
@@ -226,13 +328,12 @@ msgstr "напарник"
 msgid "hud.net.roles.partner_locked"
 msgstr "напарник ✓"
 
-#. Підказка внизу екрана ролей: {confirm} і {back} — підписи кнопок геймпада
-msgid "hud.net.roles.hint"
-msgstr "← → — вибір      {confirm} · Enter — підтвердити      {back} · Backspace — скасувати"
+#. Кнопки-підказки внизу екрана ролей: закріпити роль під курсором, зняти закріплення
+msgid "hud.net.roles.prompt.lock"
+msgstr "Закріпити"
 
-#. Дописується до підказки екрана очікування й ролей онлайн: вихід у головне меню
-msgid "hud.net.roles.exit_hint"
-msgstr "Start · P — у головне меню"
+msgid "hud.net.roles.prompt.unlock"
+msgstr "Скасувати"
 
 #. Рядок стану під вибором ролі. {address} — адреса хоста, {port} — порт
 msgid "hud.net.status.connecting"

@@ -20,20 +20,22 @@ extends RefCounted
 ## Новий пункт: значення в Item, ключ перекладу в ITEM_KEYS, дія в ACTIONS — і додати його в список items
 ## (app.gd вирішує, які пункти показати; заглушок без дії в меню немає).
 
-enum Item { PLAY_LOCAL, QUIT }
+enum Item { PLAY_LOCAL, PLAY_ONLINE, QUIT }
 
 ## Ключі перекладу пунктів.
 const ITEM_KEYS := {
 	Item.PLAY_LOCAL: "menu.main.play_local",
+	Item.PLAY_ONLINE: "menu.main.play_online",
 	Item.QUIT: "menu.main.quit",
 }
 ## Що пункт просить у застосунку (тип дії з update).
 const ACTIONS := {
 	Item.PLAY_LOCAL: "play_local",
+	Item.PLAY_ONLINE: "play_online",
 	Item.QUIT: "quit",
 }
 ## Пункти за замовчуванням, згори донизу.
-const DEFAULT_ITEMS: Array[int] = [Item.PLAY_LOCAL, Item.QUIT]
+const DEFAULT_ITEMS: Array[int] = [Item.PLAY_LOCAL, Item.PLAY_ONLINE, Item.QUIT]
 ## Кнопки, відпускання яких чекає вибраний пункт: у грі вони одразу щось зробили б.
 const HOLD_BUTTONS: Array[String] = ["confirm", "toggle", "up"]
 ## Скільки кадрів щонайбільше вибраний пункт чекає відпускання кнопок (30 кадрів = 0,5 с): кнопка, що «залипла»,
@@ -117,7 +119,7 @@ func pointer_click(index: int) -> void:
 
 
 ## Один кадр: стан кнопок (зведених і по пристроях) → що зробити застосунку.
-## {"type": "none" | "play_local" | "quit"}.
+## {"type": "none" | "play_local" | "play_online" | "quit"}.
 func update(buttons: Dictionary, devices: Dictionary = {}) -> Dictionary:
 	var pressed := _input.edges(buttons, devices)
 	var none := {"type": "none"}

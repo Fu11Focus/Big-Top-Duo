@@ -1,8 +1,9 @@
 class_name RoleSelectView
 extends Control
-## Екран вибору ролі онлайн-сесії (крок 7 P6): дві картки «Важкий» / «Легкий», позначки, хто на якій стоїть і хто
-## закріпив, рядок стану й підказка. Лише малює: стан — у NetSession, тексти вже перекладені приходять з main.gd.
-## Як і меню паузи, кнопки лише показують стан (без фокусу й миші): підсвічена картка — курсор цього ПК.
+## Екран вибору ролі онлайн-сесії (крок 7 P6; вигляд «Квиток» — P8 крок 4): два квитки «Важкий» / «Легкий»
+## (TicketItem), позначки, хто на якій ролі стоїть і хто закріпив, рядок стану й кнопки-підказки (ButtonPrompt).
+## Лише малює: стан — у NetSession, тексти вже перекладені приходять з main.gd. Квиток у фокусі — курсор цього ПК,
+## кольором героя цієї ролі; у закріпленої ролі відірвано корінець. Фокус Godot не використовуємо.
 
 ## Миша навелась на картку ролі role (Sim.HEAVY / Sim.LIGHT); клік лівою по ній. Що з цим робити, вирішує main.gd
 ## (курсор і закріплення ролі в NetSession — як ←/→ і A).
@@ -11,16 +12,19 @@ signal clicked(role: int)
 
 ## Ширина вікна, px (екран 1920 × 1080).
 const PANEL_WIDTH := 900.0
-## Ширина картки ролі, px.
+## Ширина картки ролі (квитка), px.
 const CARD_WIDTH := 360.0
 
 var _title: Label
-var _role_buttons: Array[Button] = []
-## Картки ролей цілком (назва й позначки під нею) — зона влучання миші.
+var _tickets: Array[TicketItem] = []
+## Картки ролей цілком (квиток і позначки під ним) — зона влучання миші.
 var _cards: Array[Control] = []
 var _marks: Array[Label] = []
 var _status: Label
-var _hint: Label
+var _prompts: HBoxContainer
+var _role_names: Array[String] = ["", ""]
+var _dim := false
+var _prompt_labels: Array[String] = []
 
 
 func _ready() -> void:
@@ -56,14 +60,10 @@ func _ready() -> void:
 		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(card)
 		_cards.append(card)
-		var b := Button.new()
-		b.theme_type_variation = &"MenuItem"
-		b.toggle_mode = true
-		b.focus_mode = Control.FOCUS_NONE
-		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		card.add_child(b)
-		_role_buttons.append(b)
+		var t := TicketItem.new()
+		t.set_ticket_size(CARD_WIDTH)
+		card.add_child(t)
+		_tickets.append(t)
 		var mark := Label.new()
 		mark.theme_type_variation = &"Heading"
 		mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -76,10 +76,9 @@ func _ready() -> void:
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status)
-	_hint = Label.new()
-	_hint.theme_type_variation = &"Caption"
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_hint)
+	_prompts = ButtonPrompt.row([])
+	_prompts.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(_prompts)
 	visible = false
 
 
@@ -101,19 +100,50 @@ func card_rect(role: int) -> Rect2:
 	return _cards[role].get_global_rect()
 
 
-## Незмінні тексти (уже перекладені): заголовок, назви ролей у порядку слотів Sim, підказка.
-func set_texts(title: String, role_names: Array[String], hint: String) -> void:
+## Квиток ролі role (для тестів).
+## Підказка дії на екрані ролей (опис для ButtonPrompt.row): роль вільна — A з підписом lock_label («Закріпити»);
+## уже закріплена — B з підписом unlock_label («Скасувати»). Одна з двох, не обидві.
+static func action_prompt(input: InputManager, locked: bool, lock_label: String, unlock_label: String) -> Dictionary:
+	if locked:
+		return ButtonPrompt.for_action(input, JOY_BUTTON_B, InputManager.MENU_BACK_KEY_LABEL, unlock_label)
+	return ButtonPrompt.for_action(input, JOY_BUTTON_A, InputManager.MENU_CONFIRM_KEY_LABEL, lock_label)
+
+
+## Підписи показаних кнопок-підказок зліва направо (для тестів).
+func prompt_labels() -> Array[String]:
+	return _prompt_labels.duplicate()
+
+
+func ticket(role: int) -> TicketItem:
+	return _tickets[role]
+
+
+## Незмінні тексти (уже перекладені): заголовок, назви ролей у порядку слотів Sim, кнопки-підказки (описи для
+## ButtonPrompt.row).
+func set_texts(title: String, role_names: Array[String], prompts: Array[Dictionary]) -> void:
+	_prompt_labels = []
+	for p in prompts:
+		_prompt_labels.append(String(p.label))
 	_title.text = title
-	for i in _role_buttons.size():
-		_role_buttons[i].text = role_names[i]
-	_hint.text = hint
+	_role_names = role_names.duplicate()
+	ButtonPrompt.fill_row(_prompts, prompts)
+	_update_tickets()
 
 
 ## Стан: роль під курсором цього ПК (−1 — ролі ще не обирають), позначки під кожною роллю, рядок стану.
-## dim_roles — картки неактивні (ще з'єднуємось).
-func show_state(cursor: int, marks: Array[String], status: String, dim_roles: bool) -> void:
-	for i in _role_buttons.size():
-		_role_buttons[i].button_pressed = i == cursor
-		_role_buttons[i].modulate.a = UiTokens.INACTIVE_ALPHA if dim_roles else 1.0
+## dim_roles — квитки неактивні (ще з'єднуємось). locked — роль, яку цей ПК закріпив (−1 — ще ні): її корінець
+## відірвано.
+func show_state(cursor: int, marks: Array[String], status: String, dim_roles: bool, locked: int = -1) -> void:
+	if dim_roles != _dim:
+		_dim = dim_roles
+		_update_tickets()
+	for i in _tickets.size():
+		_tickets[i].set_focused(i == cursor, TicketItem.slot_accent(i), TicketItem.slot_glow(i))
+		_tickets[i].set_torn(i == locked)
 		_marks[i].text = marks[i]
 	_status.text = status
+
+
+func _update_tickets() -> void:
+	for i in _tickets.size():
+		_tickets[i].set_content(i + 1, _role_names[i], "", _dim)

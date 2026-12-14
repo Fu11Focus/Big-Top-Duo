@@ -153,6 +153,16 @@ msgstr "Play together"
 msgid "menu.main.quit"
 msgstr "Quit"
 
+msgid "menu.main.play_online"
+msgstr "Play online"
+
+#. Reason on the unavailable "Play online" item: the build has no Steam; the Steam client is not running
+msgid "menu.main.online.no_plugin"
+msgstr "no Steam"
+
+msgid "menu.main.online.no_client"
+msgstr "start Steam"
+
 #. Button prompts at the bottom of menus (ButtonPrompt): action label next to the button glyph
 msgid "ui.prompt.select"
 msgstr "Select"
@@ -202,6 +212,98 @@ msgstr "Hard"
 msgid "menu.rooms.block.frozen"
 msgstr "Generator archive"
 
+#. "Play online" screen (via Steam): title and items
+msgid "menu.online.title"
+msgstr "Play online"
+
+msgid "menu.online.invite_friend"
+msgstr "Invite a friend"
+
+msgid "menu.online.wait_invite"
+msgstr "Wait for an invite"
+
+msgid "menu.online.back"
+msgstr "Back"
+
+#. "Play online" screen: answering a friend's invite
+msgid "menu.online.invited.title"
+msgstr "Invite"
+
+msgid "menu.online.accept"
+msgstr "Accept"
+
+msgid "menu.online.decline"
+msgstr "Decline"
+
+#. "Play online" screen: cancel waiting or connecting; try again after an error
+msgid "menu.online.cancel"
+msgstr "Cancel"
+
+msgid "menu.online.retry"
+msgstr "Try again"
+
+#. "Play online" screen: line above the friends list while nobody is invited yet
+msgid "menu.online.status.pick_friend"
+msgstr "Who do you want to invite? These friends are online on Steam right now."
+
+#. "Play online" screen: the invite is sent. {name} is the friend's Steam name
+msgid "menu.online.status.waiting_for"
+msgstr "Invite sent. Waiting for {name}…"
+
+#. "Play online" screen: the player has no Steam friends at all
+msgid "menu.online.status.no_friends"
+msgstr "Your Steam friends list is empty so far."
+
+#. "Play online" screen: there are friends, but all of them are offline
+msgid "menu.online.status.none_online"
+msgstr "None of your friends are online right now. A friend will show up here as soon as they sign in to Steam."
+
+#. "Play online" screen: Steam did not accept the invite
+msgid "menu.online.status.invite_failed"
+msgstr "Could not send the invite. Try again."
+
+#. "Play online" screen: the guest waits for an invite
+msgid "menu.online.status.waiting_invite"
+msgstr "Waiting for an invite. Ask your friend to choose \"Invite a friend\" in their game."
+
+#. "Play online" screen: an invite arrived. {name} is the friend's Steam name
+msgid "menu.online.status.invited"
+msgstr "{name} invites you to play"
+
+#. "Play online" screen: marks on a friend's ticket in the list
+msgid "menu.online.friend.invited"
+msgstr "invited"
+
+#. The friend joined the lobby and left before the game started
+msgid "menu.online.friend.left"
+msgstr "invite again"
+
+msgid "menu.online.friend.in_game"
+msgstr "in this game"
+
+#. "Play online" screen: why the online game ended (same reasons as hud.net.end.*, but the player is back in the menu)
+msgid "menu.online.end.partner_quit"
+msgstr "Your partner left the game."
+
+msgid "menu.online.end.timeout"
+msgstr "Lost connection to your partner."
+
+msgid "menu.online.end.connect_failed"
+msgstr "Could not connect to your partner."
+
+msgid "menu.online.end.disconnected"
+msgstr "Connection closed."
+
+msgid "menu.online.end.partner_desync"
+msgstr "Your partner's game went out of sync. The game was stopped."
+
+#. {frame} is the session frame number
+msgid "menu.online.end.desync"
+msgstr "Out of sync at frame {frame}. The game was stopped."
+
+msgid "menu.online.end.bad_start"
+msgstr "Could not start the game: the host sent an invalid start."
+
 #. Online (P6): window title, to tell two windows on one PC apart
 msgid "hud.net.window.host"
 msgstr "Duo — host"
@@ -226,13 +328,12 @@ msgstr "partner"
 msgid "hud.net.roles.partner_locked"
 msgstr "partner ✓"
 
-#. Hint at the bottom of the role screen: {confirm} and {back} — gamepad button labels
-msgid "hud.net.roles.hint"
-msgstr "← → — choose      {confirm} · Enter — confirm      {back} · Backspace — cancel"
+#. Button prompts at the bottom of the role screen: lock the role under the cursor, unlock it
+msgid "hud.net.roles.prompt.lock"
+msgstr "Lock in"
 
-#. Appended to the online waiting / role screen hint: leave to the main menu
-msgid "hud.net.roles.exit_hint"
-msgstr "Start · P — main menu"
+msgid "hud.net.roles.prompt.unlock"
+msgstr "Cancel"
 
 #. Status line under the role choice. {address} — host address, {port} — port
 msgid "hud.net.status.connecting"

@@ -117,6 +117,8 @@ var _quiet_until := 0
 ## Коли вдруге записати стан сесії в журнал (0 — не треба).
 var _settled_diag_at := 0
 var _was_ready := false
+## Журнал сирих колбеків Steam (порядок приходу — для розбору живого тесту).
+var _callbacks: SteamCallbackLog
 
 
 ## Водій за аргументами: cli — NetCli.parse, os_args — усі аргументи процесу, і звичайні, і після «--» (для
@@ -136,7 +138,7 @@ static func create(cli: Dictionary, os_args: PackedStringArray, service_value: S
 	online.invite_prefix = String(cli.get("steam_invite", ""))
 	online.launch_lobby = 0 if online.hosting else target
 	# Журнал сирих колбеків підписуємо раніше за лобі: у журналі колбек іде перед реакцією лобі на нього
-	online._connect_diag()
+	online._callbacks = SteamCallbackLog.new(online.service, online._log, online._limited)
 	online.lobby = SteamLobby.new(online.service)
 	online.lobby.failed.connect(online._on_lobby_failed)
 	return online
@@ -359,55 +361,6 @@ func _note(tag: String, text: String = "") -> void:
 
 
 # --- Журнал ---
-
-## Сирі колбеки Steam — у журнал, у порядку приходу (для живого тесту: порядок колбеків лобі, що приходить, коли
-## напарник закриває сесію).
-func _connect_diag() -> void:
-	# Методи, а не лямбди: лямбда тримала б посилання на водія й утворила б цикл із сервісом
-	service.lobby_created.connect(_diag_lobby_created)
-	service.lobby_joined.connect(_diag_lobby_joined)
-	service.lobby_data_updated.connect(_diag_lobby_data)
-	service.lobby_members_changed.connect(_diag_members)
-	service.join_requested.connect(_diag_join_requested)
-	service.lobby_invited.connect(_diag_invited)
-	service.session_requested.connect(_diag_session_requested)
-	service.session_failed.connect(_diag_session_failed)
-
-
-func _diag_lobby_created(result: int, id: int) -> void:
-	_log("steam callback lobby_created: result %d, lobby %s" % [result, SteamService.short_id(id)])
-
-
-func _diag_lobby_joined(id: int, response: int) -> void:
-	_log("steam callback lobby_joined: lobby %s, response %d" % [SteamService.short_id(id), response])
-
-
-func _diag_lobby_data(id: int) -> void:
-	_limited("lobby_data", "steam callback lobby_data_update: lobby %s" % SteamService.short_id(id))
-
-
-func _diag_members(id: int, who: int, chat_state: int) -> void:
-	_log("steam callback lobby_chat_update: lobby %s, member %s, state %d" % [SteamService.short_id(id),
-			SteamService.short_id(who), chat_state])
-
-
-func _diag_join_requested(id: int, friend: int) -> void:
-	_log("steam callback join_requested: lobby %s, friend %s" % [SteamService.short_id(id), SteamService.short_id(friend)])
-
-
-func _diag_invited(inviter: int, id: int, game: int) -> void:
-	_log("steam callback lobby_invite: lobby %s, from %s, game %d" % [SteamService.short_id(id),
-			SteamService.short_id(inviter), game])
-
-
-func _diag_session_requested(who: int) -> void:
-	_limited("session_request", "steam callback session_request: from %s" % SteamService.short_id(who))
-
-
-func _diag_session_failed(reason: int, who: int, connection_state: int, debug: String) -> void:
-	_limited("session_failed", "steam callback session_failed: with %s, reason %d, state %d, %s" % [
-			SteamService.short_id(who), reason, connection_state, SteamService.redact(debug)])
-
 
 func _log_lobby(text: String) -> void:
 	_log("lobby: " + text)

@@ -7,7 +7,11 @@ extends SceneTree
 ## Після кожного переходу в дереві рівно один набір вузлів екрана: одна атмосфера (WorldEnvironment), одна поточна
 ## камера, один WorldView; вузлів гри після виходу в меню не лишається, друга гра — такого ж розміру, як перша,
 ## з чистими слотами пристроїв і першою кімнатою. Логіка переходів окремо — tests/test_main_menu.gd.
+## Steam тут підставний і «не запущений» (tests/fake_steam.gd): пункт «Грати онлайн» вимкнено з поясненням, курсор і
+## миша його оминають. Онлайн через Steam на справжніх вузлах — tests/test_app_online.gd.
 ## Запуск: tools/test.sh
+
+const FakeSteam := preload("res://tests/fake_steam.gd")
 
 ## Скільки тіків фізики (60 Гц) даємо між кроками сценарію: меню й гра читають кнопки саме в тіках, а вибраний
 ## пункт спрацьовує лише після відриву корінця квитка (MenuInput.PRESS_FRAMES).
@@ -44,12 +48,18 @@ var _partner: Partner
 var _host_session: NetSession
 var _first_game_id := 0
 var _picking := false
+var _steam_world := {}
 
 
 func _initialize() -> void:
 	Engine.max_fps = 60 # headless без обмеження проскакує кадри швидше за тіки фізики
 	app = (load("res://scenes/app.tscn") as PackedScene).instantiate()
 	app.cli = NetCli.parse(PackedStringArray()) # тест не залежить від аргументів запуску
+	# І від Steam на цій машині: підставний клієнт, який «не запущено»
+	var fake := FakeSteam.new(_steam_world, 76561198000001234, "Tester")
+	fake.init_status = 2
+	app.steam_backend = fake
+	app.steam_file_log = false
 	root.add_child(app)
 	_next_tick = Engine.get_physics_frames() + SETTLE_TICKS
 
@@ -68,6 +78,11 @@ func _process(_delta: float) -> bool:
 			_check(str(ProjectSettings.get_setting("application/run/main_scene")) == "res://scenes/app.tscn",
 					"головна сцена проєкту — застосунок зі станами")
 			_check_menu("старт без аргументів")
+			_check(app.menu.items == MainMenu.DEFAULT_ITEMS and not app.menu.is_enabled(1)
+					and app.menu.reason_key(1) == SteamHub.NO_CLIENT_KEY and not app.steam.available(),
+					"без Steam «Грати онлайн» вимкнено з поясненням")
+			_check(is_equal_approx(app.menu_view.ticket(1).fill_color().a, UiTokens.INACTIVE_ALPHA),
+					"його квиток тьмяний")
 			_menu_nodes = _count(app)
 			_orphans = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 			_key(KEY_ENTER, true)
@@ -122,16 +137,21 @@ func _process(_delta: float) -> bool:
 			_check(orphans == _orphans, "вузлів поза деревом не додалось (%d і %d)" % [orphans, _orphans])
 			_check_room_flag()
 			_mouse(app.menu_view.ticket(1), false)
+			_mouse(app.menu_view.ticket(1), true)
 		13:
-			_check(app.menu.cursor == 1 and app.menu.chosen == -1 and app.game == null,
+			_check(app.menu.cursor == 0 and app.menu.chosen == -1 and app.flow.screen == AppFlow.Screen.MENU,
+					"миша над вимкненим «Грати онлайн» і клік по ньому нічого не роблять")
+			_mouse(app.menu_view.ticket(2), false)
+		14:
+			_check(app.menu.cursor == 2 and app.menu.chosen == -1 and app.game == null,
 					"рух миші над «Вийти» переносить курсор меню, нічого не вибираючи")
 			_mouse(app.menu_view.ticket(0), false)
 			_mouse(app.menu_view.ticket(0), true)
-		14:
+		15:
 			_check_game("третя гра (клік мишею по «Грати разом»)")
 			_check(app.flow.games_started == 3, "за запуск — три входи в гру")
 			_start_session(false)
-		15:
+		16:
 			_check(_partner.ended == 0, "перед виходом сесія жива")
 			app.game.quit_requested.emit() # як пункт паузи «Вийти з гри»: застосунок відкладено просить вихід
 			_after_quit.call_deferred() # черга відкладених викликів: одразу після app._apply(QUIT)
@@ -142,6 +162,8 @@ func _process(_delta: float) -> bool:
 func _after_quit() -> void:
 	_check(app.game == null and app.menu_view == null, "«Вийти з гри»: гру знищено, меню не створено")
 	_check_bye("«Вийти з гри»")
+	_check((app.steam_backend as RefCounted).shutdown_calls == 0, "Steam, який так і не піднявся, на виході не чіпаємо")
+	FakeSteam.dispose_world(_steam_world)
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	_partner = null # інакше об'єкти сесії тесту доживають до виходу, і Godot друкує «ObjectDB instances leaked»
 	_host_session = null

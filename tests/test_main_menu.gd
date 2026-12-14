@@ -5,6 +5,9 @@ extends SceneTree
 ## заважає; старт із прапорцями CLI й без них; повний цикл меню → гра → меню → гра.
 ## Запуск: tools/test.sh
 
+## Меню без «Грати онлайн»: перевірки навігації й вибору писались для двох пунктів і від складу меню не залежать.
+const LOCAL_ITEMS: Array[int] = [MainMenu.Item.PLAY_LOCAL, MainMenu.Item.QUIT]
+
 var failures := 0
 
 
@@ -19,8 +22,10 @@ func _init() -> void:
 	_test_numbers_and_disabled()
 	_test_press_delay()
 	_test_new_device()
+	_test_online_item()
 	_test_flow_start()
 	_test_flow_cycle()
+	_test_flow_online()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
 
@@ -34,7 +39,7 @@ func _tap(m: MainMenu, button: String) -> Dictionary:
 func _test_navigation() -> void:
 	var m := _main()
 	m.open()
-	_check(m.items == MainMenu.DEFAULT_ITEMS and m.cursor == 0, "на старті — «Грати разом» і «Вийти», курсор на першому")
+	_check(m.items == LOCAL_ITEMS and m.cursor == 0, "меню з двох пунктів — «Грати разом» і «Вийти», курсор на першому")
 	_check(_tap(m, "down").type == "none" and m.items[m.cursor] == MainMenu.Item.QUIT, "вниз — на «Вийти»")
 	_tap(m, "down")
 	_check(m.cursor == 0, "вниз з останнього пункту — на перший")
@@ -246,8 +251,83 @@ func _test_flow_cycle() -> void:
 			and flow.screen == AppFlow.Screen.GAME, "решта дій паузи екран не міняє")
 
 
+## «Грати онлайн» — між «Грати разом» і «Вийти»; без Steam пункт вимкнено з поясненням, курсор його перескакує.
+func _test_online_item() -> void:
+	var m := MainMenu.new()
+	m.press_frames = 0
+	m.open()
+	var expected: Array[int] = [MainMenu.Item.PLAY_LOCAL, MainMenu.Item.PLAY_ONLINE, MainMenu.Item.QUIT]
+	_check(m.items == expected and m.items == MainMenu.DEFAULT_ITEMS, "головне меню: «Грати разом», «Грати онлайн», «Вийти»")
+	_check(m.item_key(1) == "menu.main.play_online" and m.number(1) == 2, "другий квиток — «Грати онлайн»")
+	_tap(m, "down")
+	_check(_tap(m, "confirm").type == "play_online", "A на «Грати онлайн» — на екран онлайну")
+	for key: String in [SteamHub.NO_CLIENT_KEY, SteamHub.NO_PLUGIN_KEY]:
+		m.set_disabled(MainMenu.Item.PLAY_ONLINE, key)
+		m.open()
+		_check(not m.is_enabled(1) and m.reason_key(1) == key, "без Steam пункт вимкнено з поясненням (%s)" % key)
+		_tap(m, "down")
+		_check(m.items[m.cursor] == MainMenu.Item.QUIT, "курсор перескакує вимкнений «Грати онлайн»")
+		m.pointer_hover(1)
+		m.pointer_click(1)
+		_check(m.update({}).type == "none" and m.chosen == -1 and m.cursor == 2, "мишею його теж не вибрати")
+	m.set_disabled(MainMenu.Item.PLAY_ONLINE, "")
+	m.open()
+	_tap(m, "down")
+	_check(m.cursor == 1 and m.reason_key(1) == "", "Steam з'явився — пункт знову доступний")
+
+
+## Стани застосунку з екраном «Грати онлайн»: меню → онлайн → гра → (кінець сесії) онлайн → меню; запуск із
+## «+connect_lobby»; запрошення Steam у меню й у локальній грі.
+func _test_flow_online() -> void:
+	var flow := AppFlow.new(NetCli.parse(PackedStringArray()))
+	_check(flow.on_online_action("start") == AppFlow.Change.NONE and flow.screen == AppFlow.Screen.MENU,
+			"у головному меню дії екрана онлайну нічого не міняють")
+	_check(flow.on_menu_action("play_online") == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.ONLINE
+			and flow.games_started == 0, "«Грати онлайн» — на екран онлайну, гра ще не почалась")
+	_check(flow.on_menu_action("play_local") == AppFlow.Change.NONE and flow.on_game_action("main_menu") == AppFlow.Change.NONE,
+			"на екрані онлайну дії меню й гри нічого не міняють")
+	_check(flow.on_online_action("none") == AppFlow.Change.NONE and flow.on_online_action("back") == AppFlow.Change.SCREEN
+			and flow.screen == AppFlow.Screen.MENU, "«Назад» — у головне меню")
+	flow.on_menu_action("play_online")
+	_check(flow.on_online_action("start") == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.GAME
+			and flow.online_game and flow.games_started == 1 and not flow.dev_game(), "лобі готове — онлайн-гра")
+	var cli := flow.game_cli()
+	_check(cli.mode == "" and cli.steam == "" and not cli.direct, "онлайн-гра з меню — без прапорців: сесію дає застосунок")
+	_check(flow.on_steam_attention(true) == AppFlow.Change.NONE and flow.screen == AppFlow.Screen.GAME,
+			"онлайн-гру запрошення Steam не перериває")
+	_check(flow.on_game_action("online_ended") == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.ONLINE,
+			"сесія скінчилась — назад на екран онлайну")
+	flow.on_online_action("start")
+	_check(flow.on_game_action("main_menu") == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.MENU,
+			"«У головне меню» з онлайн-гри — головне меню")
+	# Локальна гра: кінець сесії її не стосується; запрошення саме гру не перериває, вхід у лобі — так
+	flow.on_menu_action("play_local")
+	_check(not flow.online_game and flow.on_game_action("online_ended") == AppFlow.Change.NONE
+			and flow.screen == AppFlow.Screen.GAME, "локальна гра: «сесія скінчилась» нічого не міняє")
+	_check(flow.on_steam_attention(false) == AppFlow.Change.NONE and flow.screen == AppFlow.Screen.GAME,
+			"запрошення під час локальної гри гру не перериває")
+	_check(flow.on_steam_attention(true) == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.ONLINE,
+			"запрошення прийняли в клієнті Steam під час локальної гри — на екран онлайну")
+	_check(flow.on_steam_attention(false) == AppFlow.Change.NONE, "на екрані онлайну — нічого: він сам покаже запрошення")
+	flow.on_online_action("back")
+	_check(flow.on_steam_attention(false) == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.ONLINE,
+			"запрошення в головному меню — одразу екран онлайну із запитом")
+	# Запуск зі Steam із «+connect_lobby <id>»
+	var launched := AppFlow.new(NetCli.parse(PackedStringArray()), 109775240000000001)
+	_check(launched.screen == AppFlow.Screen.ONLINE and launched.games_started == 0,
+			"запуск із «+connect_lobby» без прапорців — одразу екран онлайну")
+	var dev := AppFlow.new(NetCli.parse(PackedStringArray(["--steam-join"])), 109775240000000001)
+	_check(dev.screen == AppFlow.Screen.GAME and dev.dev_game() and not dev.online_game and dev.game_cli().steam == "join",
+			"з прапорцями розробника «+connect_lobby» лишається водієві з прапорців")
+	_check(dev.on_steam_attention(true) == AppFlow.Change.NONE, "гру з прапорців розробника Steam застосунку не чіпає")
+	dev.on_game_action("main_menu")
+	dev.on_menu_action("play_local")
+	_check(not dev.dev_game() and dev.on_steam_attention(true) == AppFlow.Change.SCREEN,
+			"наступна гра з меню — уже звичайна")
+
+
 ## Меню без затримки на відрив корінця: старі перевірки дивляться на очікування відпускання кнопок.
-func _main(items: Array[int] = MainMenu.DEFAULT_ITEMS) -> MainMenu:
+func _main(items: Array[int] = LOCAL_ITEMS) -> MainMenu:
 	var m := MainMenu.new(items)
 	m.press_frames = 0
 	return m
@@ -304,10 +384,11 @@ func _test_press_delay() -> void:
 	for i in MenuInput.PRESS_FRAMES - 1:
 		_check(_update(m, idle).type == "none", "кадр %d відриву корінця — у гру ще рано" % (i + 1))
 	_check(_update(m, idle).type == "play_local", "через %d кадрів (0,15 с) — у гру" % MenuInput.PRESS_FRAMES)
+	var quit_index := m.items.find(MainMenu.Item.QUIT)
 	m.open()
-	m.pointer_click(1)
+	m.pointer_click(quit_index)
 	m.update({})
-	_check(m.chosen == 1 and m.chosen_by == [MenuInput.MOUSE], "клік: вибрала миша")
+	_check(m.chosen == quit_index and m.chosen_by == [MenuInput.MOUSE], "клік: вибрала миша")
 	var frames := 0
 	while m.update({}).type != "quit" and frames < 100:
 		frames += 1

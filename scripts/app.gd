@@ -1,16 +1,25 @@
 extends Node
-## Корінь застосунку: стани «головне меню ↔ гра» (рішення — AppFlow, без вузлів). Гра — окрема сцена scenes/main.tscn
-## (main.gd): на вході створюється з нуля, на виході в меню знищується цілком — із Sim, WorldView, HUD, камерою,
-## атмосферою, слотами пристроїв і мережевою сесією, тож повторний вхід нічого не успадковує. Меню так само:
-## тло (MenuBackdrop) і MainMenuView живуть лише поки показані.
+## Корінь застосунку: стани «головне меню ↔ екран "Грати онлайн" ↔ гра» (рішення — AppFlow, без вузлів). Гра — окрема
+## сцена scenes/main.tscn (main.gd): на вході створюється з нуля, на виході в меню знищується цілком — із Sim,
+## WorldView, HUD, камерою, атмосферою, слотами пристроїв і мережевою сесією, тож повторний вхід нічого не
+## успадковує. Меню так само: тло (MenuBackdrop) і MainMenuView / OnlineMenuView живуть лише поки показані.
 ##
-## Старт: без прапорців CLI — меню; з прапорцями розробника (NetCli: --host, --join, --room, --game…) — одразу гра.
+## Старт: без прапорців CLI — меню; з прапорцями розробника (NetCli: --host, --join, --room, --game…) — одразу гра;
+## запуск зі Steam із «+connect_lobby <id>» без прапорців — екран «Грати онлайн», який одразу входить у це лобі.
+##
+## Steam гравця (SteamHub: сервіс, лобі, журнал) належить застосункові й живе між меню та грою: його крок іде
+## щокадру фізики на будь-якому екрані, тож запрошення друга видно і в головному меню. Створюється, коли вперше
+## показано меню (у грі з прапорців розробника свій водій SteamOnline — двох сервісів Steam одночасно не буває).
+## Онлайн-гра з меню: лобі готове → гра з транспортом лобі (GameScreen.start_session); сесія скінчилась → назад на
+## екран «Грати онлайн» із причиною; будь-який вихід із гри закриває лобі.
 
 const GAME_SCENE := preload("res://scenes/main.tscn")
 
 var flow: AppFlow
 ## Розібрані аргументи командного рядка (NetCli.parse); тест може задати свої до входу в дерево.
 var cli: Dictionary
+## Лобі з «+connect_lobby <id>» (0 — немає); тест може задати своє до входу в дерево.
+var launch_lobby := 0
 ## Гра (main.gd) або null, поки показано меню.
 var game: GameScreen
 var menu := MainMenu.new()
@@ -20,17 +29,33 @@ var input: InputManager
 var menu_backdrop: MenuBackdrop
 var menu_layer: CanvasLayer
 var menu_view: MainMenuView
+## Екран «Грати онлайн»: вузол (null, поки показано не його) і логіка (живе разом зі Steam).
+var online_view: OnlineMenuView
+var online: OnlineMenu
+## Steam гравця; null — меню ще не показували (гра з прапорців розробника).
+var steam: SteamHub
+## Підставний Steam замість плагіна й чи писати файл журналу — для тестів і знімання кадрів (до входу в дерево).
+var steam_backend: Object
+var steam_file_log := true
+## Поточна гра — онлайн через лобі застосунку: на виході з неї лобі закриваємо.
+var _game_online := false
+## Чому скінчилась онлайн-гра (уже перекладений текст від гри): покажемо на екрані «Грати онлайн».
+var _online_notice := ""
+## Застосунок закривається (вікно закрили чи «Вийти»): кінець сесії при цьому — не привід міняти екран.
+var _quitting := false
 
 
 func _ready() -> void:
 	if cli.is_empty():
 		cli = NetCli.parse(OS.get_cmdline_user_args())
-		# Проба Steam («-- --steam-probe») і запуск зі Steam із «+connect_lobby <id>» — теж повз меню: їх розбирає
-		# екран гри (main.gd), а до появи екрана «Грати онлайн» (P8 крок 4) меню про них не знає.
-		if OS.get_cmdline_user_args().has(GameScreen.STEAM_PROBE_ARG) \
-				or OS.get_cmdline_args().has(SteamService.CONNECT_LOBBY_ARG):
+		# Проба Steam («-- --steam-probe») — повз меню: її розбирає екран гри (main.gd)
+		if OS.get_cmdline_user_args().has(GameScreen.STEAM_PROBE_ARG):
 			cli.direct = true
-	flow = AppFlow.new(cli)
+		# Запуск зі Steam із «+connect_lobby <id>»: гравець прийняв запрошення, коли гра була вимкнена. Разом із
+		# прапорцями розробника його, як і раніше, розбирає водій SteamOnline у грі
+		if not bool(cli.direct):
+			launch_lobby = SteamService.launch_lobby_id(OS.get_cmdline_args() + OS.get_cmdline_user_args())
+	flow = AppFlow.new(cli, launch_lobby)
 	input = InputManager.new()
 	input.device_filter = cli.device
 	add_child(input)
@@ -40,24 +65,70 @@ func _ready() -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if flow.screen != AppFlow.Screen.MENU or menu_view == null:
-		return
-	var was_chosen := menu.chosen
-	var action := menu.update(input.menu_buttons(), input.menu_devices())
-	if menu.chosen >= 0 and was_chosen < 0:
-		input.rumble_menu(menu.chosen_by) # корінець квитка відірвано: «клац» у руках того, хто вибрав
-	menu_view.show_menu(menu)
+	var now := Time.get_ticks_usec()
+	if steam != null:
+		steam.update(now) # колбеки Steam і лобі — на будь-якому екрані, і під час гри теж
+	var change := AppFlow.Change.NONE
+	match flow.screen:
+		AppFlow.Screen.MENU:
+			if menu_view == null:
+				return
+			if steam.retry(now):
+				_update_menu_texts() # Steam запустили вже після гри: «Грати онлайн» оживає
+			var was_chosen := menu.chosen
+			var action := menu.update(input.menu_buttons(), input.menu_devices())
+			if menu.chosen >= 0 and was_chosen < 0:
+				input.rumble_menu(menu.chosen_by) # корінець квитка відірвано: «клац» у руках того, хто вибрав
+			menu_view.show_menu(menu)
+			change = flow.on_menu_action(action.type)
+			if change == AppFlow.Change.NONE and steam.available() and online.wants_attention(now):
+				# Друг запрошує або вхід у лобі вже почався: показуємо екран «Грати онлайн» із готовим запитом
+				change = flow.on_steam_attention(steam.lobby.state != SteamLobby.State.IDLE)
+		AppFlow.Screen.ONLINE:
+			if online_view == null:
+				return
+			steam.retry(now) # сюди без Steam потрапляють лише з «+connect_lobby»: «Спробувати ще раз» має шанс
+			var was_pressed := online.pressed_item
+			var action := online.update(input.menu_buttons(), input.menu_devices(), now)
+			if online.pressed_item >= 0 and was_pressed < 0:
+				input.rumble_menu(online.pressed_by)
+			online_view.set_model(_online_model())
+			online_view.show_menu(online)
+			if action.type == "back":
+				online.close()
+			change = flow.on_online_action(action.type)
+		AppFlow.Screen.GAME:
+			# Локальна гра з меню, а гравець прийняв запрошення в клієнті Steam: лобі вже входить — ведемо на екран онлайну
+			if steam != null and not _game_online and steam.lobby.state != SteamLobby.State.IDLE:
+				change = flow.on_steam_attention(true)
 	# Перебудову вузлів відкладаємо до кінця тіку, як і на виході з гри: камера, створена посеред тіку фізики
 	# замість щойно знищеної, не стає поточною (tests/test_app.gd)
-	var change := flow.on_menu_action(action.type)
 	if change != AppFlow.Change.NONE:
 		_apply.call_deferred(change)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	# Тимчасово: перемикання мови, доки немає меню налаштувань (етап 8); діє і в меню, і в грі
-	if event.is_pressed() and not event.is_echo() and (event as InputEventKey).physical_keycode == KEY_F2:
+	if not event.is_pressed() or event.is_echo():
+		return
+	var key := (event as InputEventKey).physical_keycode
+	if key == KEY_F2:
 		Settings.cycle_language()
+	elif key == KEY_ESCAPE and flow.screen == AppFlow.Screen.ONLINE and online_view != null:
+		online.request_back() # Esc на екрані «Грати онлайн» — «Назад», як B і Backspace
+
+
+## Закриття вікна: онлайн-сесія прощається з напарником (BYE) раніше, ніж завершиться робота зі Steam.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_quitting = true
+		if game != null and game.session != null:
+			game.session.close()
+		_shutdown_steam()
+
+
+func _exit_tree() -> void:
+	_shutdown_steam() # гра (дочірній вузол) уже вийшла з дерева й попрощалася
 
 
 ## Гра просить вийти (меню паузи): у головне меню чи із застосунку. Відкладено: гра ще в середині свого тіку.
@@ -69,32 +140,73 @@ func _on_game_quit_requested() -> void:
 	_apply.call_deferred(flow.on_game_action("quit"))
 
 
+## Онлайн-сесія гри з меню скінчилась (напарник вийшов, зв'язок утрачено, відмова, розсинхрон): лобі закриваємо
+## одразу, гравця повертаємо на екран «Грати онлайн» із причиною.
+## Коли застосунок закривається або сесію закрив сам гравець (LOCAL_QUIT), переходу немає. Причину запам'ятовуємо,
+## лише якщо перехід на екран онлайну справді відбудеться (гравець міг у цьому ж тіку вийти в головне меню).
+func _on_game_online_ended(text: String, reason: int) -> void:
+	if _quitting or reason == NetSession.End.LOCAL_QUIT:
+		return
+	if steam != null:
+		steam.game_ended(reason)
+	var change := flow.on_game_action("online_ended")
+	if change == AppFlow.Change.SCREEN:
+		_online_notice = text
+	_apply.call_deferred(change)
+
+
 func _apply(change: AppFlow.Change) -> void:
+	if _quitting:
+		return
 	match change:
 		AppFlow.Change.SCREEN:
 			_show_screen()
 		AppFlow.Change.QUIT:
+			_quitting = true
 			_free_game() # онлайн: гра на виході прощається з напарником (BYE), перш ніж процес завершиться
+			_shutdown_steam()
 			get_tree().quit()
 
 
 ## Привести вузли у відповідність до flow.screen: зайве знищити, потрібне створити.
 func _show_screen() -> void:
+	_free_game()
+	_free_menu()
 	if flow.screen == AppFlow.Screen.GAME:
-		_free_menu()
-		_free_game()
 		game = GAME_SCENE.instantiate() as GameScreen
 		game.net_cli = flow.game_cli()
 		game.menu_requested.connect(_on_game_menu_requested)
 		game.quit_requested.connect(_on_game_quit_requested)
+		_game_online = flow.online_game and steam != null
+		if _game_online:
+			game.report_net_end = true
+			game.online_ended.connect(_on_game_online_ended)
 		add_child(game)
+		if _game_online:
+			# Лобі готове: сесія поверх його транспорту, далі — екран вибору ролей самої гри
+			steam.game_started()
+			game.start_session(steam.lobby.transport, steam.lobby.is_host)
+		return
+	_ensure_steam()
+	menu_backdrop = MenuBackdrop.new()
+	add_child(menu_backdrop)
+	menu_layer = CanvasLayer.new()
+	add_child(menu_layer)
+	if flow.screen == AppFlow.Screen.ONLINE:
+		online_view = OnlineMenuView.new()
+		menu_layer.add_child(online_view)
+		online_view.hovered.connect(online.pointer_hover)
+		online_view.clicked.connect(online.pointer_click)
+		online_view.back_clicked.connect(online.pointer_back)
+		online.open(input.menu_buttons(), input.menu_devices(), _online_notice)
+		_online_notice = ""
+		if launch_lobby != 0:
+			online.join(launch_lobby, Time.get_ticks_usec())
+			launch_lobby = 0 # лише раз: повернувшись на цей екран, у те саме лобі самі вже не входимо
+		online_view.set_model(_online_model())
+		online_view.show_menu(online)
 	else:
-		_free_game()
-		_free_menu()
-		menu_backdrop = MenuBackdrop.new()
-		add_child(menu_backdrop)
-		menu_layer = CanvasLayer.new()
-		add_child(menu_layer)
+		_online_notice = "" # причина кінця гри — лише для екрана «Грати онлайн» одразу після неї
 		menu_view = MainMenuView.new()
 		menu_layer.add_child(menu_view)
 		menu_view.hovered.connect(menu.pointer_hover)
@@ -104,10 +216,29 @@ func _show_screen() -> void:
 		menu_view.show_menu(menu)
 
 
+## Steam гравця: створюється з першим показом меню й живе до виходу із застосунку.
+func _ensure_steam() -> void:
+	if steam != null:
+		return
+	steam = SteamHub.new(steam_backend, steam_file_log)
+	steam.launch_lobby = launch_lobby
+	online = OnlineMenu.new(steam.lobby)
+	online.log_sink = steam.log_line
+	steam.start(Time.get_ticks_usec())
+
+
+func _shutdown_steam() -> void:
+	if steam != null:
+		steam.shutdown()
+
+
 func _free_game() -> void:
 	if game != null:
-		game.free()
+		game.free() # онлайн: сесія на виході прощається з напарником (BYE QUIT)
 		game = null
+		if _game_online:
+			steam.game_ended() # вийшли з онлайн-гри самі: лобі покидаємо (після кінця сесії воно вже закрите)
+		_game_online = false
 
 
 func _free_menu() -> void:
@@ -118,6 +249,7 @@ func _free_menu() -> void:
 		menu_layer.free()
 		menu_layer = null
 		menu_view = null
+		online_view = null
 
 
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
@@ -126,10 +258,12 @@ func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 
 ## Перекладені тексти головного меню: назва гри, пункти-квитки з номерами, кнопка-підказка «Вибрати» (кнопка
 ## підключеного геймпада або клавіша), версія (якщо задана в project.godot, application/config/version).
-## «Назад» на головній сторінці нічого не робить, тож підказки про неї немає.
+## «Назад» на головній сторінці нічого не робить, тож підказки про неї немає. «Грати онлайн» без Steam — недоступний
+## пункт із поясненням. Екран «Грати онлайн» тут не оновлюється: його модель збирається щокадру (_online_model).
 func _update_menu_texts() -> void:
 	if menu_view == null:
 		return
+	menu.set_disabled(MainMenu.Item.PLAY_ONLINE, steam.unavailable_key())
 	var items: Array[Dictionary] = []
 	for i in menu.items.size():
 		var reason := menu.reason_key(i)
@@ -140,3 +274,29 @@ func _update_menu_texts() -> void:
 	var version := str(ProjectSettings.get_setting("application/config/version", ""))
 	menu_view.set_texts(tr("game.title"), items, prompts,
 			tr("menu.main.version").format({"version": version}) if version != "" else "")
+
+
+## Що показати на екрані «Грати онлайн» зараз (перекладені тексти для OnlineMenuView.set_model): заголовок сторінки,
+## рядок стану (або причина кінця минулої гри на корені), пункти (на сторінці друзів — ніки з позначками), підказки.
+func _online_model() -> Dictionary:
+	var state := online.status()
+	var status := tr(state.key).format({"name": state.name}) if state.key != "" else ""
+	# Причина кінця минулої гри — на корені; запрошення друга поверх неї її не ховає
+	if online.notice != "" and (online.page == OnlineMenu.Page.ROOT or online.page == OnlineMenu.Page.INVITED):
+		status = online.notice if status == "" else "%s\n%s" % [online.notice, status]
+	var items: Array[Dictionary] = []
+	var list := online.items()
+	for i in list.size():
+		if list[i] == OnlineMenu.Item.FRIEND:
+			var note := online.friend_note_key(i)
+			items.append({"number": i + 1, "text": String(online.friends[i].name), "reason": tr(note) if note != "" else ""})
+		else:
+			items.append({"number": i + 1, "text": tr(OnlineMenu.ITEM_KEYS[list[i]]), "reason": ""})
+	var prompts: Array[Dictionary] = []
+	if not list.is_empty():
+		prompts.append(ButtonPrompt.for_action(input, JOY_BUTTON_A, InputManager.MENU_CONFIRM_KEY_LABEL,
+				tr("ui.prompt.select")).merged({"action": "confirm"}))
+	prompts.append(ButtonPrompt.for_action(input, JOY_BUTTON_B, InputManager.MENU_BACK_KEY_LABEL,
+			tr("ui.prompt.back")).merged({"action": "back"}))
+	return {"page": online.page, "title": tr(online.title_key()), "logo": tr("game.title"), "status": status, "items": items,
+			"compact": online.page == OnlineMenu.Page.FRIENDS, "prompts": prompts}

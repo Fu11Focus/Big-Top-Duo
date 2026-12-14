@@ -1,12 +1,16 @@
 extends SceneTree
-## Меню на справжніх View (RoomMenuView, MainMenuView, RoleSelectView) разом із їхньою логікою (RoomMenu, MainMenu):
+## Меню на справжніх View (RoomMenuView, MainMenuView, OnlineMenuView, RoleSelectView) разом із їхньою логікою
+## (RoomMenu, MainMenu, OnlineMenu на підставному Steam):
 ## події миші проходять через _input View і розкладку вузлів, як у грі. Перевіряє квитки (рівно один у фокусі, колір
 ## фокусу гравця, відрив корінця, незсунута зона влучання, перенесення довгої назви), подвійний клік по «Кімнати»,
 ## влучання в список після прокрутки й обрізання вікном прокрутки, коліщатко, прокрутку за геймпадом після миші,
-## клік у паузі, клік по картці ролі, правило показу курсора миші.
+## клік у паузі, клік по картці ролі й квитки ролей, екран «Грати онлайн» (сторінки, список друзів із прокруткою,
+## клік по підказці «Назад»), правило показу курсора миші.
 ## Режим миші (Input.mouse_mode) headless-рушій не зберігає, тож його відновлення в GameScreen._exit_tree тут
 ## не перевірити: перевіряємо саме правило (MenuPointer.cursor_visible).
 ## Запуск: tools/test.sh
+
+const FakeSteam := preload("res://tests/fake_steam.gd")
 
 const COUNT := 24
 ## Кімната, на якій «стоїть гра»: посередині списку, щоб він був прокручений і мав куди рухатись.
@@ -26,6 +30,7 @@ func _initialize() -> void:
 func _run() -> void:
 	await _test_pause_view()
 	await _test_main_view()
+	await _test_online_view()
 	await _test_role_view()
 	await _test_prompts()
 	_test_cursor_rule()
@@ -319,6 +324,27 @@ func _test_main_view() -> void:
 			"довге пояснення лишає назві нормальну ширину (%d із %d px)" % [wordy.label_width(), MainMenuView.ITEM_WIDTH])
 	_check(wordy.size.y > view.ticket(0).size.y and wordy.size.y <= view.ticket(0).size.y * 2.0,
 			"довге пояснення переноситься: квиток вищий, але в розумних межах (%d проти %d px)" % [wordy.size.y, view.ticket(0).size.y])
+	# Справжні тексти: недоступний «Грати онлайн» з поясненням — назва в один рядок, квиток як сусідні, обома мовами
+	var locale := TranslationServer.get_locale()
+	for lang: String in ["uk", "en"]:
+		TranslationServer.set_locale(lang)
+		for reason_key: String in [SteamHub.NO_CLIENT_KEY, SteamHub.NO_PLUGIN_KEY]:
+			var real: Array[Dictionary] = [
+				{"number": 1, "text": tr("menu.main.play_local")},
+				{"number": 2, "text": tr("menu.main.play_online"), "reason": tr(reason_key), "disabled": true},
+				{"number": 3, "text": tr("menu.main.quit")},
+			]
+			view.set_texts("title", real, prompts, "")
+			await _settle()
+			var online_ticket := view.ticket(1)
+			var title_width := online_ticket.get_theme_font(&"font", &"MenuItem").get_string_size(real[1].text,
+					HORIZONTAL_ALIGNMENT_LEFT, -1, UiTokens.SIZE_MENU_ITEM).x
+			_check(is_equal_approx(online_ticket.size.y, view.ticket(0).size.y) and online_ticket.label_width() >= title_width,
+					"%s, «%s»: недоступний «Грати онлайн» — назва в один рядок, квиток звичайної висоти (%d проти %d px)" % [
+					lang, tr(reason_key), online_ticket.size.y, view.ticket(0).size.y])
+	TranslationServer.set_locale(locale)
+	view.set_texts("title", items, prompts, "")
+	await _settle()
 	var quit_rect := view.ticket(1).get_global_rect()
 	view._input(_motion(Vector2(quit_rect.position.x + 2.0, quit_rect.get_center().y)))
 	view.show_menu(menu)
@@ -335,10 +361,43 @@ func _test_role_view() -> void:
 	root.add_child(view)
 	view.hovered.connect(func(role: int) -> void: _role_hovers.append(role))
 	view.clicked.connect(func(role: int) -> void: _role_clicks.append(role))
-	view.set_texts("roles", ["heavy", "light"] as Array[String], "hint")
+	# Підказка дії — одна: «Закріпити», поки роль вільна; «Скасувати», коли закріплена
+	var pads := InputManager.new()
+	root.add_child(pads)
+	var free_prompt := RoleSelectView.action_prompt(pads, false, "lock", "unlock")
+	var locked_prompt := RoleSelectView.action_prompt(pads, true, "lock", "unlock")
+	_check(free_prompt.label == "lock" and locked_prompt.label == "unlock",
+			"підказка дії екрана ролей: вільна роль — «Закріпити», закріплена — «Скасувати»")
+	pads.free()
+	var role_prompts: Array[Dictionary] = [
+		ButtonPrompt.key_glyph("Enter").merged({"label": "lock"}),
+		ButtonPrompt.key_glyph("P").merged({"label": "menu"})]
+	view.set_texts("roles", ["heavy", "light"] as Array[String], role_prompts)
 	view.show_state(0, ["", ""] as Array[String], "", false)
 	view.visible = true
 	await _settle()
+	# Ролі — квитки: фокус кольором героя цієї ролі, у закріпленої відірвано корінець, до вибору — тьмяні
+	var heavy_ticket := view.ticket(Sim.HEAVY)
+	var light_ticket := view.ticket(Sim.LIGHT)
+	_check(heavy_ticket.is_focused() and not light_ticket.is_focused() and heavy_ticket.accent() == UiTokens.HERO_HEAVY,
+			"екран ролей: квиток під курсором у фокусі, кольором важкого")
+	_check(is_equal_approx(heavy_ticket.size.x, RoleSelectView.CARD_WIDTH) and is_equal_approx(heavy_ticket.size.y, light_ticket.size.y)
+			and heavy_ticket.label_width() > RoleSelectView.CARD_WIDTH * 0.5,
+			"квитки ролей однакові, назві вистачає місця (%d px)" % heavy_ticket.label_width())
+	view.show_state(Sim.LIGHT, ["partner", "you"] as Array[String], "pick", false)
+	_check(light_ticket.is_focused() and not heavy_ticket.is_focused() and light_ticket.accent() == UiTokens.HERO_LIGHT
+			and not light_ticket.is_torn(), "курсор на легкому — фокус кольором легкого, корінець на місці")
+	view.show_state(Sim.LIGHT, ["partner", "you"] as Array[String], "locked", false, Sim.LIGHT)
+	_check(light_ticket.is_torn() and not heavy_ticket.is_torn(), "роль закріплено — корінець її квитка відірвано")
+	view.show_state(-1, ["", ""] as Array[String], "connecting", true)
+	_check(not light_ticket.is_focused() and not light_ticket.is_torn()
+			and is_equal_approx(light_ticket.fill_color().a, UiTokens.INACTIVE_ALPHA), "ще з'єднуємось: квитки тьмяні, без фокусу")
+	view.show_state(0, ["", ""] as Array[String], "", false)
+	_check(is_equal_approx(light_ticket.fill_color().a, 1.0), "ролі вже обирають — квитки звичайні")
+	var prompt_row := view.find_children("*", "HBoxContainer", true, false).filter(
+			func(n: Node) -> bool: return n.get_child_count() == 2 and n.get_child(0) is ButtonPrompt)
+	_check(prompt_row.size() == 1 and "|".join(view.prompt_labels()) == "lock|menu",
+			"унизу екрана ролей — рядок із двох кнопок-підказок: дія й вихід")
 	var card := view.card_rect(Sim.LIGHT)
 	# Низ картки — під кнопкою з назвою ролі, де позначки гравців
 	var low := Vector2(card.get_center().x, card.end.y - 4.0)
@@ -354,6 +413,139 @@ func _test_role_view() -> void:
 	view._input(_button(heavy))
 	_check(_role_clicks.size() == 2, "схований екран ролей на мишу не реагує")
 	view.free()
+
+
+## Модель екрана «Грати онлайн» без перекладу (ключі замість текстів) — те саме, що збирає app.gd.
+func _online_model(menu: OnlineMenu) -> Dictionary:
+	var items: Array[Dictionary] = []
+	var list := menu.items()
+	for i in list.size():
+		if list[i] == OnlineMenu.Item.FRIEND:
+			items.append({"number": i + 1, "text": String(menu.friends[i].name), "reason": menu.friend_note_key(i)})
+		else:
+			items.append({"number": i + 1, "text": String(OnlineMenu.ITEM_KEYS[list[i]]), "reason": ""})
+	var prompts: Array[Dictionary] = []
+	if not list.is_empty():
+		prompts.append(ButtonPrompt.key_glyph("Enter").merged({"label": "select", "action": "confirm"}))
+	prompts.append(ButtonPrompt.key_glyph("Backspace").merged({"label": "back", "action": "back"}))
+	var status := ""
+	if menu.status().key != "":
+		status = "%s %s" % [menu.status().key, menu.status().name]
+	if menu.notice != "" and (menu.page == OnlineMenu.Page.ROOT or menu.page == OnlineMenu.Page.INVITED):
+		status = menu.notice if status == "" else "%s\n%s" % [menu.notice, status]
+	return {"page": menu.page, "title": menu.title_key(), "status": status, "items": items,
+			"compact": menu.page == OnlineMenu.Page.FRIENDS, "prompts": prompts}
+
+
+## Екран «Грати онлайн» на справжньому View з логікою на підставному Steam: квитки сторінок, рядок стану, миша,
+## клік по підказці «Назад», список друзів із прокруткою за курсором і обрізанням вікном прокрутки.
+func _test_online_view() -> void:
+	const FRIENDS := 14
+	var world := {}
+	var fake := FakeSteam.new(world, 76561198000001234, "Me")
+	for i in FRIENDS:
+		FakeSteam.new(world, 76561198000002000 + i, "Friend %02d" % i)
+		fake.friend_ids.append(76561198000002000 + i)
+	var service := SteamService.new()
+	service.start(SteamService.TEST_APP_ID, fake)
+	var lobby := SteamLobby.new(service)
+	var menu := OnlineMenu.new(lobby)
+	menu.invite_guard = 0
+	var view := OnlineMenuView.new()
+	root.add_child(view)
+	view.hovered.connect(menu.pointer_hover)
+	view.clicked.connect(menu.pointer_click)
+	view.back_clicked.connect(menu.pointer_back)
+	menu.open({}, {}, "the partner left")
+	var now := [0]
+	var actions: Array[String] = []
+	var frame := func(buttons: Dictionary = {}) -> void:
+		now[0] += 16667
+		lobby.update(now[0])
+		var a := menu.update(buttons, {}, now[0])
+		if a.type != "none":
+			actions.append(a.type)
+		view.set_model(_online_model(menu))
+		view.show_menu(menu)
+	var frames := func(count: int) -> void:
+		for i in count:
+			frame.call()
+	frame.call()
+	await _settle()
+	var focused := 0
+	for i in view.ticket_count():
+		focused += int(view.ticket(i).is_focused())
+	_check(view.ticket_count() == 3 and focused == 1 and view.ticket(0).is_focused() and view.ticket(0).accent() == UiTokens.AMBER,
+			"онлайн, корінь: три квитки, рівно один у фокусі, бурштиновий")
+	_check(view.title_text() == "menu.online.title" and view.status_text() == "the partner left",
+			"на корені — заголовок і причина кінця минулої гри")
+	_check(is_equal_approx(view.ticket(0).size.x, MainMenuView.ITEM_WIDTH) and view.list_rect().size.y < OnlineMenuView.LIST_MAX_HEIGHT,
+			"квитки тієї ж ширини, що в головному меню; короткий список не розтягнуто")
+	# Миша: наведення, клік, подвійний клік у ту саму точку
+	var wait_rect := view.ticket(1).get_global_rect()
+	view._input(_motion(Vector2(wait_rect.position.x + 2.0, wait_rect.get_center().y)))
+	frame.call()
+	_check(menu.cursor == 1 and view.ticket(1).is_focused() and not view.ticket(0).is_focused(), "наведення на «Чекати запрошення» — фокус переходить")
+	view._input(_button(wait_rect.get_center()))
+	frame.call()
+	_check(menu.pressed_item == 1 and view.ticket(1).is_torn() and menu.page == OnlineMenu.Page.ROOT, "клік — корінець відривається")
+	frames.call(MenuInput.PRESS_FRAMES)
+	await _settle()
+	_check(menu.page == OnlineMenu.Page.WAITING and view.ticket_count() == 1 and view.ticket(0).is_focused()
+			and not view.ticket(0).is_torn() and view.ticket(0).tear_amount() == 0.0,
+			"сторінка очікування: один квиток «Скасувати» у фокусі, без відірваного корінця з минулої сторінки")
+	_check(view.status_text().begins_with("menu.online.status.waiting_invite") and view.title_text() == "menu.online.wait_invite",
+			"заголовок і рядок стану — сторінки очікування")
+	view._input(_button(view.ticket(0).get_global_rect().get_center()))
+	frames.call(3)
+	_check(menu.page == OnlineMenu.Page.WAITING, "клік у ту саму точку одразу після зміни сторінки нічого не скасовує")
+	# Клік по підказці «Назад»
+	var back := view.back_prompt_rect()
+	_check(back.has_area(), "підказка «Назад» є на екрані")
+	frames.call(OnlineMenu.CLICK_GUARD)
+	view._input(_button(back.get_center()))
+	frame.call()
+	_check(menu.page == OnlineMenu.Page.ROOT and actions.is_empty(), "клік по підказці «Назад» — на корінь")
+	_check(view.status_text() == "", "причини кінця гри після повернення на корінь уже немає: рядок стану сховано")
+	# Список друзів: прокрутка за курсором, обрізання вікном
+	menu.pointer_hover(0)
+	frame.call({"confirm": true})
+	frames.call(MenuInput.PRESS_FRAMES + 3)
+	await _settle()
+	_check(menu.page == OnlineMenu.Page.FRIENDS and view.ticket_count() == FRIENDS and view.ticket(0).is_focused(),
+			"список друзів: по квитку на друга, перший у фокусі")
+	var list := view.list_rect()
+	_check(is_equal_approx(list.size.y, OnlineMenuView.LIST_MAX_HEIGHT) and view.scroll_offset() == 0,
+			"довгий список обмежено за висотою (%d px)" % list.size.y)
+	_check(view.ticket(0).size.y < MainMenuView.ITEM_WIDTH * 0.15, "квитки друзів дрібніші за пункти меню (%d px)" % view.ticket(0).size.y)
+	var last := view.ticket(FRIENDS - 1).get_global_rect().get_center()
+	_check(not list.has_point(last), "останній друг — за краєм вікна списку")
+	view._input(_motion(last))
+	view._input(_button(last))
+	frames.call(MenuInput.PRESS_FRAMES + 2)
+	_check(menu.cursor == 0 and fake.invites_sent.is_empty(), "миша над невидимим (обрізаним) квитком нічого не робить")
+	for i in FRIENDS - 1:
+		frame.call({"down": true})
+		frame.call()
+	await _settle()
+	_check(menu.cursor == FRIENDS - 1 and view.scroll_offset() > 0
+			and list.has_point(view.ticket(FRIENDS - 1).get_global_rect().get_center()), "«вниз» до останнього друга — список прокрутився за курсором")
+	var before := view.scroll_offset()
+	view._input(_button(list.get_center(), MOUSE_BUTTON_WHEEL_UP))
+	await _settle()
+	_check(view.scroll_offset() == before - OnlineMenuView.WHEEL_STEP and menu.page == OnlineMenu.Page.FRIENDS,
+			"коліщатко прокручує список; це не клік")
+	frame.call({"confirm": true})
+	frames.call(MenuInput.PRESS_FRAMES + 2)
+	await _settle()
+	_check(fake.invites_sent.size() == 1 and view.status_text().begins_with("menu.online.status.waiting_for Friend %02d" % (FRIENDS - 1)),
+			"A на другові — запрошення; рядок стану «чекаємо на <нік>»")
+	frame.call({"back": true})
+	frame.call()
+	_check(menu.page == OnlineMenu.Page.ROOT and lobby.state == SteamLobby.State.IDLE and view.ticket_count() == 3,
+			"B зі списку друзів — корінь, лобі покинуто")
+	view.free()
+	FakeSteam.dispose_world(world)
 
 
 ## Кнопки-підказки: опис дії за пристроєм і заміна рядка підказок.

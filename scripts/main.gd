@@ -9,6 +9,9 @@ extends Node2D
 signal menu_requested
 ## Меню паузи: «Вийти з гри».
 signal quit_requested
+## Онлайн-сесія, яку запустив застосунок з екрана «Грати онлайн» (report_net_end), скінчилась не з волі цього гравця:
+## text — уже перекладена причина (ті самі hud.net.end.*, що й у тості), reason — NetSession.End.
+signal online_ended(text: String, reason: int)
 
 const COLORS: Array[Color] = [UiTokens.HERO_HEAVY, UiTokens.HERO_LIGHT]
 ## Відступ слотів гравців від лівого/правого краю екрана, px: безпечна зона (телевізори обрізають краї).
@@ -22,6 +25,10 @@ const RESTART_TOAST_TIME := 1.5
 ## Відступ підпису з seed згенерованої кімнати від нижнього краю, px: на рівні рядка допомоги.
 const SEED_LABEL_BOTTOM := 16.0
 const ROLE_KEYS: Array[String] = ["hud.role.heavy", "hud.role.light"]
+## Назви кнопки виходу з екрана ролей у головне меню на значку підказки: геймпад і клавіатура (це назви клавіш,
+## а не текст для перекладу).
+const ROLE_EXIT_PAD_LABEL := "Start"
+const ROLE_EXIT_KEY_LABEL := "P"
 ## Скільки секунд висить повідомлення про кінець онлайн-сесії (відмова, тайм-аут, вихід напарника).
 const NET_MESSAGE_TIME := 6.0
 ## Скільки секунд висить повідомлення про розсинхрон зі шляхом до збереженого звіту: довше, щоб устигнути прочитати
@@ -51,6 +58,17 @@ const NET_END_KEYS := {
 	NetSession.End.PARTNER_DESYNC: "hud.net.end.partner_desync",
 	NetSession.End.DESYNC: "hud.net.end.desync",
 	NetSession.End.BAD_START: "hud.net.end.bad_start",
+}
+## Ті самі причини для екрана «Грати онлайн» (гра з меню, report_net_end): без «Граємо локально» — гравець
+## повертається в меню, а не в локальну гру.
+const NET_END_MENU_KEYS := {
+	NetSession.End.PARTNER_QUIT: "menu.online.end.partner_quit",
+	NetSession.End.TIMEOUT: "menu.online.end.timeout",
+	NetSession.End.CONNECT_FAILED: "menu.online.end.connect_failed",
+	NetSession.End.DISCONNECTED: "menu.online.end.disconnected",
+	NetSession.End.PARTNER_DESYNC: "menu.online.end.partner_desync",
+	NetSession.End.DESYNC: "menu.online.end.desync",
+	NetSession.End.BAD_START: "menu.online.end.bad_start",
 }
 const NET_REJECT_KEYS := {
 	NetProtocol.Reject.PROTOCOL: "hud.net.end.reject.protocol",
@@ -94,6 +112,11 @@ var _menu_blocking := false
 ## Аргументи задає app.gd до входу в дерево (гра з головного меню — локальна, без прапорців); порожні — читаємо самі.
 var net_cli: Dictionary
 var session: NetSession
+## Онлайн-гру запущено з екрана «Грати онлайн» (app.gd): коли сесія скінчиться, не лишаємось у локальній грі з
+## тостом, а повідомляємо застосунок (online_ended) — він поверне гравця на той екран із причиною.
+var report_net_end := false
+## Яку підказку дії зараз показує екран ролей: для закріпленої ролі («Скасувати») чи вільної («Закріпити»).
+var _role_prompts_locked := false
 ## Онлайн через Steam із CLI (--steam-host / --steam-join / «+connect_lobby», P8 крок 3); null — Steam не просили.
 var steam: SteamOnline
 ## Ключ «липкого» статусу лобі Steam, який зараз має бути на екрані ("" — немає): повертаємо його, коли згасне
@@ -185,7 +208,10 @@ func _ready() -> void:
 	input.prime()
 	if net_cli.mode != "":
 		_start_net()
-	steam = SteamOnline.create(net_cli, OS.get_cmdline_args() + OS.get_cmdline_user_args())
+	# Водій Steam із прапорців — лише для запуску розробником (direct). Гра з меню його не створює: там Steam
+	# належить застосункові (SteamHub), зокрема й запуск зі Steam із «+connect_lobby» без прапорців
+	if bool(net_cli.get("direct", false)):
+		steam = SteamOnline.create(net_cli, OS.get_cmdline_args() + OS.get_cmdline_user_args())
 	if steam != null:
 		steam.begin(Time.get_ticks_usec())
 
@@ -197,6 +223,7 @@ func _start_room() -> int:
 
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 	_update_hud()
+	_update_role_texts() # кнопки-підказки екрана ролей — підключеного геймпада
 
 
 func _local_frames() -> LocalFrameSource:
@@ -226,7 +253,8 @@ func _start_net() -> void:
 	start_session(transport, host)
 
 
-## Онлайн-сесія над готовим транспортом (ENet із CLI; у тестах — LoopbackTransport): рукостискання, екран ролей.
+## Онлайн-сесія над готовим транспортом (ENet чи Steam із CLI; транспорт лобі Steam з екрана «Грати онлайн»;
+## у тестах — LoopbackTransport): рукостискання, екран ролей.
 func start_session(transport: NetTransport, host: bool) -> void:
 	var pools: Array[String] = [RoomPool.GRAPH_PATH]
 	if INCLUDE_FROZEN_POOLS:
@@ -357,13 +385,14 @@ func _dump_desync() -> void:
 func _on_net_ended(reason: int) -> void:
 	if _leaving:
 		return # гру згортають: ні тостів, ні локальної гри після сесії
-	var key: String = NET_END_KEYS.get(reason, "")
+	var keys := NET_END_MENU_KEYS if report_net_end else NET_END_KEYS
+	var key: String = keys.get(reason, "")
 	var text := tr(key) if key != "" else ""
 	if reason == NetSession.End.REJECTED:
-		text = tr(NET_REJECT_KEYS.get(session.reject_reason, "hud.net.end.disconnected"))
+		text = tr(NET_REJECT_KEYS.get(session.reject_reason, keys[NetSession.End.DISCONNECTED]))
 	elif reason == NetSession.End.DESYNC:
 		var frame := session.rollback.fault_frame if session.rollback != null else -1
-		text = tr("hud.net.end.desync").format({"frame": frame})
+		text = tr(key).format({"frame": frame})
 	elif reason == NetSession.End.PARTNER_DESYNC:
 		_dump_desync() # напарник виявив розбіжність: свій дамп — для того самого кадру (кадр прийшов у BYE)
 	var seconds := NET_MESSAGE_TIME
@@ -384,7 +413,9 @@ func _on_net_ended(reason: int) -> void:
 	_menu_blocking = false
 	_reset_command_state()
 	role_view.visible = false
-	if text != "":
+	if report_net_end:
+		online_ended.emit(text, reason) # застосунок поверне на екран «Грати онлайн» і покаже причину там
+	elif text != "":
 		_toast(text, seconds)
 	_update_hud()
 
@@ -463,8 +494,12 @@ func _show_role_screen() -> void:
 	var status := ""
 	match st:
 		NetSession.State.CONNECTING:
-			status = tr("hud.net.status.waiting_guest").format({"port": net_cli.port}) if session.is_host \
-					else tr("hud.net.status.connecting").format({"address": "%s:%d" % [net_cli.address, net_cli.port]})
+			if net_cli.mode == "":
+				status = tr("hud.net.status.handshake") # Steam: транспорт уже з'єднаний, адрес і портів немає
+			elif session.is_host:
+				status = tr("hud.net.status.waiting_guest").format({"port": net_cli.port})
+			else:
+				status = tr("hud.net.status.connecting").format({"address": "%s:%d" % [net_cli.address, net_cli.port]})
 		NetSession.State.HANDSHAKE:
 			status = tr("hud.net.status.handshake")
 		NetSession.State.ROLES:
@@ -485,18 +520,24 @@ func _show_role_screen() -> void:
 		var partner := tr("hud.net.roles.partner_locked" if session.partner_locked() else "hud.net.roles.partner")
 		marks[mine] = you
 		marks[theirs] = partner if theirs != mine else "%s · %s" % [you, partner]
-	role_view.show_state(session.my_role() if choosing else -1, marks, status, not choosing)
+	var locked := choosing and session.my_locked()
+	if locked != _role_prompts_locked:
+		_role_prompts_locked = locked
+		_update_role_texts() # підказка: «Закріпити», поки роль вільна; «Скасувати», коли закріплена
+	role_view.show_state(session.my_role() if choosing else -1, marks, status, not choosing,
+			session.my_role() if locked else -1)
 
 
 func _update_role_texts() -> void:
 	if role_view == null:
 		return
 	var names: Array[String] = [tr(ROLE_KEYS[0]), tr(ROLE_KEYS[1])]
-	var pad := input.hint_pad()
-	var hint := tr("hud.net.roles.hint").format({
-		"confirm": input.pad_button_label(pad, JOY_BUTTON_A) if pad >= 0 else "A",
-		"back": input.pad_button_label(pad, JOY_BUTTON_B) if pad >= 0 else "B"})
-	role_view.set_texts(tr("hud.net.roles.title"), names, hint + "      " + tr("hud.net.roles.exit_hint"))
+	# Вихід у головне меню — Start на геймпаді (значка-літери в нього немає: «клавіша» з назвою) або P
+	var exit := ButtonPrompt.key_glyph(ROLE_EXIT_PAD_LABEL if input.hint_pad() >= 0 else ROLE_EXIT_KEY_LABEL)
+	exit["label"] = tr("menu.pause.main_menu")
+	var prompts: Array[Dictionary] = [RoleSelectView.action_prompt(input, _role_prompts_locked,
+			tr("hud.net.roles.prompt.lock"), tr("hud.net.roles.prompt.unlock")), exit]
+	role_view.set_texts(tr("hud.net.roles.title"), names, prompts)
 
 
 ## Закриття вікна: попередити напарника (BYE), а не змусити його чекати тайм-аут.

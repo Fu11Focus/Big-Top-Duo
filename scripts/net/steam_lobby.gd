@@ -75,7 +75,11 @@ var protocol_version := NetProtocol.PROTOCOL_VERSION
 ## онлайн» замінить це явним підтвердженням (accept_invite / decline_invite). Приймаються тільки запрошення від
 ## друзів і не в ті лобі / не від тих друзів, де вхід уже скінчився несумісною версією чи чужим лобі.
 var auto_accept_invites := false
-## Останнє неприйняте запрошення: {friend_id, lobby_id} (порожній — немає).
+## Запам'ятовувати лише запрошення від друзів (екран «Грати онлайн»): запрошення стороннього відкидається ще до
+## запису в pending_invite, тож не стирає запрошення друга, яке гравець саме розглядає. Dev-прапорці лишають false.
+var friends_only_invites := false
+## Останнє неприйняте запрошення: {friend_id, lobby_id, at_usec — час кроку лобі, коли воно прийшло} (порожній —
+## немає).
 var pending_invite := {}
 ## Скільки запитів сесії від чужих (не напарника) відхилено й закрито.
 var ignored_requests := 0
@@ -151,6 +155,12 @@ func join(target: int, now_usec: int) -> bool:
 	_set_state(State.JOINING)
 	service.join_lobby(target)
 	return true
+
+
+## Гість у JOINING: лобі, в яке входимо (0 — немає; після помилки чи виходу — теж 0). Екран «Грати онлайн»
+## запам'ятовує його, щоб після помилки запропонувати спробувати ще раз.
+func target_lobby() -> int:
+	return _target_lobby
 
 
 ## Скасувати з будь-якого стану: вийти з лобі, закрити сесію з напарником. Помилку теж скидає.
@@ -353,11 +363,22 @@ func _on_join_requested(target_lobby: int, friend_id: int) -> void:
 func _on_lobby_invited(inviter_id: int, invited_lobby: int, game_id: int) -> void:
 	if game_id != service.app_id or invited_lobby == 0:
 		return # запрошення в іншу гру
+	if friends_only_invites and not _is_friend(inviter_id):
+		_log("invite to lobby %s from %s ignored: not a friend" % [SteamService.short_id(invited_lobby),
+				SteamService.short_id(inviter_id)])
+		return
 	_log("invite to lobby %s from %s" % [SteamService.short_id(invited_lobby), SteamService.short_id(inviter_id)])
-	pending_invite = {"friend_id": inviter_id, "lobby_id": invited_lobby}
+	pending_invite = {"friend_id": inviter_id, "lobby_id": invited_lobby, "at_usec": _now}
 	invite_received.emit(inviter_id, invited_lobby)
 	if auto_accept_invites and _can_auto_accept():
 		accept_invite()
+
+
+func _is_friend(steam_id: int) -> bool:
+	for friend in service.friends():
+		if int(friend.id) == steam_id:
+			return true
+	return false
 
 
 func _on_lobby_members_changed(changed_lobby: int, changed_id: int, chat_state: int) -> void:

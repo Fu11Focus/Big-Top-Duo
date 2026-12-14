@@ -212,12 +212,24 @@ func _perf_x() -> float:
 	return UiTokens.SPACE_3 + UiTokens.TICKET_STUB_WIDTH + UiTokens.SPACE_2
 
 
-## Ширина тексту пояснення, px: не більша за TICKET_REASON_MAX_SHARE ширини квитка (довше переноситься).
+## Ширина тексту пояснення, px: не більша за TICKET_REASON_MAX_SHARE ширини квитка (довше переноситься). Якщо через
+## пояснення назва пункту перестала б уміщатись в один рядок, пояснення звужується (і переноситься саме), щоб назва
+## лишилась цілою, а квиток — тієї ж висоти, що сусідні; вужчим за своє найдовше слово воно не стає.
 func _reason_text_width() -> float:
 	if _reason == "":
 		return 0.0
-	var one_line := _reason_font().get_string_size(_reason, HORIZONTAL_ALIGNMENT_LEFT, -1, UiTokens.SIZE_CAPTION).x
-	return ceilf(minf(one_line, _width * UiTokens.TICKET_REASON_MAX_SHARE))
+	var font := _reason_font()
+	var one_line := font.get_string_size(_reason, HORIZONTAL_ALIGNMENT_LEFT, -1, UiTokens.SIZE_CAPTION).x
+	var limit := minf(one_line, _width * UiTokens.TICKET_REASON_MAX_SHARE)
+	var title := _title_font().get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size).x
+	var room := _width - _label_left() - UiTokens.SPACE_4 - UiTokens.SPACE_3 - ceilf(title)
+	if room < limit:
+		var word := 0.0
+		for part in _reason.split(" ", false):
+			word = maxf(word, font.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, UiTokens.SIZE_CAPTION).x)
+		if floorf(room) >= word + 1.0:
+			limit = floorf(room)
+	return ceilf(limit)
 
 
 func _reason_size() -> Vector2:
