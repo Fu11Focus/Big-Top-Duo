@@ -47,6 +47,12 @@ const SHADOW_DESYNC_FRAMES := 10
 const SHADOW_BUTTONS: Array[String] = ["jump", "bump", "action", "ability", "dash", "leave"]
 ## Клавіша перезапуску кімнати (фізична, тримати): не зайнята жодною половиною клавіатури.
 const RESTART_KEY := KEY_R
+## Вібрація геймпада на вибір пункту меню («відрив корінця» квитка): сила 0..1 і тривалість, с — короткий «клац».
+const MENU_RUMBLE_STRENGTH := 0.3
+const MENU_RUMBLE_TIME := 0.1
+## Назви клавіш клавіатури для кнопок-підказок меню (вибрати, назад).
+const MENU_CONFIRM_KEY_LABEL := "Enter"
+const MENU_BACK_KEY_LABEL := "Backspace"
 ## Меню паузи з клавіатури (фізичні клавіші): відкрити/закрити, вгору, вниз, вибрати, назад.
 ## Esc не беремо — він скидає слоти гравців; P і Backspace не зайняті жодною половиною клавіатури.
 const MENU_KEYS := {
@@ -58,6 +64,8 @@ const MENU_KEYS := {
 	"confirm": [KEY_ENTER, KEY_SPACE],
 	"back": [KEY_BACKSPACE],
 }
+## Ідентифікатор клавіатури серед пристроїв меню (menu_devices): обидві половини клавіатури — один пристрій.
+const MENU_KEYBOARD := "kb"
 ## Наскільки треба відхилити стік, щоб курсор меню зрушив (0..1): більше за мертву зону, щоб не бігав сам.
 const MENU_STICK := 0.5
 ## Ривок (dash): F для WASD і «;» для стрілок. Shift/Ctrl не беремо: фізичні KEY_SHIFT/KEY_CTRL
@@ -260,22 +268,51 @@ func player_input(slot: int) -> Dictionary:
 ## --device — лише він): {up, down, left, right, confirm, back, toggle}. Геймпад: хрестовина / лівий стік, A, B, Start.
 ## Клавіатура — MENU_KEYS. Читається напряму з Input: меню не належить симуляції й у Sim не потрапляє.
 func menu_buttons() -> Dictionary:
+	return merge_menu_devices(menu_devices())
+
+
+## Ті самі кнопки меню окремо по пристроях: "kb" — клавіатура, "padN" — геймпад N. Меню рахує фронти для кожного
+## пристрою окремо (MenuInput): кнопка чи вісь, що «залипла» на одному, не заважає іншому.
+func menu_devices() -> Dictionary:
 	var out := {}
-	for b: String in MENU_KEYS:
-		out[b] = _keyboard_allowed() and _held(MENU_KEYS[b])
+	if _keyboard_allowed():
+		var kb := {}
+		for b: String in MENU_KEYS:
+			kb[b] = _held(MENU_KEYS[b])
+		out[MENU_KEYBOARD] = kb
 	for d in Input.get_connected_joypads():
 		if not _device_allowed("pad%d" % d):
 			continue
 		var x := Input.get_joy_axis(d, JOY_AXIS_LEFT_X)
 		var y := Input.get_joy_axis(d, JOY_AXIS_LEFT_Y)
-		out.up = out.up or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_UP) or y < -MENU_STICK
-		out.down = out.down or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN) or y > MENU_STICK
-		out.left = out.left or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT) or x < -MENU_STICK
-		out.right = out.right or Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_RIGHT) or x > MENU_STICK
-		out.confirm = out.confirm or Input.is_joy_button_pressed(d, JOY_BUTTON_A)
-		out.back = out.back or Input.is_joy_button_pressed(d, JOY_BUTTON_B)
-		out.toggle = out.toggle or Input.is_joy_button_pressed(d, JOY_BUTTON_START)
+		out["pad%d" % d] = {
+			"up": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_UP) or y < -MENU_STICK,
+			"down": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN) or y > MENU_STICK,
+			"left": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT) or x < -MENU_STICK,
+			"right": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_RIGHT) or x > MENU_STICK,
+			"confirm": Input.is_joy_button_pressed(d, JOY_BUTTON_A),
+			"back": Input.is_joy_button_pressed(d, JOY_BUTTON_B),
+			"toggle": Input.is_joy_button_pressed(d, JOY_BUTTON_START),
+		}
 	return out
+
+
+## Зводить кнопки меню всіх пристроїв (menu_devices) в один набір: кнопка утримується, якщо її тримає хоч один.
+static func merge_menu_devices(devices: Dictionary) -> Dictionary:
+	var out := {}
+	for b: String in MENU_KEYS:
+		out[b] = false
+	for id: String in devices:
+		var state: Dictionary = devices[id]
+		for b: String in MENU_KEYS:
+			out[b] = out[b] or bool(state.get(b, false))
+	return out
+
+
+## Гра щойно почалась (з головного меню), а кнопки ще тримають: стрибок, утриманий від початку, не приєднує пристрій
+## до слота — приєднання лише новим натисканням. Викликати раз, до першого poll().
+func prime() -> void:
+	_prev = _read_all()
 
 
 func is_active(slot: int) -> bool:
@@ -303,6 +340,13 @@ func debug_combo_held() -> bool:
 	return false
 
 
+## Коротка вібрація геймпадів, якими щойно вибрали пункт меню (ids — з MenuInput.pressed_by; клавіатура й миша
+## не вібрують).
+func rumble_menu(ids: Array[String]) -> void:
+	for id in ids:
+		_rumble(id, MENU_RUMBLE_STRENGTH, MENU_RUMBLE_TIME)
+
+
 ## Онлайн: вібрація геймпада гравця цього ПК.
 func rumble_local(strength: float, seconds: float) -> void:
 	var slot := local_slot()
@@ -318,6 +362,17 @@ func _device_allowed(id: String) -> bool:
 ## Чи читаємо клавіатуру взагалі (для спільних клавіш: меню, R): без фільтра або з фільтром kb1/kb2.
 func _keyboard_allowed() -> bool:
 	return device_filter == "" or KEYBOARDS.has(device_filter)
+
+
+## Геймпад, чиї підписи кнопок показувати в підказках меню: з фільтром --device — лише він (клавіатурний фільтр —
+## жоден, підписи типові), без фільтра — перший підключений. −1 — немає.
+func hint_pad() -> int:
+	var pads := Input.get_connected_joypads()
+	if device_filter == "":
+		return pads[0] if not pads.is_empty() else -1
+	if device_filter.begins_with("pad") and pads.has(device_filter.substr(3).to_int()):
+		return device_filter.substr(3).to_int()
+	return -1
 
 
 ## Перекладена назва пристрою слота або "" для вільного слота.

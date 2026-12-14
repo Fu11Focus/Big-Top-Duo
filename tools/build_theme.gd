@@ -75,8 +75,12 @@ static func _labels(t: Theme, text: Font, text_bold: Font, display: Font) -> voi
 	_label_variation(t, "Toast", display, UiTokens.SIZE_TOAST, UiTokens.INK_100, UiTokens.TEXT_OUTLINE)
 	# Назва розділу-номера.
 	_label_variation(t, "Title", display, UiTokens.SIZE_TITLE, UiTokens.GOLD, UiTokens.TEXT_OUTLINE)
+	# Назва гри в головному меню.
+	_label_variation(t, "Logo", display, UiTokens.SIZE_LOGO, UiTokens.GOLD, UiTokens.TEXT_OUTLINE)
 	# Заголовок вікна меню.
 	_label_variation(t, "Heading", display, UiTokens.SIZE_HEADING, UiTokens.INK_100, 0)
+	# Підпис поруч із кнопкою-підказкою (ButtonPrompt): «Вибрати», «Назад».
+	_label_variation(t, "Hint", text_bold, UiTokens.SIZE_HINT, UiTokens.INK_100, 0)
 	# Службовий підпис (seed, «незабаром» біля недоступного пункту).
 	_label_variation(t, "Caption", text, UiTokens.SIZE_CAPTION, UiTokens.INK_300, 0)
 

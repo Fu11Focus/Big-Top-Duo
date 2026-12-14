@@ -1,0 +1,336 @@
+class_name TicketItem
+extends Control
+## Пункт меню «Квиток» (дизайн-система, компонент MenuItem): квиток із півкруглими вирізами з боків, ліворуч корінець
+## із номером пункту за пунктирною лінією відриву, далі назва. Стани: звичайний; у фокусі (заливка кольором фокусу,
+## нахил, зсув праворуч, сяйво); натиснутий (корінець «відривається»); недоступний (тьмяний, праворуч пояснення).
+## Довга назва переноситься, квиток росте у висоту.
+##
+## Лише малює: який пункт у фокусі, натиснутий чи недоступний, вирішує логіка меню (MainMenu, RoomMenu), а View
+## передає сюди. Фокус Godot і мишу не використовує. Нахил і зсув — лише в малюванні: прямокутник вузла стоїть на
+## місці, тож миша влучає в незсунутий рядок і фокус не «тікає» з-під курсора.
+
+## «Менше руху» (майбутнє налаштування гри): без нахилу, зсуву й відриву корінця — лише зміна кольору.
+static var reduced_motion := false
+
+var _number := 1
+var _text := ""
+var _reason := ""
+var _disabled := false
+var _font_size := UiTokens.SIZE_MENU_ITEM
+var _width := 0.0
+var _focused := false
+var _accent := UiTokens.AMBER
+var _glow := UiTokens.GLOW_AMBER
+var _torn := false
+## Плавні частки станів 0..1: фокус (із «перескоком» трохи за 1) і відрив корінця.
+var _focus_t := 0.0
+var _tear_t := 0.0
+var _focus_tween: Tween
+var _tear_tween: Tween
+var _glow_box := StyleBoxFlat.new()
+
+
+func _init() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_glow_box.draw_center = false
+	_glow_box.shadow_size = UiTokens.TICKET_GLOW_SIZE
+	# Заокруглення — лише щоб сяйво на кутах було м'яким, а не зрізаним навскіс; сам квиток лишається з гострими кутами
+	_glow_box.set_corner_radius_all(UiTokens.RADIUS_MD)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED or what == NOTIFICATION_ENTER_TREE:
+		_update_size()
+
+
+## Вміст: номер на корінці, назва (вже перекладена), пояснення праворуч і чи пункт недоступний.
+func set_content(number: int, text: String, reason: String = "", disabled: bool = false) -> void:
+	if number == _number and text == _text and reason == _reason and disabled == _disabled:
+		return
+	_number = number
+	_text = text
+	_reason = reason
+	_disabled = disabled
+	_update_size()
+
+
+## Ширина квитка, px (усі квитки одного меню — однакові) і кегль назви.
+func set_ticket_size(width: float, font_size: int = UiTokens.SIZE_MENU_ITEM) -> void:
+	_width = width
+	_font_size = font_size
+	_update_size()
+
+
+## Фокус: курсор меню на цьому пункті. accent і glow — колір фокусу й сяйва (бурштин або колір героя гравця).
+func set_focused(on: bool, accent: Color = UiTokens.AMBER, glow: Color = UiTokens.GLOW_AMBER) -> void:
+	if accent != _accent or glow != _glow:
+		_accent = accent
+		_glow = glow
+		queue_redraw()
+	if on == _focused:
+		return
+	_focused = on
+	_update_z()
+	_focus_tween = _animate(_focus_tween, "_focus_t", 1.0 if on else 0.0, UiTokens.TICKET_FOCUS_TIME, Tween.TRANS_BACK)
+	queue_redraw()
+
+
+## Натиснутий: корінець відривається (і повертається, якщо пункт лишився на екрані).
+func set_torn(on: bool) -> void:
+	if on == _torn:
+		return
+	_torn = on
+	_update_z()
+	_tear_tween = _animate(_tear_tween, "_tear_t", 1.0 if on else 0.0, UiTokens.TICKET_TEAR_TIME, Tween.TRANS_QUAD)
+	queue_redraw()
+
+
+## Миттєво доводить анімації фокусу й відриву до кінця (меню щойно відкрили: гравець має бачити готовий стан,
+## а не як корінець прилітає назад із минулого разу).
+func snap() -> void:
+	if _focus_tween != null:
+		_focus_tween.kill()
+		_focus_tween = null
+	if _tear_tween != null:
+		_tear_tween.kill()
+		_tear_tween = null
+	_focus_t = 1.0 if _focused else 0.0
+	_tear_t = 1.0 if _torn else 0.0
+	queue_redraw()
+
+
+## Миттєво скидає квиток у звичайний стан: без фокусу, корінець на місці, без анімації (меню закрили).
+func reset() -> void:
+	_focused = false
+	_torn = false
+	_update_z()
+	snap()
+
+
+## Колір фокусу для слота героя (Sim.HEAVY / Sim.LIGHT); інше — бурштин (меню не належить жодному гравцю).
+static func slot_accent(slot: int) -> Color:
+	match slot:
+		0:
+			return UiTokens.HERO_HEAVY
+		1:
+			return UiTokens.HERO_LIGHT
+	return UiTokens.AMBER
+
+
+## Сяйво фокусу для слота героя: той самий колір, прозорість як у бурштинового сяйва.
+static func slot_glow(slot: int) -> Color:
+	match slot:
+		0:
+			return Color(UiTokens.HERO_HEAVY, UiTokens.GLOW_AMBER.a)
+		1:
+			return UiTokens.GLOW_TEAL
+	return UiTokens.GLOW_AMBER
+
+
+func is_focused() -> bool:
+	return _focused
+
+
+func is_torn() -> bool:
+	return _torn
+
+
+## Колір фокусу, яким зараз малюється квиток (для тестів і View).
+func accent() -> Color:
+	return _accent
+
+
+## Частки анімацій 0..1 (для тестів): наскільки квиток уже нахилено у фокус і наскільки відірвано корінець.
+func focus_amount() -> float:
+	return _focus_t
+
+
+func tear_amount() -> float:
+	return _tear_t
+
+
+## Ширина, що лишається назві пункту, px (для тестів і розкладки).
+func label_width() -> float:
+	return _label_width()
+
+
+## Кольори, якими малюється квиток зараз (для тестів): заливка, назва й пояснення недоступного пункту.
+## Недоступний квиток тьмяніє (заливка, корінець, назва), а пояснення лишається читабельним.
+func fill_color() -> Color:
+	return _dimmed(_accent if _focused else UiTokens.BG_200)
+
+
+func ink_color() -> Color:
+	return _dimmed(UiTokens.BG_000 if _focused else UiTokens.INK_200)
+
+
+func reason_color() -> Color:
+	return UiTokens.INK_300
+
+
+func _dimmed(color: Color) -> Color:
+	return Color(color, color.a * UiTokens.INACTIVE_ALPHA) if _disabled else color
+
+
+## Квиток у фокусі або натиснутий малюється поверх сусідів: нахилені кути й сяйво не ховаються під наступний квиток.
+func _update_z() -> void:
+	z_index = 1 if _focused or _torn else 0
+
+
+func _animate(old: Tween, property: String, target: float, seconds: float, trans: Tween.TransitionType) -> Tween:
+	if old != null:
+		old.kill()
+	if not is_inside_tree() or reduced_motion:
+		set(property, target)
+		return null
+	var tween := create_tween()
+	tween.tween_method(func(v: float) -> void:
+		set(property, v)
+		queue_redraw(), float(get(property)), target, seconds).set_trans(trans).set_ease(Tween.EASE_OUT)
+	return tween
+
+
+func _title_font() -> Font:
+	return get_theme_font(&"font", &"MenuItem")
+
+
+func _stub_font() -> Font:
+	return get_theme_font(&"font", &"HudSlot")
+
+
+func _reason_font() -> Font:
+	return get_theme_font(&"font", &"Caption")
+
+
+## Де починається назва (за корінцем і лінією відриву), px від лівого краю.
+func _label_left() -> float:
+	return _perf_x() + UiTokens.TICKET_PERF_WIDTH + UiTokens.SPACE_3
+
+
+## Лінія відриву: x її лівого краю.
+func _perf_x() -> float:
+	return UiTokens.SPACE_3 + UiTokens.TICKET_STUB_WIDTH + UiTokens.SPACE_2
+
+
+## Ширина тексту пояснення, px: не більша за TICKET_REASON_MAX_SHARE ширини квитка (довше переноситься).
+func _reason_text_width() -> float:
+	if _reason == "":
+		return 0.0
+	var one_line := _reason_font().get_string_size(_reason, HORIZONTAL_ALIGNMENT_LEFT, -1, UiTokens.SIZE_CAPTION).x
+	return ceilf(minf(one_line, _width * UiTokens.TICKET_REASON_MAX_SHARE))
+
+
+func _reason_size() -> Vector2:
+	if _reason == "":
+		return Vector2.ZERO
+	return _reason_font().get_multiline_string_size(_reason, HORIZONTAL_ALIGNMENT_RIGHT, _reason_text_width(),
+			UiTokens.SIZE_CAPTION)
+
+
+## Місце, яке пояснення забирає в назви: його текст і відступ від назви.
+func _reason_width() -> float:
+	if _reason == "":
+		return 0.0
+	return _reason_text_width() + UiTokens.SPACE_3
+
+
+func _label_width() -> float:
+	return maxf(1.0, _width - _label_left() - UiTokens.SPACE_4 - _reason_width())
+
+
+func _label_size() -> Vector2:
+	return _title_font().get_multiline_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, _label_width(), _font_size)
+
+
+## Розмір квитка: задана ширина; висота — за назвою (переноситься на кілька рядків), не нижча за корінець.
+func _update_size() -> void:
+	if _width <= 0.0 or not is_inside_tree():
+		return
+	var stub_h := _stub_font().get_height(UiTokens.SIZE_TICKET_SIGN) + _stub_font().get_height(UiTokens.SIZE_TICKET_NUMBER)
+	var h := maxf(maxf(_label_size().y, stub_h), _reason_size().y) + 2.0 * UiTokens.TICKET_PAD_V
+	custom_minimum_size = Vector2(_width, ceilf(h))
+	queue_redraw()
+
+
+func _draw() -> void:
+	var w := size.x
+	var h := size.y
+	var motion := 0.0 if reduced_motion else _focus_t
+	var tear := 0.0 if reduced_motion else _tear_t
+	var pivot := size * 0.5
+	var angle := deg_to_rad(UiTokens.TICKET_FOCUS_TILT) * motion
+	var whole := Transform2D().translated(-pivot).rotated(angle) \
+			.translated(pivot + Vector2(UiTokens.TICKET_FOCUS_SHIFT * motion, 0.0))
+	draw_set_transform_matrix(whole)
+	var fill := fill_color()
+	var ink := ink_color()
+	var stub_ink := _dimmed(UiTokens.BG_000 if _focused else UiTokens.INK_300)
+	var perf := _dimmed(UiTokens.BG_000 if _focused else UiTokens.BG_300)
+	var perf_x := _perf_x()
+	if _focused:
+		# Сяйво довкола квитка; коли корінець відірвано — лише довкола правої частини, що лишилась на місці
+		var glow_left := perf_x + UiTokens.TICKET_PERF_WIDTH if tear > 0.0 else 0.0
+		_glow_box.shadow_color = _glow
+		draw_style_box(_glow_box, Rect2(glow_left, 0.0, w - glow_left, h))
+	var stub_xf := whole
+	if tear <= 0.0:
+		draw_colored_polygon(shape(Rect2(0, 0, w, h), true, true), fill)
+		# Пунктир лінії відриву
+		var mid_x := perf_x + UiTokens.TICKET_PERF_WIDTH * 0.5
+		draw_dashed_line(Vector2(mid_x, UiTokens.SPACE_2), Vector2(mid_x, h - UiTokens.SPACE_2), perf,
+				UiTokens.TICKET_PERF_WIDTH, UiTokens.TICKET_PERF_DASH)
+	else:
+		# Корінець відірвано: квиток — права частина, корінець відсунуто ліворуч із зазором і повернуто
+		var cut := perf_x + UiTokens.TICKET_PERF_WIDTH
+		draw_colored_polygon(shape(Rect2(cut, 0, w - cut, h), false, true), fill)
+		var stub_pivot := Vector2(cut * 0.5, h * 0.5)
+		var offset := Vector2(-UiTokens.TICKET_TEAR_GAP, 0.0) + UiTokens.TICKET_TEAR_SHIFT
+		stub_xf = whole * Transform2D().translated(-stub_pivot).rotated(deg_to_rad(UiTokens.TICKET_TEAR_TILT) * tear) \
+				.translated(stub_pivot + offset * tear)
+		draw_set_transform_matrix(stub_xf)
+		draw_colored_polygon(shape(Rect2(0, 0, cut, h), true, false), fill)
+	# Корінець: «№» і номер під ним, по центру
+	draw_set_transform_matrix(stub_xf)
+	var stub_font := _stub_font()
+	var sign_h := stub_font.get_height(UiTokens.SIZE_TICKET_SIGN)
+	var number_h := stub_font.get_height(UiTokens.SIZE_TICKET_NUMBER)
+	var top := (h - sign_h - number_h) * 0.5
+	var stub_left := float(UiTokens.SPACE_3)
+	draw_string(stub_font, Vector2(stub_left, top + stub_font.get_ascent(UiTokens.SIZE_TICKET_SIGN)), "№",
+			HORIZONTAL_ALIGNMENT_CENTER, UiTokens.TICKET_STUB_WIDTH, UiTokens.SIZE_TICKET_SIGN, stub_ink)
+	draw_string(stub_font, Vector2(stub_left, top + sign_h + stub_font.get_ascent(UiTokens.SIZE_TICKET_NUMBER)),
+			"%02d" % _number, HORIZONTAL_ALIGNMENT_CENTER, UiTokens.TICKET_STUB_WIDTH, UiTokens.SIZE_TICKET_NUMBER, stub_ink)
+	# Назва (переноситься) і пояснення недоступного пункту праворуч
+	draw_set_transform_matrix(whole)
+	var font := _title_font()
+	var label := _label_size()
+	draw_multiline_string(font, Vector2(_label_left(), (h - label.y) * 0.5 + font.get_ascent(_font_size)), _text,
+			HORIZONTAL_ALIGNMENT_LEFT, _label_width(), _font_size, -1, ink)
+	if _reason != "":
+		var reason_font := _reason_font()
+		var reason_w := _reason_text_width()
+		draw_multiline_string(reason_font, Vector2(w - UiTokens.SPACE_4 - reason_w,
+				(h - _reason_size().y) * 0.5 + reason_font.get_ascent(UiTokens.SIZE_CAPTION)), _reason,
+				HORIZONTAL_ALIGNMENT_RIGHT, reason_w, UiTokens.SIZE_CAPTION, -1, reason_color())
+	draw_set_transform_matrix(Transform2D())
+
+
+## Контур квитка в прямокутнику rect: півкруглий виріз посередині лівого та/або правого боку.
+static func shape(rect: Rect2, left_cut: bool, right_cut: bool) -> PackedVector2Array:
+	var r := minf(UiTokens.TICKET_CUT_RADIUS, rect.size.y * 0.5)
+	var mid := rect.position.y + rect.size.y * 0.5
+	var points := PackedVector2Array([rect.position, Vector2(rect.end.x, rect.position.y)])
+	if right_cut:
+		_arc(points, Vector2(rect.end.x, mid), r, -PI * 0.5, -PI * 1.5)
+	points.append(rect.end)
+	points.append(Vector2(rect.position.x, rect.end.y))
+	if left_cut:
+		_arc(points, Vector2(rect.position.x, mid), r, PI * 0.5, -PI * 0.5)
+	return points
+
+
+static func _arc(points: PackedVector2Array, center: Vector2, radius: float, from: float, to: float) -> void:
+	const STEPS := 12
+	for i in STEPS + 1:
+		var a := lerpf(from, to, float(i) / STEPS)
+		points.append(center + Vector2(cos(a), sin(a)) * radius)

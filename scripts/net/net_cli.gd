@@ -13,6 +13,10 @@ extends RefCounted
 ##   --delay N              хост: затримка вводу N кадрів замість автовибору за RTT (1..MAX_DELAY; у rollback — не
 ##                          більше RollbackNet.MAX_INPUT_DELAY)
 ##   --lockstep             хост: грати lockstep P6 замість rollback P7 (для порівняння); гість режим бере зі START
+##   --game                 одразу в локальну гру, повз головне меню (tools/screenshot.sh, розробка)
+##
+## Будь-який із цих прапорців — шлях розробника: гра стартує одразу в кімнаті, без головного меню (direct).
+## Без прапорців (звичайний запуск гравцем) — головне меню.
 ##
 ## Невідомі аргументи пропускаємо мовчки: інші інструменти (tools/screenshot.gd) теж читають аргументи після «--».
 
@@ -20,20 +24,25 @@ extends RefCounted
 const DEFAULT_PORT := 7777
 ## Найбільша затримка вводу, яку можна задати вручну, кадрів (більше не вміщається в пакет INPUT із надлишком).
 const MAX_DELAY := NetProtocol.MAX_FRAMES_PER_PACKET - 1
+## Усі відомі прапорці: будь-який із них веде одразу в гру, повз головне меню.
+const FLAGS: Array[String] = ["--host", "--join", "--device", "--lag", "--jitter", "--loss", "--room", "--delay",
+		"--lockstep", "--game"]
 
 
 ## Розбирає аргументи. Повертає {mode: "" | "host" | "join", address, port, device, lag_ms, jitter_ms, loss, room,
-## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), errors: Array[String]}.
-## mode "" — локальна гра.
+## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), direct (bool: був хоч один
+## відомий прапорець — стартуємо одразу в гру, без головного меню), errors: Array[String]}. mode "" — локальна гра.
 static func parse(args: PackedStringArray) -> Dictionary:
 	var out := {"mode": "", "address": "", "port": DEFAULT_PORT, "device": "", "lag_ms": 0.0, "jitter_ms": 0.0,
-			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "errors": [] as Array[String]}
+			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "direct": false, "errors": [] as Array[String]}
 	var errors: Array[String] = out.errors
 	var i := 0
 	while i < args.size():
 		var a := args[i]
 		var next := args[i + 1] if i + 1 < args.size() else ""
 		var has_value := next != "" and not next.begins_with("--")
+		if FLAGS.has(a):
+			out.direct = true
 		match a:
 			"--host":
 				out.mode = "host"

@@ -142,6 +142,28 @@ msgstr "Show #{seed}"
 msgid "room.sandbox.title"
 msgstr "Sandbox"
 
+#. Game title in the main menu
+msgid "game.title"
+msgstr "Big Top Duo"
+
+#. Main menu items
+msgid "menu.main.play_local"
+msgstr "Play together"
+
+msgid "menu.main.quit"
+msgstr "Quit"
+
+#. Button prompts at the bottom of menus (ButtonPrompt): action label next to the button glyph
+msgid "ui.prompt.select"
+msgstr "Select"
+
+msgid "ui.prompt.back"
+msgstr "Back"
+
+#. Game version at the bottom of the main menu: {version} — from project settings
+msgid "menu.main.version"
+msgstr "Version {version}"
+
 #. Pause menu (Start / P): title and items
 msgid "menu.pause.title"
 msgstr "Paused"
@@ -152,13 +174,19 @@ msgstr "Resume"
 msgid "menu.pause.rooms"
 msgstr "Rooms"
 
+msgid "menu.pause.main_menu"
+msgstr "Main menu"
+
+msgid "menu.pause.quit"
+msgstr "Quit game"
+
+#. Label of a pause item (Main menu, Quit game) after the first press: it fires on the second one
+msgid "menu.pause.confirm"
+msgstr "Sure? Press again"
+
 #. Room list title in the pause menu
 msgid "menu.rooms.title"
 msgstr "Choose a room"
-
-#. Room list item: {number} — room number in the game, {title} — room title
-msgid "menu.rooms.item"
-msgstr "{number}. {title}"
 
 #. Difficulty blocks in the room list
 msgid "menu.rooms.block.tutorial"
@@ -173,10 +201,6 @@ msgstr "Hard"
 #. Developer-only block: frozen generator pool (H)
 msgid "menu.rooms.block.frozen"
 msgstr "Generator archive"
-
-#. Hint at the bottom of the menu: {confirm} and {back} — gamepad button labels (A and B or ✕ and ○)
-msgid "menu.hint"
-msgstr "{confirm} · Enter — select      {back} · Backspace — back      Start · P — back to game"
 
 #. Online (P6): window title, to tell two windows on one PC apart
 msgid "hud.net.window.host"
@@ -205,6 +229,10 @@ msgstr "partner ✓"
 #. Hint at the bottom of the role screen: {confirm} and {back} — gamepad button labels
 msgid "hud.net.roles.hint"
 msgstr "← → — choose      {confirm} · Enter — confirm      {back} · Backspace — cancel"
+
+#. Appended to the online waiting / role screen hint: leave to the main menu
+msgid "hud.net.roles.exit_hint"
+msgstr "Start · P — main menu"
 
 #. Status line under the role choice. {address} — host address, {port} — port
 msgid "hud.net.status.connecting"

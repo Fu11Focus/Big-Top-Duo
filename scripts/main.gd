@@ -1,6 +1,14 @@
+class_name GameScreen
 extends Node2D
-## Точка входу: симуляція крутиться у _physics_process (рівно 60 разів/с),
-## малювання, камера й HUD — у _process з частотою монітора.
+## Гра (екран GAME застосунку, scenes/main.tscn): симуляція крутиться у _physics_process (рівно 60 разів/с),
+## малювання, камера й HUD — у _process з частотою монітора. Створює й знищує цей вузол app.gd (стани «меню ↔ гра»):
+## усе своє — Sim, WorldView, HUD, InputManager зі слотами, камеру, атмосферу, мережеву сесію — гра тримає в собі
+## й забирає з собою, коли її знищують (онлайн-сесія закривається в _exit_tree).
+
+## Меню паузи: «У головне меню»; або Start на екрані очікування й вибору ролей онлайн. Вузол гри після цього знищує app.gd.
+signal menu_requested
+## Меню паузи: «Вийти з гри».
+signal quit_requested
 
 const COLORS: Array[Color] = [UiTokens.HERO_HEAVY, UiTokens.HERO_LIGHT]
 ## Відступ слотів гравців від лівого/правого краю екрана, px: безпечна зона (телевізори обрізають краї).
@@ -30,6 +38,8 @@ const TOAST_MAX_WIDTH := 1500.0
 const NET_LABEL_TOP := UiTokens.SPACE_6
 ## Відступ напису «Чекаємо напарника…» від верхнього краю, px: нижче тосту й індикатора перезапуску.
 const NET_WAIT_TOP := 200.0
+## Через скільки секунд без руху миші її курсор ховається під час гри (у меню, паузі й на екрані ролей видно завжди).
+const MOUSE_HIDE_TIME := 2.0
 ## Тексти кінця онлайн-сесії (NetSession.End → ключ перекладу); відмова — окремо за причиною.
 const NET_END_KEYS := {
 	NetSession.End.PARTNER_QUIT: "hud.net.end.partner_quit",
@@ -79,6 +89,7 @@ var _kick := Vector2.ZERO # напрямлений поштовх камери (
 ## Чи меню паузи зараз тримає гру (RoomMenu.blocks_game) — зміна цього стану стає командою PAUSE / RESUME.
 var _menu_blocking := false
 ## Онлайн (крок 7 P6): аргументи CLI (NetCli.parse), сесія (null — локальна гра), екран ролей, налагоджувальний рядок.
+## Аргументи задає app.gd до входу в дерево (гра з головного меню — локальна, без прапорців); порожні — читаємо самі.
 var net_cli: Dictionary
 var session: NetSession
 var role_view: RoleSelectView
@@ -93,6 +104,12 @@ var _debug_combo_prev := false
 var _role_prev := {}
 ## Онлайн-гру зупинено розсинхроном.
 var _desynced := false
+## Гру згортають (вихід у меню чи із застосунку): кінець сесії вже не повертає в локальну гру.
+var _leaving := false
+## Заголовок вікна змінено під онлайн (хост / гість): на виході повертаємо назву гри.
+var _window_titled := false
+## Скільки секунд миша не рухалась (для ховання курсора під час гри).
+var _mouse_idle := 0.0
 ## Куди збережено дамп розсинхрону цієї сесії ("" — дампу немає): для повідомлення про кінець сесії.
 var _desync_dump_path := ""
 ## Свої команди в дорозі й дії напарника (крок 8 P6): тости й закриття меню, коли гру продовжив напарник.
@@ -116,12 +133,13 @@ func _ready() -> void:
 	sequence = RoomSequence.build(RoomPool.load_file(RoomPool.GRAPH_PATH), frozen)
 	for e in sequence.errors:
 		push_warning(e)
-	flow = GameFlow.from_sequence(sequence)
-	sim = flow.sim
-
-	net_cli = NetCli.parse(OS.get_cmdline_user_args())
+	if net_cli.is_empty():
+		net_cli = NetCli.parse(OS.get_cmdline_user_args())
 	for e: String in net_cli.errors:
 		push_error(e)
+	# --room N: локальна гра теж починає з цієї кімнати (онлайн її бере хост у _start_net)
+	flow = GameFlow.from_sequence(sequence, _start_room())
+	sim = flow.sim
 
 	input = InputManager.new()
 	input.device_filter = net_cli.device
@@ -129,7 +147,7 @@ func _ready() -> void:
 	input.restart_requested.connect(_request_restart)
 	add_child(input)
 	frames = _local_frames()
-	Input.joy_connection_changed.connect(func(_d, _c): _update_hud())
+	Input.joy_connection_changed.connect(_on_joy_connection_changed)
 
 	view = WorldView.new()
 	view.sim = sim
@@ -144,8 +162,21 @@ func _ready() -> void:
 	_update_hud()
 	Settings.language_changed.connect(_on_language_changed)
 	_on_room_started()
+	# Кнопки, які тримають від входу з головного меню (або «залиплі»), у грі не діють, доки їх не відпустять:
+	# Start не відкриває паузу, стрибок не приєднує пристрій до слота
+	menu.prime(input.menu_buttons(), input.menu_devices())
+	input.prime()
 	if net_cli.mode != "":
 		_start_net()
+
+
+## Кімната, з якої починає гра: 0 або --room N (у межах послідовності).
+func _start_room() -> int:
+	return clampi(int(net_cli.room), 0, maxi(0, sequence.size() - 1))
+
+
+func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
+	_update_hud()
 
 
 func _local_frames() -> LocalFrameSource:
@@ -169,10 +200,15 @@ func _start_net() -> void:
 		return
 	if net_cli.lag_ms > 0.0 or net_cli.jitter_ms > 0.0 or net_cli.loss > 0.0:
 		transport = LagTransport.new(transport, net_cli.lag_ms, net_cli.jitter_ms, net_cli.loss)
+	start_session(transport, host)
+
+
+## Онлайн-сесія над готовим транспортом (ENet із CLI; у тестах — LoopbackTransport): рукостискання, екран ролей.
+func start_session(transport: NetTransport, host: bool) -> void:
 	var pools: Array[String] = [RoomPool.GRAPH_PATH]
 	if INCLUDE_FROZEN_POOLS:
 		pools.append(RoomPool.GRAPH_HARD_PATH)
-	var start_room := clampi(int(net_cli.room), 0, maxi(0, sequence.size() - 1))
+	var start_room := _start_room()
 	var delay: int = net_cli.delay if int(net_cli.delay) > 0 else NetSession.AUTO_INPUT_DELAY
 	session = NetSession.new(transport, host, Engine.get_version_info().string, NetProtocol.data_hash(pools), start_room,
 			delay)
@@ -188,6 +224,7 @@ func _start_net() -> void:
 	_desync_dump_path = ""
 	_role_prev = input.menu_buttons()
 	DisplayServer.window_set_title(tr("hud.net.window.host" if host else "hud.net.window.guest"))
+	_window_titled = true
 	session.start(Time.get_ticks_usec())
 	_update_role_texts()
 	_update_hud()
@@ -206,6 +243,8 @@ func _online() -> bool:
 ## START: кімната з нуля (кадр 0 на обох ПК), джерело кадрів — Lockstep чи RollbackNet сесії (режим зі START).
 ## RollbackNet.begin(flow) — тут, до READY: сесія rollback будується над щойно завантаженою кімнатою.
 func _on_net_started() -> void:
+	if _leaving:
+		return
 	flow = GameFlow.from_sequence(sequence, session.room_index)
 	menu.close()
 	_menu_blocking = false
@@ -223,6 +262,8 @@ func _on_net_started() -> void:
 
 ## Стан сесії змінився: гра почалась — сховати екран ролей, плашки героїв — в онлайн-вигляд.
 func _on_net_state(_state: int) -> void:
+	if _leaving:
+		return # гру згортають: вузли HUD уже знищуються
 	role_view.visible = _in_role_screen()
 	_update_hud()
 
@@ -269,6 +310,8 @@ func _dump_desync() -> void:
 
 ## Сесія скінчилась: повідомлення й повернення в локальну гру в тій самій кімнаті (пауза напарника знімається).
 func _on_net_ended(reason: int) -> void:
+	if _leaving:
+		return # гру згортають: ні тостів, ні локальної гри після сесії
 	var key: String = NET_END_KEYS.get(reason, "")
 	var text := tr(key) if key != "" else ""
 	if reason == NetSession.End.REJECTED:
@@ -313,6 +356,9 @@ func _update_role_screen() -> void:
 	for b: String in buttons:
 		pressed[b] = buttons[b] and not _role_prev.get(b, false)
 	_role_prev = buttons
+	if role_screen_exit(pressed):
+		menu_requested.emit()
+		return
 	if session.state == NetSession.State.ROLES:
 		if pressed.left or pressed.up:
 			session.set_role_cursor(Sim.HEAVY)
@@ -323,6 +369,41 @@ func _update_role_screen() -> void:
 		elif pressed.back:
 			session.cancel_role()
 	_show_role_screen()
+
+
+## Чи просять вийти з екрана очікування й ролей у головне меню: Start / P у будь-якому стані до початку гри
+## (чекаємо гостя, з'єднання, рукостискання, вибір ролей). pressed — фронти кнопок меню цього кадру.
+static func role_screen_exit(pressed: Dictionary) -> bool:
+	return bool(pressed.get("toggle", false))
+
+
+## Миша на екрані ролей: наведення на картку — курсор на цю роль, клік — закріпити її (як ←/→ і A).
+func _on_role_hovered(role: int) -> void:
+	if session != null and session.state == NetSession.State.ROLES:
+		session.set_role_cursor(role)
+
+
+func _on_role_clicked(role: int) -> void:
+	if session != null and session.state == NetSession.State.ROLES:
+		session.set_role_cursor(role)
+		if session.my_role() == role:
+			session.confirm_role()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion or event is InputEventMouseButton:
+		_mouse_idle = 0.0
+
+
+## Курсор миші: у паузі й на екрані ролей видно завжди; під час гри ховається, якщо миша не рухається
+## MOUSE_HIDE_TIME секунд, і з'являється з першим рухом. Мишу не захоплюємо.
+func _update_mouse_cursor(delta: float) -> void:
+	_mouse_idle += delta
+	var in_menu := menu.is_open() or _in_role_screen()
+	var mode := Input.MOUSE_MODE_VISIBLE if MenuPointer.cursor_visible(in_menu, _mouse_idle, MOUSE_HIDE_TIME) \
+			else Input.MOUSE_MODE_HIDDEN
+	if Input.mouse_mode != mode:
+		Input.mouse_mode = mode
 
 
 func _show_role_screen() -> void:
@@ -364,17 +445,29 @@ func _update_role_texts() -> void:
 	if role_view == null:
 		return
 	var names: Array[String] = [tr(ROLE_KEYS[0]), tr(ROLE_KEYS[1])]
-	var pad := _hint_pad()
+	var pad := input.hint_pad()
 	var hint := tr("hud.net.roles.hint").format({
 		"confirm": input.pad_button_label(pad, JOY_BUTTON_A) if pad >= 0 else "A",
 		"back": input.pad_button_label(pad, JOY_BUTTON_B) if pad >= 0 else "B"})
-	role_view.set_texts(tr("hud.net.roles.title"), names, hint)
+	role_view.set_texts(tr("hud.net.roles.title"), names, hint + "      " + tr("hud.net.roles.exit_hint"))
 
 
 ## Закриття вікна: попередити напарника (BYE), а не змусити його чекати тайм-аут.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and session != null:
 		session.close()
+
+
+## Гру знищують (вихід у головне меню чи із застосунку, app.gd): онлайн-сесія прощається з напарником (BYE QUIT) —
+## він бачить тост «Напарник вийшов» одразу, без тайм-ауту; заголовок вікна знову назва гри.
+func _exit_tree() -> void:
+	_leaving = true
+	if session != null:
+		session.close()
+		session = null
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _window_titled:
+		DisplayServer.window_set_title(str(ProjectSettings.get_setting("application/config/name", "")))
 
 
 ## Чи присутній герой слота: локально — приєднаний пристрій; онлайн — обидва (свій тут, напарник у сесії).
@@ -483,15 +576,13 @@ func _toast(text: String, seconds: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	# Тимчасово: перемикання мови, доки немає меню налаштувань (етап 8)
+	# Мова (F2) — в app.gd: діє і в головному меню
 	if not event.is_pressed() or event.is_echo():
 		return
 	match (event as InputEventKey).physical_keycode:
 		KEY_F1: # налагоджувальний HUD онлайну (на геймпаді — обидва стіки, L3 + R3); у локальній грі його немає
 			if _online():
 				_net_hud_full = not _net_hud_full
-		KEY_F2:
-			Settings.cycle_language()
 		KEY_F3: # тимчасово для розробки: наступна кімната послідовності (з пісочницею в кінці)
 			if menu.is_open():
 				return # у меню кімнату вибирають зі списку; F3 під ним не діє
@@ -657,6 +748,7 @@ func _feedback(events: Array[Dictionary], late: int = 0) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_mouse_cursor(delta)
 	view.active = [_slot_active(0), _slot_active(1)]
 	view.action_labels = _action_labels()
 	var combo := input.debug_combo_held()
@@ -893,8 +985,12 @@ func _build_hud() -> void:
 	add_child(menu_layer)
 	menu_view = RoomMenuView.new()
 	menu_layer.add_child(menu_view)
+	menu_view.hovered.connect(menu.pointer_hover)
+	menu_view.clicked.connect(menu.pointer_click)
 	role_view = RoleSelectView.new()
 	menu_layer.add_child(role_view)
+	role_view.hovered.connect(_on_role_hovered)
+	role_view.clicked.connect(_on_role_clicked)
 	_update_menu_texts()
 
 
@@ -904,13 +1000,24 @@ func _build_hud() -> void:
 ## Онлайн меню відкрите лише в того, хто його відкрив; напарник бачить тост, може відкрити своє меню й продовжити.
 ## Коли гру продовжив напарник, меню закривається само (_on_commands_applied) без своєї RESUME.
 func _update_menu() -> bool:
-	var action := menu.update(input.menu_buttons(), mini(flow.room_index, sequence.size() - 1), sequence.size())
+	var was_pressed := menu.pressed_item
+	var action := menu.update(input.menu_buttons(), mini(flow.room_index, sequence.size() - 1), sequence.size(),
+			input.menu_devices())
+	if menu.pressed_item >= 0 and was_pressed < 0:
+		input.rumble_menu(menu.pressed_by) # корінець квитка відірвано: «клац» у руках того, хто вибрав
 	match action.type:
 		"opened":
+			# Фокус — кольором героя того, хто відкрив паузу (онлайн — своєї ролі)
+			menu_view.set_focus_slot(RoomMenu.focus_slot(session.local_role if session != null else -1,
+					menu.opened_by, input.slots))
 			_update_menu_texts()
 			commands.on_menu_opened()
 		"select":
 			_queue_command(NetProtocol.Cmd.SELECT_ROOM, int(action.room))
+		"main_menu":
+			menu_requested.emit()
+		"quit":
+			quit_requested.emit()
 	menu_view.show_menu(menu)
 	var blocking := menu.blocks_game()
 	# PAUSE і на відкритті меню, поки гра ще стоїть після попереднього закриття (кнопки ще тримають)
@@ -923,36 +1030,26 @@ func _update_menu() -> bool:
 	return blocking
 
 
-## Перекладені тексти меню: пункти паузи, список кімнат послідовності з блоками, підказка з кнопками геймпада.
+## Перекладені тексти меню: пункти паузи, список кімнат послідовності з блоками, кнопки-підказки «Вибрати» й
+## «Назад» (кнопки підключеного геймпада або клавіші).
 func _update_menu_texts() -> void:
 	if menu_view == null:
 		return
 	var pause_items: Array[String] = []
 	for key in RoomMenu.PAUSE_KEYS:
 		pause_items.append(tr(key))
-	var pad := _hint_pad()
-	var hint := tr("menu.hint").format({
-		"confirm": input.pad_button_label(pad, JOY_BUTTON_A) if pad >= 0 else "A",
-		"back": input.pad_button_label(pad, JOY_BUTTON_B) if pad >= 0 else "B"})
-	menu_view.set_texts(tr("menu.pause.title"), tr("menu.rooms.title"), pause_items, hint)
+	# Значки — пристрою, який відкрив паузу (клавіатура чи саме цей геймпад); меню закрите — типовий вибір
+	var device := menu.opened_by if menu.is_open() else ""
+	var prompts: Array[Dictionary] = [
+		ButtonPrompt.for_action(input, JOY_BUTTON_A, InputManager.MENU_CONFIRM_KEY_LABEL, tr("ui.prompt.select"), device),
+		ButtonPrompt.for_action(input, JOY_BUTTON_B, InputManager.MENU_BACK_KEY_LABEL, tr("ui.prompt.back"), device)]
+	menu_view.set_texts(tr("menu.pause.title"), tr("menu.rooms.title"), pause_items, prompts, tr("menu.pause.confirm"))
 	var items: Array[String] = []
 	var blocks: Array[String] = []
 	for i in sequence.size():
-		items.append(tr("menu.rooms.item").format({"number": i + 1, "title": _room_title(i)}))
+		items.append(_room_title(i))
 		blocks.append(tr(RoomSequence.BLOCK_KEYS[sequence.block(i)]))
 	menu_view.set_rooms(items, blocks)
-
-
-## Геймпад, чиї підписи кнопок показувати в підказках меню: з фільтром --device — лише він (клавіатурний фільтр —
-## жоден, підписи типові), без фільтра — перший підключений. −1 — немає.
-func _hint_pad() -> int:
-	var pads := Input.get_connected_joypads()
-	var filter := input.device_filter
-	if filter == "":
-		return pads[0] if not pads.is_empty() else -1
-	if filter.begins_with("pad") and pads.has(filter.substr(3).to_int()):
-		return filter.substr(3).to_int()
-	return -1
 
 
 ## Назва згенерованої кімнати з seed у куті екрана весь час, поки її граємо; у ручних кімнатах — порожньо.

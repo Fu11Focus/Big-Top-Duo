@@ -8,7 +8,7 @@ const Builder := preload("res://tools/build_theme.gd")
 ## (апостроф ’, лапки, №, тире). Модифікаторного апострофа ʼ (U+02BC) у Fixel немає —
 ## його підставляє запасний Comfortaa (fallbacks у темі), тому тут він не перевіряється.
 const UKRAINIAN := "ҐЄІЇЙЩґєіїйщЬь’«»№—"
-const LABEL_VARIATIONS: Array[StringName] = [&"HudSlot", &"HudHelp", &"Toast", &"Title", &"Heading", &"Caption"]
+const LABEL_VARIATIONS: Array[StringName] = [&"HudSlot", &"HudHelp", &"Toast", &"Title", &"Logo", &"Heading", &"Hint", &"Caption"]
 const MIN_CONTRAST := 4.5
 
 var failures := 0
@@ -43,6 +43,8 @@ func _init() -> void:
 		_check(theme.get_type_variation_base(v) == &"PanelContainer", "варіація %s від PanelContainer" % v)
 	_check(_font_path(theme.get_font("font", &"Toast")) == UiTokens.FONT_DISPLAY_PATH, "тост — Fixel Display")
 	_check(_font_path(theme.get_font("font", &"Title")) == UiTokens.FONT_DISPLAY_PATH, "заголовок — Fixel Display")
+	_check(_font_path(theme.get_font("font", &"Logo")) == UiTokens.FONT_DISPLAY_PATH, "назва гри — Fixel Display")
+	_check(theme.get_font_size("font_size", &"Logo") == UiTokens.SIZE_LOGO, "назва гри — кегль %d" % UiTokens.SIZE_LOGO)
 	_check(_font_path(theme.get_font("font", &"Button")) == UiTokens.FONT_DISPLAY_PATH, "кнопки — Fixel Display")
 	_check(_font_path(theme.get_font("font", &"HudSlot")) == UiTokens.FONT_TEXT_PATH, "слот HUD — Comfortaa")
 	_check(theme.get_color("font_color", &"HudSlotHeavy") == UiTokens.hero_text(UiTokens.HERO_HEAVY), "слот важкого кольору героя")

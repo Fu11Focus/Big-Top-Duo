@@ -4,6 +4,11 @@ extends Control
 ## закріпив, рядок стану й підказка. Лише малює: стан — у NetSession, тексти вже перекладені приходять з main.gd.
 ## Як і меню паузи, кнопки лише показують стан (без фокусу й миші): підсвічена картка — курсор цього ПК.
 
+## Миша навелась на картку ролі role (Sim.HEAVY / Sim.LIGHT); клік лівою по ній. Що з цим робити, вирішує main.gd
+## (курсор і закріплення ролі в NetSession — як ←/→ і A).
+signal hovered(role: int)
+signal clicked(role: int)
+
 ## Ширина вікна, px (екран 1920 × 1080).
 const PANEL_WIDTH := 900.0
 ## Ширина картки ролі, px.
@@ -11,6 +16,8 @@ const CARD_WIDTH := 360.0
 
 var _title: Label
 var _role_buttons: Array[Button] = []
+## Картки ролей цілком (назва й позначки під нею) — зона влучання миші.
+var _cards: Array[Control] = []
 var _marks: Array[Label] = []
 var _status: Label
 var _hint: Label
@@ -46,7 +53,9 @@ func _ready() -> void:
 		var card := VBoxContainer.new()
 		card.custom_minimum_size.x = CARD_WIDTH
 		card.add_theme_constant_override("separation", UiTokens.SPACE_2)
+		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(card)
+		_cards.append(card)
 		var b := Button.new()
 		b.theme_type_variation = &"MenuItem"
 		b.toggle_mode = true
@@ -72,6 +81,24 @@ func _ready() -> void:
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_hint)
 	visible = false
+
+
+func _input(event: InputEvent) -> void:
+	var kind := MenuPointer.kind(event)
+	if kind == MenuPointer.Kind.NONE or not is_visible_in_tree():
+		return
+	var role := MenuPointer.index_at(_cards, (event as InputEventMouse).position)
+	if role < 0:
+		return
+	if kind == MenuPointer.Kind.CLICK:
+		clicked.emit(role)
+	else:
+		hovered.emit(role)
+
+
+## Прямокутник картки ролі на екрані (для тестів).
+func card_rect(role: int) -> Rect2:
+	return _cards[role].get_global_rect()
 
 
 ## Незмінні тексти (уже перекладені): заголовок, назви ролей у порядку слотів Sim, підказка.

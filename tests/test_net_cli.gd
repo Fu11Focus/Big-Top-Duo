@@ -35,6 +35,12 @@ func _init() -> void:
 	var lsj := NetCli.parse(PackedStringArray(["--lockstep", "--join", "127.0.0.1"]))
 	_check(lsj.mode == "join" and lsj.lockstep and lsj.address == "127.0.0.1" and lsj.errors.is_empty(),
 			"--lockstep перед --join не з'їдає адресу")
+	# Головне меню: без прапорців — меню, з будь-яким прапорцем розробника — одразу гра (direct)
+	_check(not none.direct and not shot.direct, "без прапорців (і з аргументами screenshot.gd) — головне меню")
+	_check(h.direct and j.direct and r.direct and ls.direct, "--host / --join / --room / --lockstep — одразу в гру")
+	var g := NetCli.parse(PackedStringArray(["90", "build/screenshot.png", "--game"]))
+	_check(g.direct and g.mode == "" and g.errors.is_empty(), "--game — одразу в локальну гру")
+	_check(NetCli.parse(PackedStringArray(["--device", "kb1"])).direct, "--device — теж шлях розробника")
 	var bad := [
 		["--host", "70000"], ["--join"], ["--join", "host:abc"], ["--device", "kb3"], ["--device", "pad"],
 		["--lag", "-5"], ["--loss", "1.5"], ["--room", "x"], ["--jitter"], ["--delay", "0"], ["--delay", "16"],
