@@ -19,6 +19,8 @@ const PROBE_LOGS: Array[String] = ["user://test_steam_probe_host.log", "user://t
 const PROBE_TICKS := 180
 
 var failures := 0
+## Усі світи підставного Steam цього набору: наприкінці їх чистимо.
+var _worlds: Array[Dictionary] = []
 
 
 func _initialize() -> void:
@@ -27,8 +29,17 @@ func _initialize() -> void:
 	_test_lobby_and_messages()
 	_test_probe_stats()
 	await _test_probes()
+	for world in _worlds:
+		FakeSteam.dispose_world(world) # світ і підставні гравці тримають одне одного
+	_worlds.clear()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
+
+
+func _world() -> Dictionary:
+	var world := {}
+	_worlds.append(world)
+	return world
 
 
 func _check(cond: bool, what: String) -> void:
@@ -51,7 +62,7 @@ func _test_idle_and_failed_init() -> void:
 			and idle.session_info(1).is_empty() and not idle.accept_session(1) and not idle.overlay_enabled(),
 			"без start() усі методи безпечно повертають порожнє")
 
-	var world := {}
+	var world := _world()
 	var fake := FakeSteam.new(world, HOST_ID, "host")
 	fake.init_status = 2
 	fake.init_verbal = "no steam client"
@@ -89,7 +100,7 @@ func _test_helpers() -> void:
 
 
 func _test_lobby_and_messages() -> void:
-	var world := {}
+	var world := _world()
 	var host_fake := FakeSteam.new(world, HOST_ID, "host")
 	var guest_fake := FakeSteam.new(world, GUEST_ID, "guest")
 	var host := SteamService.new()
@@ -221,7 +232,7 @@ func _remove_logs(paths: Array[String]) -> void:
 
 func _test_probes() -> void:
 	_remove_logs(PROBE_LOGS)
-	var world := {}
+	var world := _world()
 	var host_fake := FakeSteam.new(world, HOST_ID, "hostnick")
 	var guest_fake := FakeSteam.new(world, GUEST_ID, "guestnick")
 	var stranger_fake := FakeSteam.new(world, STRANGER_ID, "stranger")
@@ -368,4 +379,4 @@ func _test_probes() -> void:
 	third._finish()
 	third.free()
 	_remove_logs(PROBE_LOGS)
-	world.clear()
+	FakeSteam.dispose_world(world)

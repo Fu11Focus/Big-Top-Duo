@@ -344,3 +344,79 @@ msgstr "Partner restarted the room"
 #. Online: the partner picked a room in the menu. {number} — room number, {title} — its name
 msgid "hud.net.partner_selected_room"
 msgstr "Partner picked room {number}. {title}"
+
+#. Online via Steam: the host is creating a lobby
+msgid "hud.net.steam.status.creating"
+msgstr "Creating a lobby…"
+
+#. Online via Steam: the lobby exists, the host waits for the friend to accept the invite
+msgid "hud.net.steam.status.waiting_friend"
+msgstr "Waiting for your friend…"
+
+#. Online via Steam: the game ended, the host made a new lobby and waits for the same friend
+msgid "hud.net.steam.status.rematch"
+msgstr "Waiting for your friend to play again…"
+
+#. Online via Steam: after an error the game tries to create the lobby once more by itself
+msgid "hud.net.steam.status.retrying"
+msgstr "Trying again…"
+
+#. Online via Steam: the guest waits for an invite from a friend
+msgid "hud.net.steam.status.waiting_invite"
+msgstr "Waiting for an invite from a friend…"
+
+#. Online via Steam: the guest is entering the friend's lobby
+msgid "hud.net.steam.status.joining"
+msgstr "Joining the lobby…"
+
+#. Online via Steam: both are in the lobby, the connection between the PCs is being set up
+msgid "hud.net.steam.status.connecting"
+msgstr "Connecting…"
+
+#. Online via Steam: this build was made without Steam support
+msgid "hud.net.steam.error.no_plugin"
+msgstr "This build of the game has no Steam support."
+
+#. Online via Steam: the Steam client is not running or refused
+msgid "hud.net.steam.error.no_client"
+msgstr "Steam is unavailable. Start Steam and try again."
+
+#. Online via Steam: Steam did not create the lobby
+msgid "hud.net.steam.error.create_failed"
+msgstr "Could not create a lobby."
+
+#. Online via Steam: the lobby from the invite is already closed
+msgid "hud.net.steam.error.lobby_gone"
+msgstr "This lobby no longer exists. Ask your friend to invite you again."
+
+#. Online via Steam: the friend's lobby already has a second player
+msgid "hud.net.steam.error.lobby_full"
+msgstr "The lobby already has two players."
+
+#. Online via Steam: Steam did not let the player into the lobby (reason unknown)
+msgid "hud.net.steam.error.join_failed"
+msgstr "Could not join the lobby. Ask your friend to invite you again."
+
+#. Online via Steam: the invite led to a lobby of another game, not Big Top Duo
+msgid "hud.net.steam.error.foreign_lobby"
+msgstr "This lobby belongs to another game. Ask your friend to invite you from Big Top Duo."
+
+#. Online via Steam: the friend has another game version, they cannot play together
+msgid "hud.net.steam.error.version"
+msgstr "Your friend has a different version of the game. Update the game on both PCs."
+
+#. Online via Steam: the friend left the lobby before the game started
+msgid "hud.net.steam.error.partner_left"
+msgstr "Your friend left the lobby before the game started."
+
+#. Online via Steam: the friend joined the lobby and left before the game started twice; no more invites are sent
+msgid "hud.net.steam.error.friend_failed"
+msgstr "Your friend could not join. Check that both PCs have the same version of the game."
+
+#. Online via Steam: the friend is in the lobby, but the connection between the PCs was not established
+msgid "hud.net.steam.error.timeout"
+msgstr "Could not connect to your friend."
+
+#. Online via Steam: the second attempt to create a lobby failed too
+msgid "hud.net.steam.error.gave_up"
+msgstr "Could not set up a game through Steam. Check Steam and your network, then restart the game."

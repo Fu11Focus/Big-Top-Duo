@@ -27,6 +27,7 @@ extends RefCounted
 ## Тайм-аут: TIMEOUT_USEC без жодного пакета після з'єднання — BYE(TIMEOUT) і кінець. Щоб тиша не була нормою,
 ## PING іде кожні PING_INTERVAL_USEC (до старту гри — частіше, PING_INTERVAL_SETUP_USEC). Уже після WAIT_NOTICE_USEC
 ## тиші гра показує «Чекаємо напарника…» (silence_usec), але сесію не рве: вікно напарника могли просто тягнути.
+## Рукостискання має власний ліміт HANDSHAKE_TIMEOUT_USEC: PING-и тишу перебивають, а HELLO чи WELCOME міг не дійти.
 ##
 ## Затримка вводу (крок 10): хост, створений з AUTO_INPUT_DELAY, обирає її на START за RTT і його розкидом, виміряними
 ## PING-ами під час вибору ролей (choose_input_delay), і передає в START — тож на обох ПК вона однакова. START не
@@ -62,6 +63,9 @@ const TIMEOUT_USEC := 10_000_000
 const WAIT_NOTICE_USEC := 1_000_000
 ## Скільки гість чекає з'єднання з хостом (5 с).
 const CONNECT_TIMEOUT_USEC := 5_000_000
+## Скільки щонайбільше триває рукостискання (HELLO → WELCOME) після з'єднання (10 с). PING-и напарника тишу
+## перебивають, тож без цього ліміту сесія, чий HELLO чи WELCOME так і не дійшов, стояла б у HANDSHAKE вічно.
+const HANDSHAKE_TIMEOUT_USEC := 10_000_000
 ## Як часто слати PING під час гри (0,25 с): RTT і розкид для HUD і вирівнювання годинників, і щоб напарник не вважав
 ## нас зниклими.
 const PING_INTERVAL_USEC := 250_000
@@ -160,6 +164,8 @@ var log_enabled := false
 
 var _now := 0
 var _started_at := 0
+## Коли почалось рукостискання (для HANDSHAKE_TIMEOUT_USEC).
+var _handshake_at := 0
 var _last_recv := 0
 var _last_ping := 0
 var _ready_sent := false
@@ -210,7 +216,7 @@ func update(now_usec: int) -> void:
 		if not is_host and _now - _started_at > CONNECT_TIMEOUT_USEC:
 			_end(End.CONNECT_FAILED)
 		return
-	if _now - _last_recv > TIMEOUT_USEC:
+	if _now - _last_recv > TIMEOUT_USEC or (state == State.HANDSHAKE and _now - _handshake_at > HANDSHAKE_TIMEOUT_USEC):
 		_send(NetProtocol.encode_bye(NetProtocol.Bye.TIMEOUT))
 		_end(End.TIMEOUT)
 		return
@@ -535,6 +541,7 @@ func _on_connected() -> void:
 		return
 	_last_recv = _now
 	_last_ping = _now
+	_handshake_at = _now
 	_set_state(State.HANDSHAKE)
 	if not is_host:
 		_send(NetProtocol.encode_hello(godot_version, data_hash_value))

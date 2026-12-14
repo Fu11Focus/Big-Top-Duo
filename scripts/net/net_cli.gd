@@ -13,6 +13,11 @@ extends RefCounted
 ##   --delay N              хост: затримка вводу N кадрів замість автовибору за RTT (1..MAX_DELAY; у rollback — не
 ##                          більше RollbackNet.MAX_INPUT_DELAY)
 ##   --lockstep             хост: грати lockstep P6 замість rollback P7 (для порівняння); гість режим бере зі START
+##   --steam-host           онлайн через Steam (P8, dev-прапорець до появи екрана «Грати онлайн»): створити лобі на
+##                          двох і чекати друга; --room, --delay, --lockstep, --lag… діють так само
+##   --steam-invite NICK    разом із --steam-host: запросити друга, чий нік у Steam починається з NICK
+##   --steam-join           онлайн через Steam: чекати запрошення друга й увійти в його лобі
+##                          (запуск зі Steam із «+connect_lobby <id>» входить у лобі й без прапорців)
 ##
 ## Невідомі аргументи пропускаємо мовчки: інші інструменти (tools/screenshot.gd) теж читають аргументи після «--».
 
@@ -23,12 +28,14 @@ const MAX_DELAY := NetProtocol.MAX_FRAMES_PER_PACKET - 1
 
 
 ## Розбирає аргументи. Повертає {mode: "" | "host" | "join", address, port, device, lag_ms, jitter_ms, loss, room,
-## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), errors: Array[String]}.
-## mode "" — локальна гра.
+## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), steam: "" | "host" | "join",
+## steam_invite (початок ніка друга), errors: Array[String]}. mode "" — локальна гра або Steam (steam не порожній).
 static func parse(args: PackedStringArray) -> Dictionary:
 	var out := {"mode": "", "address": "", "port": DEFAULT_PORT, "device": "", "lag_ms": 0.0, "jitter_ms": 0.0,
-			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "errors": [] as Array[String]}
+			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "steam": "", "steam_invite": "",
+			"errors": [] as Array[String]}
 	var errors: Array[String] = out.errors
+	var steam_conflict := false
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -90,7 +97,29 @@ static func parse(args: PackedStringArray) -> Dictionary:
 					out.delay = next.to_int()
 			"--lockstep":
 				out.lockstep = true
+			"--steam-host", "--steam-join":
+				var steam_mode := "host" if a == "--steam-host" else "join"
+				if out.steam != "" and out.steam != steam_mode:
+					steam_conflict = true
+				out.steam = steam_mode
+			"--steam-invite":
+				i += 1
+				if not has_value:
+					errors.append("--steam-invite: expected the beginning of a friend's Steam name")
+				else:
+					out.steam_invite = next
 		i += 1
+	if steam_conflict:
+		errors.append("--steam-host and --steam-join cannot be combined")
+		out.steam = ""
+		out.steam_invite = ""
+		return out
+	if out.steam != "" and out.mode != "":
+		errors.append("--steam-host / --steam-join cannot be combined with --host / --join")
+		out.steam = ""
+	if out.steam_invite != "" and out.steam != "host":
+		errors.append("--steam-invite needs --steam-host")
+		out.steam_invite = ""
 	return out
 
 

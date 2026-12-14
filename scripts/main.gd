@@ -19,6 +19,8 @@ const NET_MESSAGE_TIME := 6.0
 ## Скільки секунд висить повідомлення про розсинхрон зі шляхом до збереженого звіту: довше, щоб устигнути прочитати
 ## ім'я файлу й папку (шлях є ще й у журналі гри).
 const NET_DESYNC_MESSAGE_TIME := 15.0
+## Скільки секунд тримати статус лобі Steam («Чекаємо друга…»): фактично доки його не змінить наступний.
+const STEAM_STATUS_TIME := 1.0e6
 ## Скільки секунд висять тости про дії напарника онлайн: перезапуск, вибір кімнати, продовження гри.
 const PARTNER_TOAST_TIME := 2.5
 ## Тост «Напарник поставив паузу» висить, доки пауза триває (знімає RESUME), — фактично без ліку часу, с.
@@ -81,6 +83,11 @@ var _menu_blocking := false
 ## Онлайн (крок 7 P6): аргументи CLI (NetCli.parse), сесія (null — локальна гра), екран ролей, налагоджувальний рядок.
 var net_cli: Dictionary
 var session: NetSession
+## Онлайн через Steam із CLI (--steam-host / --steam-join / «+connect_lobby», P8 крок 3); null — Steam не просили.
+var steam: SteamOnline
+## Ключ «липкого» статусу лобі Steam, який зараз має бути на екрані ("" — немає): повертаємо його, коли згасне
+## інший тост, що його перебив.
+var _steam_status := ""
 var role_view: RoleSelectView
 var net_label: Label
 ## «Чекаємо напарника…»: гра стоїть через мережу довше за секунду (крок 10).
@@ -156,6 +163,9 @@ func _ready() -> void:
 	_on_room_started()
 	if net_cli.mode != "":
 		_start_net()
+	steam = SteamOnline.create(net_cli, OS.get_cmdline_args() + OS.get_cmdline_user_args())
+	if steam != null:
+		steam.begin(Time.get_ticks_usec())
 
 
 func _local_frames() -> LocalFrameSource:
@@ -169,7 +179,10 @@ func _local_frames() -> LocalFrameSource:
 func _start_net() -> void:
 	var host: bool = net_cli.mode == "host"
 	var transport: NetTransport
-	if host:
+	if steam != null: # лобі Steam готове: транспорт і роль дає воно, далі все як з ENet
+		host = steam.is_host()
+		transport = steam.take_transport()
+	elif host:
 		transport = ENetTransport.create_host(net_cli.port)
 	else:
 		transport = ENetTransport.create_client(net_cli.address, net_cli.port)
@@ -201,6 +214,28 @@ func _start_net() -> void:
 	session.start(Time.get_ticks_usec())
 	_update_role_texts()
 	_update_hud()
+
+
+## Крок лобі Steam: статус очікування чи помилка — написом на екрані; лобі готове — сесія поверх його транспорту.
+func _update_steam() -> void:
+	steam.update(Time.get_ticks_usec())
+	var status := steam.take_status()
+	if not status.is_empty():
+		if _steam_status != "" and toast_label.text == tr(_steam_status):
+			_toast("", 0.0) # старий статус прибираємо; чужий тост (кінець гри тощо) не чіпаємо
+		_steam_status = status.key if status.sticky else ""
+		if status.key != "" and not status.sticky:
+			_toast(tr(status.key), NET_MESSAGE_TIME)
+	if _steam_status != "" and _toast_time <= 0.0:
+		_toast(tr(_steam_status), STEAM_STATUS_TIME) # і вперше, і після іншого тосту, що перебив статус
+	if session == null and steam.ready():
+		# Друг зайшов посеред локальної гри: меню паузи під екраном ролей не лишаємо
+		if flow.paused:
+			flow.apply_command(NetProtocol.Cmd.RESUME)
+		menu.close()
+		menu_view.show_menu(menu)
+		_menu_blocking = false
+		_start_net()
 
 
 ## Сесія ще не грає (з'єднання, рукостискання, вибір ролей, очікування READY): показуємо екран ролей.
@@ -296,6 +331,8 @@ func _on_net_ended(reason: int) -> void:
 		seconds = NET_DESYNC_MESSAGE_TIME
 		_desync_dump_path = ""
 	session = null
+	if steam != null:
+		steam.finish(reason)
 	_desynced = false
 	frames = _local_frames()
 	if flow.paused:
@@ -385,6 +422,8 @@ func _update_role_texts() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and session != null:
 		session.close()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and steam != null:
+		steam.shutdown()
 
 
 ## Чи присутній герой слота: локально — приєднаний пристрій; онлайн — обидва (свій тут, напарник у сесії).
@@ -527,6 +566,8 @@ func _on_language_changed() -> void:
 ## повторі, важливі (номер виконано, вихід відчинено) — лише з підтверджених кадрів, рівно раз. Позиції героїв і ящиків,
 ## які відкат виправив, рендер підтягує плавно (WorldView.smoother, P7 крок 7).
 func _physics_process(_delta: float) -> void:
+	if steam != null:
+		_update_steam()
 	if session != null:
 		session.update(Time.get_ticks_usec())
 	if _in_role_screen():

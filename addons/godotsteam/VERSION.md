@@ -52,6 +52,33 @@
   (у Steam-збірці AppID дає клієнт Steam). Плагін у `steamInitEx(app_id)` і сам виставляє змінні середовища
   `SteamAppId` / `SteamGameId`, тож файл — страховка; для експортованої збірки поза Steam його кладуть поруч з exe.
 
+## Назви API плагіна, якими користується гра
+
+Звірено з ClassDB релізу 4.24 (`ClassDB.class_get_method_list("Steam")` / `class_get_signal_list`), а не з пам'яті чи
+документації. `tests/test_steam_lobby.gd` (`_test_plugin_names`) щоразу, коли плагін поставлено, звіряє кожен метод і
+сигнал підставного `tests/fake_steam.gd` з ClassDB (назва й кількість аргументів). Виклики — лише в `SteamService`.
+
+| Для чого | Метод / сигнал плагіна | У `SteamService` |
+|---|---|---|
+| Ініціалізація | `steamInitEx(app_id, embed_callbacks) -> Dictionary{status, verbal}`, `run_callbacks()`, `steamShutdown()`, `get_godotsteam_version()` | `start`, `poll`, `shutdown`, `plugin_version` |
+| Гравець | `getSteamID()`, `getPersonaName()`, `getFriendPersonaName(steam_id)`, `isOverlayEnabled()`, `getLaunchCommandLine()` | `my_id`, `my_name`, `name_of`, `overlay_enabled`, `launch_command_line` |
+| Друзі (крок 3) | `getFriendCount(friend_flags)`, `getFriendByIndex(friend_number, friend_flags) -> int`, `getFriendPersonaState(steam_id) -> int`, `getFriendGamePlayed(steam_id) -> Dictionary{id, lobby, …}`; сигнал `persona_state_change(steam_id, flags)` | `friends`, сигнал `friend_changed` |
+| Запрошення без оверлея (крок 3) | `inviteUserToLobby(steam_lobby_id, steam_id_invitee) -> bool`; сигнал `lobby_invite(inviter, lobby, game)` | `invite_to_lobby`, сигнал `lobby_invited` |
+| Запрошення через оверлей | `activateGameOverlayInviteDialog(lobby_id)`; сигнали `overlay_toggled(active, user_initiated, app_id)`, `join_requested(lobby_id, steam_id)` | `open_invite_dialog`, сигнали `overlay_toggled`, `join_requested` |
+| Лобі | `createLobby(lobby_type, max_members)`, `joinLobby(lobby_id)`, `leaveLobby(lobby_id)`, `setLobbyData(lobby_id, key, value) -> bool`, `getLobbyData(lobby_id, key)`, `getLobbyOwner(lobby_id)`, `getNumLobbyMembers(lobby_id)`, `getLobbyMemberByIndex(lobby_id, index)`; сигнали `lobby_created(connect, lobby_id)`, `lobby_joined(lobby, permissions, locked, response)`, `lobby_chat_update(lobby_id, changed_id, making_change_id, chat_state)`, `lobby_data_update(success, lobby_id, member_id)` | `create_lobby`, `join_lobby`, `leave_lobby`, `set_lobby_data`, `lobby_data`, `lobby_owner`, `lobby_members`, сигнали `lobby_created`, `lobby_joined`, `lobby_members_changed`, `lobby_data_updated` |
+| Networking Messages | `sendMessageToUser(remote_steam_id, data, flags, channel) -> int`, `receiveMessagesOnChannel(channel, max_messages) -> Array[Dictionary{payload, identity, …}]`, `acceptSessionWithUser(remote_steam_id)`, `closeSessionWithUser(remote_steam_id)`, `getSessionConnectionInfo(remote_steam_id, get_connection, get_status) -> Dictionary`; сигнали `network_messages_session_request(remote_steam_id)`, `network_messages_session_failed(reason, remote_steam_id, connection_state, debug_message)` | `send`, `receive`, `accept_session`, `close_session` / `close_session_later`, `session_info`, сигнали `session_requested`, `session_failed` |
+
+Ключі словників: `getFriendGamePlayed` — `id` (AppID гри; порожній словник — друг ні в що не грає) і `lobby`;
+`getSessionConnectionInfo` — `connection_state`, `info_flags`, `ping`, `pending_reliable`,
+`sent_unacknowledged_reliable` (за двома останніми `close_session_later` чекає, доки піде прощальний пакет). Назви ключів
+узято з рядків бібліотеки плагіна; **наживо `pending_reliable` / `sent_unacknowledged_reliable` і ключі
+`getFriendGamePlayed` ще не перевірено** (якщо ключа немає, код поводиться безпечно: сесію закриває одразу, друга
+вважає таким, що не грає).
+
+Константи, які код дублює числами (без плагіна посилання на `Steam.*` не скомпілюється): `FRIEND_FLAG_IMMEDIATE = 4`,
+`PERSONA_STATE_OFFLINE = 0`, `LOBBY_TYPE_FRIENDS_ONLY = 1`, `CHAT_ROOM_ENTER_RESPONSE_SUCCESS = 1`,
+`_DOESNT_EXIST = 2`, `_FULL = 4`, `CONNECTION_STATE_CONNECTED = 3`.
+
 ## Відкриті питання
 
 - **Експорт.** Коли плагін поставлено, основні пресети гри (`macOS`, `Windows`, `Linux` в `export_presets.cfg`)

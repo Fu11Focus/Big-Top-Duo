@@ -362,3 +362,79 @@ msgstr "Напарник перезапустив кімнату"
 #. Онлайн: напарник обрав кімнату в меню. {number} — номер кімнати, {title} — її назва
 msgid "hud.net.partner_selected_room"
 msgstr "Напарник обрав кімнату {number}. {title}"
+
+#. Онлайн через Steam: хост створює лобі
+msgid "hud.net.steam.status.creating"
+msgstr "Створюємо лобі…"
+
+#. Онлайн через Steam: лобі створене, хост чекає, поки друг прийме запрошення
+msgid "hud.net.steam.status.waiting_friend"
+msgstr "Чекаємо друга…"
+
+#. Онлайн через Steam: гра скінчилась, хост створив лобі знову й чекає того самого друга
+msgid "hud.net.steam.status.rematch"
+msgstr "Чекаємо друга для ще однієї гри…"
+
+#. Онлайн через Steam: після помилки гра сама пробує створити лобі ще раз
+msgid "hud.net.steam.status.retrying"
+msgstr "Пробуємо ще раз…"
+
+#. Онлайн через Steam: гість чекає запрошення від друга
+msgid "hud.net.steam.status.waiting_invite"
+msgstr "Чекаємо запрошення від друга…"
+
+#. Онлайн через Steam: гість входить у лобі друга
+msgid "hud.net.steam.status.joining"
+msgstr "Входимо в лобі…"
+
+#. Онлайн через Steam: обидва в лобі, встановлюється з'єднання між ПК
+msgid "hud.net.steam.status.connecting"
+msgstr "З'єднуємось…"
+
+#. Онлайн через Steam: збірку гри зібрано без підтримки Steam
+msgid "hud.net.steam.error.no_plugin"
+msgstr "У цій збірці гри немає Steam."
+
+#. Онлайн через Steam: клієнт Steam не запущено або він відмовив
+msgid "hud.net.steam.error.no_client"
+msgstr "Steam недоступний. Запустіть Steam і спробуйте ще раз."
+
+#. Онлайн через Steam: Steam не створив лобі
+msgid "hud.net.steam.error.create_failed"
+msgstr "Не вдалося створити лобі."
+
+#. Онлайн через Steam: лобі, в яке запросили, вже закрите
+msgid "hud.net.steam.error.lobby_gone"
+msgstr "Цього лобі вже немає. Попросіть друга запросити вас ще раз."
+
+#. Онлайн через Steam: у лобі друга вже є другий гравець
+msgid "hud.net.steam.error.lobby_full"
+msgstr "У лобі вже є двоє гравців."
+
+#. Онлайн через Steam: Steam не пустив у лобі (причина невідома)
+msgid "hud.net.steam.error.join_failed"
+msgstr "Не вдалося увійти в лобі. Попросіть друга запросити вас ще раз."
+
+#. Онлайн через Steam: запрошення вело в лобі іншої гри, а не Big Top Duo
+msgid "hud.net.steam.error.foreign_lobby"
+msgstr "Це лобі іншої гри. Попросіть друга запросити вас із Big Top Duo."
+
+#. Онлайн через Steam: у друга інша версія гри, грати разом не можна
+msgid "hud.net.steam.error.version"
+msgstr "У друга інша версія гри. Оновіть гру на обох ПК."
+
+#. Онлайн через Steam: друг вийшов із лобі ще до початку гри
+msgid "hud.net.steam.error.partner_left"
+msgstr "Друг вийшов із лобі до початку гри."
+
+#. Онлайн через Steam: друг двічі заходив у лобі й виходив до початку гри; більше його не запрошуємо
+msgid "hud.net.steam.error.friend_failed"
+msgstr "Друг не зміг приєднатися. Перевірте, що на обох ПК однакова версія гри."
+
+#. Онлайн через Steam: друг у лобі, але з'єднання між ПК не встановилось
+msgid "hud.net.steam.error.timeout"
+msgstr "Не вдалося з'єднатися з другом."
+
+#. Онлайн через Steam: повторна спроба створити лобі теж не вдалась
+msgid "hud.net.steam.error.gave_up"
+msgstr "Не вдалося створити гру через Steam. Перевірте Steam і мережу та перезапустіть гру."
