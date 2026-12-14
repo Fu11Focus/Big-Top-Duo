@@ -15,6 +15,7 @@
 | [design/level-generation.md](design/level-generation.md) | Генерація рівнів |
 | [design/online-p6.md](design/online-p6.md) | Онлайн P6: lockstep, команди сесії, годинники, HUD |
 | [design/online-p7.md](design/online-p7.md) | Онлайн P7: rollback, кроки, ризики |
+| [design/playtest-build.md](design/playtest-build.md) | Етап «Збірка для зовнішнього плейтесту»: кроки, критерії, поза етапом |
 | [design/concepts.md](design/concepts.md) | Архів концепцій, з яких обирали |
 | [art/art-direction.md](art/art-direction.md) | Художній напрямок: теплий нічний цирк, палітра, читабельність |
 | [Дизайн-система](https://claude.ai/artifact/ChAxoBypeLkoPXE2ShfwBH) | Claude Design: палітра, шрифти, компоненти інтерфейсу (HUD, меню, підказки кнопок, зони) |
