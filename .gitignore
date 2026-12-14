@@ -17,3 +17,8 @@ Thumbs.db
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Плагін GodotSteam: бінарники (серед них бібліотеки Steamworks SDK) у репозиторій не йдуть.
+# Ставиться скриптом tools/fetch_godotsteam.sh; у git лише опис версії.
+/addons/godotsteam/*
+!/addons/godotsteam/VERSION.md

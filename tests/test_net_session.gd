@@ -48,6 +48,7 @@ func _init() -> void:
 	_test_role_cancel()
 	_test_connect_timeout()
 	_test_silence_timeout()
+	_test_handshake_timeout()
 	_test_disconnect_and_bye()
 	_test_rtt()
 	_test_play()
@@ -268,6 +269,31 @@ func _test_silence_timeout() -> void:
 	_run(p, 1)
 	_check(guest.state == NetSession.State.ENDED and guest.end_reason == NetSession.End.TIMEOUT,
 			"гість отримав BYE(TIMEOUT) або сам дочекався тайм-ауту")
+
+
+## Рукостискання не завершується (HELLO чи WELCOME так і не дійшов), хоча PING-и ходять і «тиші» немає: сесія не
+## має стояти в HANDSHAKE вічно. Модель: обидва кінці вважають себе хостами, тож HELLO не шле ніхто.
+func _test_handshake_timeout() -> void:
+	var ends := LoopbackTransport.create_pair(SEED, LATENCY_MS, JITTER_MS)
+	var a := NetSession.new(ends[0], true, GODOT, DATA)
+	var b := NetSession.new(ends[1], true, GODOT, DATA)
+	var link := ends[0].link()
+	a.start(link.now_usec)
+	b.start(link.now_usec)
+	var p := [a, b, link]
+	_run(p, (NetSession.HANDSHAKE_TIMEOUT_USEC - 500_000) / TICK_USEC)
+	_check(a.state == NetSession.State.HANDSHAKE and b.state == NetSession.State.HANDSHAKE
+			and a.silence_usec() < NetSession.TIMEOUT_USEC / 10,
+			"рукостискання ще триває; PING-и ходять, тиші немає")
+	_run(p, 60)
+	_check(a.state == NetSession.State.ENDED and a.end_reason == NetSession.End.TIMEOUT
+			and b.state == NetSession.State.ENDED and b.end_reason == NetSession.End.TIMEOUT,
+			"рукостискання довше за HANDSHAKE_TIMEOUT_USEC → TIMEOUT, попри живі PING-и")
+	# Звичайне рукостискання ліміту не помічає: довгий вибір ролей після нього сесію не рве
+	var q := _to_roles()
+	_run(q, NetSession.HANDSHAKE_TIMEOUT_USEC / TICK_USEC + 120)
+	_check((q[0] as NetSession).state == NetSession.State.ROLES and (q[1] as NetSession).state == NetSession.State.ROLES,
+			"після рукостискання ліміт не діє: ролі можна обирати довше")
 
 
 func _test_disconnect_and_bye() -> void:

@@ -41,6 +41,11 @@ func _init() -> void:
 	var g := NetCli.parse(PackedStringArray(["90", "build/screenshot.png", "--game"]))
 	_check(g.direct and g.mode == "" and g.errors.is_empty(), "--game — одразу в локальну гру")
 	_check(NetCli.parse(PackedStringArray(["--device", "kb1"])).direct, "--device — теж шлях розробника")
+	var sh := NetCli.parse(PackedStringArray(["--steam-host", "--steam-invite", "Ab"]))
+	var sj := NetCli.parse(PackedStringArray(["--steam-join"]))
+	_check(sh.direct and sh.steam == "host" and sh.steam_invite == "Ab" and sh.errors.is_empty(),
+			"--steam-host --steam-invite — одразу в гру, повз меню")
+	_check(sj.direct and sj.steam == "join" and sj.errors.is_empty(), "--steam-join — одразу в гру, повз меню")
 	var bad := [
 		["--host", "70000"], ["--join"], ["--join", "host:abc"], ["--device", "kb3"], ["--device", "pad"],
 		["--lag", "-5"], ["--loss", "1.5"], ["--room", "x"], ["--jitter"], ["--delay", "0"], ["--delay", "16"],

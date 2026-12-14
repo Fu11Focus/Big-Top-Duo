@@ -14,6 +14,11 @@ extends RefCounted
 ##                          більше RollbackNet.MAX_INPUT_DELAY)
 ##   --lockstep             хост: грати lockstep P6 замість rollback P7 (для порівняння); гість режим бере зі START
 ##   --game                 одразу в локальну гру, повз головне меню (tools/screenshot.sh, розробка)
+##   --steam-host           онлайн через Steam (P8, dev-прапорець до появи екрана «Грати онлайн»): створити лобі на
+##                          двох і чекати друга; --room, --delay, --lockstep, --lag… діють так само
+##   --steam-invite NICK    разом із --steam-host: запросити друга, чий нік у Steam починається з NICK
+##   --steam-join           онлайн через Steam: чекати запрошення друга й увійти в його лобі
+##                          (запуск зі Steam із «+connect_lobby <id>» входить у лобі й без прапорців)
 ##
 ## Будь-який із цих прапорців — шлях розробника: гра стартує одразу в кімнаті, без головного меню (direct).
 ## Без прапорців (звичайний запуск гравцем) — головне меню.
@@ -26,16 +31,19 @@ const DEFAULT_PORT := 7777
 const MAX_DELAY := NetProtocol.MAX_FRAMES_PER_PACKET - 1
 ## Усі відомі прапорці: будь-який із них веде одразу в гру, повз головне меню.
 const FLAGS: Array[String] = ["--host", "--join", "--device", "--lag", "--jitter", "--loss", "--room", "--delay",
-		"--lockstep", "--game"]
+		"--lockstep", "--game", "--steam-host", "--steam-invite", "--steam-join"]
 
 
 ## Розбирає аргументи. Повертає {mode: "" | "host" | "join", address, port, device, lag_ms, jitter_ms, loss, room,
-## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), direct (bool: був хоч один
-## відомий прапорець — стартуємо одразу в гру, без головного меню), errors: Array[String]}. mode "" — локальна гра.
+## delay (0 — автовибір за RTT), lockstep (bool: хост грає lockstep замість rollback), steam: "" | "host" | "join",
+## steam_invite (початок ніка друга), direct (bool: був хоч один відомий прапорець — стартуємо одразу в гру, без
+## головного меню), errors: Array[String]}. mode "" — локальна гра або Steam (steam не порожній).
 static func parse(args: PackedStringArray) -> Dictionary:
 	var out := {"mode": "", "address": "", "port": DEFAULT_PORT, "device": "", "lag_ms": 0.0, "jitter_ms": 0.0,
-			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "direct": false, "errors": [] as Array[String]}
+			"loss": 0.0, "room": 0, "delay": 0, "lockstep": false, "steam": "", "steam_invite": "",
+			"direct": false, "errors": [] as Array[String]}
 	var errors: Array[String] = out.errors
+	var steam_conflict := false
 	var i := 0
 	while i < args.size():
 		var a := args[i]
@@ -99,7 +107,29 @@ static func parse(args: PackedStringArray) -> Dictionary:
 					out.delay = next.to_int()
 			"--lockstep":
 				out.lockstep = true
+			"--steam-host", "--steam-join":
+				var steam_mode := "host" if a == "--steam-host" else "join"
+				if out.steam != "" and out.steam != steam_mode:
+					steam_conflict = true
+				out.steam = steam_mode
+			"--steam-invite":
+				i += 1
+				if not has_value:
+					errors.append("--steam-invite: expected the beginning of a friend's Steam name")
+				else:
+					out.steam_invite = next
 		i += 1
+	if steam_conflict:
+		errors.append("--steam-host and --steam-join cannot be combined")
+		out.steam = ""
+		out.steam_invite = ""
+		return out
+	if out.steam != "" and out.mode != "":
+		errors.append("--steam-host / --steam-join cannot be combined with --host / --join")
+		out.steam = ""
+	if out.steam_invite != "" and out.steam != "host":
+		errors.append("--steam-invite needs --steam-host")
+		out.steam_invite = ""
 	return out
 
 

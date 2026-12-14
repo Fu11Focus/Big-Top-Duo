@@ -25,6 +25,11 @@ var menu_view: MainMenuView
 func _ready() -> void:
 	if cli.is_empty():
 		cli = NetCli.parse(OS.get_cmdline_user_args())
+		# Проба Steam («-- --steam-probe») і запуск зі Steam із «+connect_lobby <id>» — теж повз меню: їх розбирає
+		# екран гри (main.gd), а до появи екрана «Грати онлайн» (P8 крок 4) меню про них не знає.
+		if OS.get_cmdline_user_args().has(GameScreen.STEAM_PROBE_ARG) \
+				or OS.get_cmdline_args().has(SteamService.CONNECT_LOBBY_ARG):
+			cli.direct = true
 	flow = AppFlow.new(cli)
 	input = InputManager.new()
 	input.device_filter = cli.device
