@@ -9,7 +9,9 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
                                   LevelData (тайли, зони, зірки, вихід) ◀── Rooms (ручні кімнати)
 ```
 
-`main.gd` зв'язує частини. `_physics_process` (рівно 60 разів/с) опитує ввід, робить крок симуляції і передає події (`sim.events`) рендеру й вібрації. `_process` (частота монітора) малює й рухає камеру.
+Коренева сцена `scenes/app.tscn` (`app.gd`, P8): `AppFlow` (`app_flow.gd`, чиста логіка станів MENU/GAME, переходи відкладені) показує головне меню або створює й повністю звільняє екран гри `scenes/main.tscn` (`main.gd`, `class_name GameScreen`; сигнали `menu_requested`, `quit_requested`; `start_session(transport, host)`). Прапорці розробника в командному рядку (`--host`, `--join`, `--room`, `--game`, `--steam-*`) ведуть одразу в гру, повз меню.
+
+`main.gd` (екран гри) зв'язує частини. `_physics_process` (рівно 60 разів/с) опитує ввід, робить крок симуляції і передає події (`sim.events`) рендеру й вібрації. `_process` (частота монітора) малює й рухає камеру.
 
 ## Мережа й потік кадрів (P6, `scripts/net/`)
 
@@ -24,6 +26,21 @@ InputManager ──{move_x, move_y, jump, bump, action, ability}──▶ Sim.st
 - `CorrectionSmoother` (`scripts/correction_smoother.gd`): згладжує позиції героїв після відкату, лише рендер (стан `Sim` не чіпає).
 - Інструменти: `tools/bench_rollback.gd` (бенчмарк step/snapshot/rollback), `tools/net_lab.gd` і `tests/rollback_lab.gd` (лабораторія мережі зі сплесками в `LoopbackTransport`). Тести: `test_rollback_state`, `test_rollback_session`, `test_rollback_net`, `test_rollback_frames`, `test_rollback_sync`, `test_frame_presenter`, `test_correction_smoother`.
 - Дамп розсинхрону (крок 9): `DesyncDump` (`desync_dump.gd`, чиста логіка: `build` / `to_text` / `parse` / `compare`) і `DesyncDumpFile` (`desync_dump_file.gd`, запис у `user://desync/`, `MAX_DUMPS` = 20). `RollbackNet` тримає історію станів підтверджених кадрів (`STATE_HISTORY` = 120); `sim.gd` має лише константи назв полів (`Player.FIELDS`, `Crate.FIELDS`, `WORLD_FIELDS`). Порівняння: `godot --headless --path . --script res://tools/desync_diff.gd -- <дамп A> <дамп B>`. Тест `test_desync_dump`. Lockstep дампу не пише.
+
+## Головне меню й дизайн-система «Квиток» (P8 крок 2)
+
+- `MainMenu` (`main_menu.gd`, логіка без вузлів) і `MainMenuView` (`main_menu_view.gd`, малювання); `MenuBackdrop` (`menu_backdrop.gd`, фон-арена); `MenuInput` (`menu_input.gd`, геймпад/клавіатура меню); `MenuPointer` (`menu_pointer.gd`, миша; курсор ховається під час гри).
+- `TicketItem` (`ticket_item.gd`): квиток із вирізами й корінцем «№», фокус кольором гравця, нахил, сяйво, відрив корінця при натисканні, стан «вимкнено» з поясненням. `ButtonPrompt` (`button_prompt.gd`): підказки кнопок із намальованими гліфами за пристроєм, що відкрив меню. Шрифти за ADR-0008.
+- Пауза (`RoomMenu`/`RoomMenuView`): «У головне меню» і «Вийти з гри» з підтвердженням; список кімнат на квитках.
+- `tools/screenshot.sh [кадрів] menu` знімає меню.
+
+## Онлайн через Steam (P8 кроки 1–3, `scripts/net/`, ADR-0016)
+
+- Плагін GodotSteam GDE 4.24 ставиться `tools/fetch_godotsteam.sh` (SHA-256, без редакторного оновлювача); у git лише `addons/godotsteam/VERSION.md`; після встановлення `godot --headless --path . --import`. Без плагіна гра працює локально. Тестовий AppID 480 (`steam_appid.txt`, не потрапляє в реліз).
+- `SteamService` (`steam_service.gd`): єдине місце викликів Steam. `SteamTransport` (`steam_transport.gd`, `extends NetTransport`): Steam Networking Messages, канал 0 ненадійний, 1 надійний, 2 службовий (стук/підтвердження з ідентичністю сесії). `NetSession` не змінено, окрім тайм-ауту рукостискання 10 с (і для ENet).
+- `SteamLobby` (`steam_lobby.gd`): лобі лише для друзів на двох, метадані `game=bigtopduo`, `proto`; список друзів, пряме запрошення (`inviteUserToLobby`; оверлей на macOS поза Steam не працює), автоприйняття запрошень лише від друзів; причини відмови `Fail`.
+- `SteamOnline` (`steam_online.gd`): тимчасовий запуск із прапорців `--steam-host`, `--steam-invite <початок ніка>`, `--steam-join` і зі Steam із `+connect_lobby <id>`, до екрана «Грати онлайн» (крок 4). `SteamLog` (`steam_log.gd`): `user://steam_online.log` (попередній `.prev`, межа 2 МБ, ідентифікатори й ніки скорочені).
+- Проба: `tools/steam_probe.gd` (`godot --path . -- --steam-probe`). Тести: `tests/fake_steam.gd` (підміна), `test_steam_service`, `test_steam_transport`, `test_steam_lobby`.
 
 ## Події симуляції
 

@@ -8,7 +8,10 @@
 
 - Тести: `tools/test.sh` (headless, усі `tests/test_*.gd`; код виходу = кількість невдалих наборів)
 - Скріншот кадру гри: `tools/screenshot.sh [кадрів]` → `build/screenshot.png` (відкриває вікно на кілька секунд)
-- Запустити гру: `godot --path .`
+- Запустити гру (головне меню): `godot --path .`; одразу в локальну гру, повз меню: `godot --path . -- --game`
+- Онлайн через Steam (dev-прапорці, потрібен плагін): `-- --steam-host [--steam-invite <початок ніка>]`, `-- --steam-join`; проба `-- --steam-probe`
+- Встановити плагін GodotSteam (бінарники не в git): `tools/fetch_godotsteam.sh`, потім `godot --headless --path . --import`
+- Скріншот головного меню: `tools/screenshot.sh 90 menu`
 - Редактор: `godot -e --path .`
 - Перезібрати тему інтерфейсу після зміни токенів: `godot --headless --path . --script res://tools/build_theme.gd`
 - Порівняти дампи розсинхрону двох ПК (`user://desync/*.json`): `godot --headless --path . --script res://tools/desync_diff.gd -- <дамп A> <дамп B>`
@@ -16,6 +19,7 @@
 
 ## Архітектура (деталі: `docs/architecture.md`)
 
+- Коренева сцена `scenes/app.tscn` (`scripts/app.gd`, `AppFlow` у `app_flow.gd`): стани MENU/GAME, створює й звільняє екран гри. Меню: `main_menu.gd`/`main_menu_view.gd`, `menu_backdrop.gd`, `menu_input.gd`, `menu_pointer.gd`; компоненти «Квиток»: `ticket_item.gd` (`TicketItem`), `button_prompt.gd` (`ButtonPrompt`).
 - `scripts/sim.gd` (`Sim`): **детермінована** симуляція. Чиста логіка на `RefCounted`, без вузлів сцени.
 - `scripts/level_data.gd` (`LevelData`): тайлова сітка рівня, зони, зірки, вихід.
 - `scripts/rooms.gd` (`Rooms`): ручні кімнати-уроки (текстові карти).
@@ -30,7 +34,8 @@
 - `scripts/ui_tokens.gd` (`UiTokens`): токени дизайн-системи; з них `tools/build_theme.gd` збирає `assets/theme/duo_theme.tres` (руками не правити).
 - `scripts/settings.gd` (автозавантаження `Settings`): збережені налаштування, зараз мова.
 - `locale/*.po`: переклади (ключ → текст).
-- `scripts/main.gd`: збирає все разом. `_physics_process` (60 Гц) викликає `sim.step()`, `_process` займається рендером і камерою.
+- `scripts/net/steam_*.gd` (P8, ADR-0016): `SteamService` (єдине місце викликів Steam), `SteamTransport`, `SteamLobby`, `SteamOnline` (dev-прапорці), `SteamLog`. Тести з `tests/fake_steam.gd`.
+- `scripts/main.gd` (`GameScreen`, екран гри, не коренева сцена): збирає все разом. `_physics_process` (60 Гц) викликає `sim.step()`, `_process` займається рендером і камерою.
 
 ## Режим роботи: оркестратор і сабагенти
 
