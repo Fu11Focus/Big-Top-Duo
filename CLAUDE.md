@@ -34,7 +34,7 @@
 - `scripts/ui_tokens.gd` (`UiTokens`): токени дизайн-системи; з них `tools/build_theme.gd` збирає `assets/theme/duo_theme.tres` (руками не правити).
 - `scripts/settings.gd` (автозавантаження `Settings`): збережені налаштування, зараз мова.
 - `locale/*.po`: переклади (ключ → текст).
-- `scripts/net/steam_*.gd` (P8, ADR-0016): `SteamService` (єдине місце викликів Steam), `SteamTransport`, `SteamLobby`, `SteamOnline` (dev-прапорці), `SteamLog`. Тести з `tests/fake_steam.gd`.
+- `scripts/net/steam_*.gd` (P8, ADR-0016): `SteamService` (єдине місце викликів Steam), `SteamTransport`, `SteamLobby`, `SteamOnline` (dev-прапорці), `SteamLog`, `SteamHub` (Steam гравця, живе при `app.gd`), `SteamCallbackLog`. Екран «Грати онлайн» (крок 4): `scripts/online_menu.gd` (`OnlineMenu`, логіка) і `online_menu_view.gd` (`OnlineMenuView`, малювання); `AppFlow.Screen { MENU, ONLINE, GAME }`. Тести з `tests/fake_steam.gd`, `test_online_menu.gd`, `test_app_online.gd`.
 - `scripts/main.gd` (`GameScreen`, екран гри, не коренева сцена): збирає все разом. `_physics_process` (60 Гц) викликає `sim.step()`, `_process` займається рендером і камерою.
 
 ## Режим роботи: оркестратор і сабагенти
