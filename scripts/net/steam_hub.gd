@@ -11,7 +11,8 @@ extends RefCounted
 ## власним сервісом. Двох сервісів одночасно бути не повинно — app.gd створює цей об'єкт лише коли показує меню.
 ##
 ## Журнал: user://steam_online.log (SteamLog), як у водія з прапорців: перебіг лобі, сирі колбеки Steam, переходи
-## екрана «Грати онлайн», кінець гри. SteamID і номери лобі скорочені, ніків немає.
+## екрана «Грати онлайн», кінець гри. SteamID і номери лобі скорочені, ніків немає. Попередні сесії — поруч у
+## steam_online.1.log … .8.log; автоматичний запуск (тести, знімання кадрів) пише в steam_online.auto.log.
 
 ## Паузи між спробами підняти Steam знову, якщо клієнт не запущено (5, 10, 20 с, далі щоразу 30 с): гравець
 ## запустив Steam уже після гри — пункт «Грати онлайн» оживає сам, без перезапуску; а якщо Steam так і не запустять,
@@ -65,7 +66,7 @@ func start(now_usec: int) -> bool:
 	if service.active:
 		return true
 	if _logged_reason == "":
-		log_line("steam player path start: godot %s, os %s, godotsteam %s, protocol %d%s" % [
+		_log_own("steam player path start: godot %s, os %s, godotsteam %s, protocol %d%s" % [
 				Engine.get_version_info().string, OS.get_name(),
 				SteamService.plugin_version() if SteamService.plugin_present() else "(no plugin)",
 				NetProtocol.PROTOCOL_VERSION, ", launch lobby" if launch_lobby != 0 else ""])
@@ -74,14 +75,14 @@ func start(now_usec: int) -> bool:
 		_failed_starts += 1
 		if service.reason != _logged_reason:
 			_logged_reason = service.reason
-			log_line("steam unavailable: %s (status %d) %s" % [service.reason, service.init_status,
+			_log_own("steam unavailable: %s (status %d) %s" % [service.reason, service.init_status,
 					SteamService.redact(service.reason_detail)])
 		return false
 	_logged_reason = "ok"
 	_failed_starts = 0
-	log_line("steam ok: app %d, me %s, overlay_enabled=%s" % [service.app_id, SteamService.short_id(service.my_id()),
+	_log_own("steam ok: app %d, me %s, overlay_enabled=%s" % [service.app_id, SteamService.short_id(service.my_id()),
 			service.overlay_enabled()])
-	log_line(service.friends_diag())
+	_log_own(service.friends_diag())
 	return true
 
 
@@ -138,7 +139,7 @@ func shutdown() -> void:
 	_down = true
 	lobby.cancel()
 	lobby.detach()
-	log_line("steam player path end")
+	_log_own("steam player path end")
 	service.shutdown()
 	service.diag_sink = Callable()
 	if diag != null:
@@ -151,6 +152,15 @@ func log_line(text: String) -> void:
 		log_sink.call(text)
 	elif diag != null:
 		diag.write(text)
+
+
+## Службовий рядок запуску (версії, стан Steam, кінець): запуск лише з такими рядками в історію журналів не йде
+## (SteamLog.ACTIVITY_MARK), тож порожні запуски не витісняють справжні сесії.
+func _log_own(text: String) -> void:
+	if log_sink.is_valid():
+		log_sink.call(text)
+	elif diag != null:
+		diag.write(text, false)
 
 
 func _log_lobby(text: String) -> void:

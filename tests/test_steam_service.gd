@@ -225,7 +225,7 @@ func _packet(type: int, seq: int) -> PackedByteArray:
 
 func _remove_logs(paths: Array[String]) -> void:
 	for path in paths:
-		for file: String in [path, path.get_basename() + ".prev.log"]:
+		for file: String in [path, SteamLog.history_path(path, 1), SteamLog.history_path(path, 2)]:
 			if FileAccess.file_exists(file):
 				DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
 
@@ -361,12 +361,12 @@ func _test_probes() -> void:
 	host.free()
 	guest.free()
 
-	# Журнал: попередній запуск лишається як *.prev.log; ліміт розміру зупиняє запис; однотипні рядки обмежено
+	# Журнал: попередній запуск лишається як *.1.log; ліміт розміру зупиняє запис; однотипні рядки обмежено
 	var third := _make_probe(FakeSteam.new(world, HOST_ID, "hostnick"), PROBE_LOGS[0])
 	third.log_limit_bytes = 2000
 	await process_frame
-	var previous := FileAccess.get_file_as_string(PROBE_LOGS[0].get_basename() + ".prev.log")
-	_check(previous == host_log and not previous.is_empty(), "попередній журнал збережено як .prev.log")
+	var previous := FileAccess.get_file_as_string(SteamLog.history_path(PROBE_LOGS[0], 1))
+	_check(previous == host_log and not previous.is_empty(), "попередній журнал збережено як *.1.log")
 	for i in 50:
 		third._on_session_failed(5003, STRANGER_ID, 5, "timeout 203.0.113.7:27015")
 	var failed_lines := FileAccess.get_file_as_string(PROBE_LOGS[0]).count("SESSION FAILED")

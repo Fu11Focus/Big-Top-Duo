@@ -923,8 +923,8 @@ func _test_online_errors_and_keys() -> void:
 ## Файл журналу для живого тесту: новий на запуск, попередній поруч, ліміт розміру, без особистого.
 func _test_diag_log() -> void:
 	var path := "user://test_steam_online.log"
-	var previous := "user://test_steam_online.prev.log"
-	for file: String in [path, previous]:
+	var previous := SteamLog.history_path(path, 1)
+	for file: String in [path, previous, SteamLog.history_path(path, 2)]:
 		if FileAccess.file_exists(file):
 			DirAccess.remove_absolute(file)
 	var clock := [0]
@@ -937,7 +937,7 @@ func _test_diag_log() -> void:
 		first.write_limited("noise", "noise %d" % i)
 	first.close()
 	var text := FileAccess.get_file_as_string(path)
-	_check(text.begins_with("[   1.500] ") and not text.contains(str(HOST_ID)) and not text.contains("203.0.113")
+	_check(text.begins_with("[   1.500] " + SteamLog.ACTIVITY_MARK + "\n[   1.500] peer ") and not text.contains(str(HOST_ID)) and not text.contains("203.0.113")
 			and text.contains("…5678"), "рядок із часом від старту; SteamID та адреса вирізані навіть якщо їх передали")
 	_check(text.count("noise") == SteamLog.LIMITED_LINES + 1 and text.contains("suppressed"), "однотипні рядки обмежені")
 	var second := SteamLog.new()
@@ -947,7 +947,7 @@ func _test_diag_log() -> void:
 		second.write("line %d" % i)
 	_check(not second.is_open() and FileAccess.get_file_as_string(path).contains("LOG SIZE LIMIT REACHED")
 			and FileAccess.get_file_as_string(path).length() < 400, "ліміт розміру зупиняє запис")
-	_check(FileAccess.get_file_as_string(previous) == text, "попередній журнал лишився поруч як *.prev.log")
+	_check(FileAccess.get_file_as_string(previous) == text, "попередній журнал лишився поруч як *.1.log")
 	# Водій пише у файл те саме, що в консоль, крім ніків
 	var sides := _sides(false)
 	var host := SteamOnline.create(NetCli.parse(PackedStringArray(["--steam-host"])), PackedStringArray(), sides[0].service)
@@ -963,7 +963,7 @@ func _test_diag_log() -> void:
 			and text.contains("friends online listed in console: 1") and text.contains("steam online end")
 			and not text.contains("Gue") and not text.contains(str(HOST_ID)) and not text.contains(str(GUEST_ID)),
 			"файл журналу водія: перебіг є, ніків (навіть скорочених) і SteamID немає")
-	for file: String in [path, previous]:
+	for file: String in [path, previous, SteamLog.history_path(path, 2)]:
 		if FileAccess.file_exists(file):
 			DirAccess.remove_absolute(file)
 
@@ -976,8 +976,8 @@ class _TestLog:
 	func _init(path_value: String) -> void:
 		test_path = path_value
 
-	func open(_log_path: String = SteamLog.DEFAULT_PATH) -> bool:
-		return super.open(test_path)
+	func open(_log_path: String = "", history_depth: int = SteamLog.HISTORY_DEPTH) -> bool:
+		return super.open(test_path, history_depth)
 
 
 func _test_cli() -> void:

@@ -10,6 +10,7 @@
 - Скріншот кадру гри: `tools/screenshot.sh [кадрів]` → `build/screenshot.png` (відкриває вікно на кілька секунд)
 - Запустити гру (головне меню): `godot --path .`; одразу в локальну гру, повз меню: `godot --path . -- --game`
 - Онлайн через Steam (dev-прапорці, потрібен плагін): `-- --steam-host [--steam-invite <початок ніка>]`, `-- --steam-join`; проба `-- --steam-probe`
+- Журнал Steam гравця: `user://steam_online.log`, попередні сесії `steam_online.1.log` … `.8.log`. Тести й `tools/screenshot.sh` пишуть в окремий `steam_online.auto.log`; запускаючи гру руками для перевірки (не живий тест), додавай `DUO_AUTO_RUN=1 godot --path . …`, щоб не чіпати журнал гравця
 - Встановити плагін GodotSteam (бінарники не в git): `tools/fetch_godotsteam.sh`, потім `godot --headless --path . --import`
 - Скріншот головного меню: `tools/screenshot.sh 90 menu`
 - Редактор: `godot -e --path .`
