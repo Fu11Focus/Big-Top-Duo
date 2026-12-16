@@ -17,6 +17,7 @@ else
 fi
 mkdir -p build
 rm -f build/screenshot.png
-"$GODOT" --path . --fixed-fps 60 --script res://tools/screenshot.gd -- "$FRAMES" build/screenshot.png ${EXTRA[@]+"${EXTRA[@]}"} >/dev/null 2>&1
+# DUO_AUTO_RUN: журнал Steam гравця (user://steam_online.log) знімання кадру не чіпає, пише в *.auto.log
+DUO_AUTO_RUN=1 "$GODOT" --path . --fixed-fps 60 --script res://tools/screenshot.gd -- "$FRAMES" build/screenshot.png ${EXTRA[@]+"${EXTRA[@]}"} >/dev/null 2>&1
 [ -f build/screenshot.png ] || { echo "Кадр не збережено" >&2; exit 1; }
 echo "build/screenshot.png"

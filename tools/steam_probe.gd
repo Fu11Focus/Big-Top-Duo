@@ -4,8 +4,8 @@ extends Control
 ## Запуск: godot --path . -- --steam-probe     (або з експортованої збірки: DuoSteamProbe.exe -- --steam-probe)
 ##         додатково: --steam-probe-join <id лобі> — одразу ввійти в лобі за номером.
 ## Тексти англійською прямо в коді: це екран розробника, файл лежить у tools/ і в гру не входить.
-## Увесь доступ до Steam — через SteamService. Журнал: user://steam_probe.log (попередній запуск —
-## steam_probe.prev.log); SteamID і номер лобі в ньому скорочено до 4 цифр, ніків і адрес немає.
+## Увесь доступ до Steam — через SteamService. Журнал: user://steam_probe.log (попередні запуски —
+## steam_probe.1.log … .8.log; автоматичний запуск пише в steam_probe.auto.log, див. SteamLog); SteamID і номер лобі в ньому скорочено до 4 цифр, ніків і адрес немає.
 ##
 ## Правила безпеки, які має повторити код гри: у лобі лишаємось, лише якщо воно наше (власне або з міткою
 ## game=bigtopduo); сесію Networking Messages приймаємо лише від напарника з лобі, решту закриваємо; пакети не від
@@ -577,13 +577,13 @@ func _relayed_text() -> String:
 	return "yes" if int(_info.get("info_flags", 0)) & SteamService.INFO_FLAG_RELAYED != 0 else "no"
 
 
-## Новий журнал на кожен запуск; попередній лишається поруч як *.prev.log (один).
+## Новий журнал на кожен запуск; попередні лишаються поруч як *.1.log … (SteamLog.rotate). Автоматичний запуск
+## (тести, знімання кадрів) журнал розробника не чіпає: пише в *.auto.log без історії.
 func _open_log() -> void:
-	if FileAccess.file_exists(log_path):
-		var previous := log_path.get_basename() + ".prev.log"
-		if FileAccess.file_exists(previous):
-			DirAccess.remove_absolute(previous)
-		DirAccess.rename_absolute(log_path, previous)
+	if log_path == DEFAULT_LOG_PATH and SteamLog.is_auto_run():
+		log_path = SteamLog.auto_path(log_path)
+	else:
+		SteamLog.rotate(log_path)
 	log_file = FileAccess.open(log_path, FileAccess.WRITE)
 	_log_bytes = 0
 
