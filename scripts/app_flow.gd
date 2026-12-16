@@ -7,9 +7,10 @@ extends RefCounted
 ## Старт: без прапорців CLI — головне меню; з будь-яким прапорцем розробника (NetCli: --host, --join, --room, --game…) —
 ## одразу гра, як до появи меню; запуск зі Steam із «+connect_lobby <id>» без прапорців (гравець прийняв запрошення,
 ## коли гра була вимкнена) — одразу екран «Грати онлайн», який входить у це лобі.
-## Майбутні екрани (налаштування, фінал) — нові значення Screen і переходи тут.
+## Екрани налаштувань і керування з головного меню — Screen.SETTINGS і Screen.CONTROLS (у паузі ті самі екрани
+## відкриває сама гра, стан застосунку при цьому лишається GAME). Майбутні екрани (фінал) — нові значення Screen і переходи тут.
 
-enum Screen { MENU, ONLINE, GAME }
+enum Screen { MENU, ONLINE, GAME, SETTINGS, CONTROLS }
 ## Що змінилось після дії: нічого, інший екран (app.gd перебудовує вузли) чи вихід із застосунку.
 enum Change { NONE, SCREEN, QUIT }
 
@@ -47,7 +48,8 @@ func dev_game() -> bool:
 	return screen == Screen.GAME and bool(_cli.direct) and games_started == 1
 
 
-## Дія головного меню (MainMenu.update): «Грати разом» — у гру, «Грати онлайн» — на екран онлайну, «Вийти» — вихід.
+## Дія головного меню (MainMenu.update): «Грати разом» — у гру, «Грати онлайн» — на екран онлайну, «Керування» й
+## «Налаштування» — на свої екрани, «Вийти» — вихід.
 func on_menu_action(type: String) -> Change:
 	if screen != Screen.MENU:
 		return Change.NONE
@@ -58,9 +60,32 @@ func on_menu_action(type: String) -> Change:
 		"play_online":
 			screen = Screen.ONLINE
 			return Change.SCREEN
+		"controls":
+			screen = Screen.CONTROLS
+			return Change.SCREEN
+		"settings":
+			screen = Screen.SETTINGS
+			return Change.SCREEN
 		"quit":
 			return Change.QUIT
 	return Change.NONE
+
+
+## Дія екрана налаштувань із головного меню (SettingsMenu.update): «Назад» — у головне меню. Зміни самих
+## налаштувань екран застосовує сам, стану застосунку вони не міняють.
+func on_settings_action(type: String) -> Change:
+	if screen != Screen.SETTINGS or type != "back":
+		return Change.NONE
+	screen = Screen.MENU
+	return Change.SCREEN
+
+
+## Дія екрана керування з головного меню (ControlsScreen.update): «Назад» ("close") — у головне меню.
+func on_controls_action(type: String) -> Change:
+	if screen != Screen.CONTROLS or type != "close":
+		return Change.NONE
+	screen = Screen.MENU
+	return Change.SCREEN
 
 
 ## Дія екрана «Грати онлайн» (OnlineMenu.update): «Назад» — у головне меню, лобі готове — у гру.
@@ -98,11 +123,11 @@ func on_game_action(type: String) -> Change:
 
 
 ## Steam просить уваги гравця (OnlineMenu.wants_attention): прийшло запрошення друга або гра вже входить у лобі за
-## запрошенням, прийнятим у клієнті Steam. З головного меню — на екран «Грати онлайн». З локальної гри з меню —
+## запрошенням, прийнятим у клієнті Steam. З головного меню, екрана налаштувань і екрана керування — на екран «Грати онлайн». З локальної гри з меню —
 ## теж, але лише коли вхід у лобі вже почався (joining): саме запрошення гру не перериває, його покажемо в меню.
 ## Онлайн-гру й гру з прапорців розробника не чіпаємо.
 func on_steam_attention(joining: bool) -> Change:
-	if screen == Screen.MENU or (screen == Screen.GAME and joining and not online_game and not dev_game()):
+	if screen == Screen.MENU or screen == Screen.SETTINGS or screen == Screen.CONTROLS or (screen == Screen.GAME and joining and not online_game and not dev_game()):
 		screen = Screen.ONLINE
 		return Change.SCREEN
 	return Change.NONE

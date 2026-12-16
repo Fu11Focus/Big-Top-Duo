@@ -177,6 +177,9 @@ const TICKET_TEAR_GAP := 13
 const TICKET_TEAR_TILT := -5.0
 ## Додатковий зсув відірваного корінця, px: ліворуч і трохи вниз (−6, 3 макета × 40/30).
 const TICKET_TEAR_SHIFT := Vector2(-8, 4)
+## «Менше руху»: наскільки натиснутий квиток світлішає замість відриву корінця (0 — не міняється, 1 — колір тексту
+## INK_100); спалах триває стільки ж, скільки відрив (TICKET_TEAR_TIME).
+const TICKET_PRESS_FLASH := 0.5
 
 # --- Кнопка-підказка (ButtonPrompt) ---
 
@@ -191,6 +194,18 @@ const PROMPT_KEY_EDGE := 3
 ## Розмір фігури PlayStation (✕ ○ □ △) усередині значка, px, і товщина її лінії.
 const PROMPT_SHAPE_SIZE := 20
 const PROMPT_SHAPE_STROKE := 2.4
+## Висота значка бампера (RB / R1) і капсули службової кнопки (Start, Back), px.
+const PROMPT_PILL_HEIGHT := 32
+## Радіус верхніх кутів значка бампера, px.
+const PROMPT_BUMPER_RADIUS := 14
+## Діаметр світлої «шапки» стіка всередині значка, px.
+const PROMPT_STICK_CAP := 26
+## Хрестовина всередині значка: розмах і товщина плеча, px.
+const PROMPT_DPAD_SIZE := 24
+const PROMPT_DPAD_ARM := 8
+## Ширина клавіші-стрілки й розмір стрілки на ній, px.
+const PROMPT_ARROW_KEY_WIDTH := 44
+const PROMPT_ARROW_SIZE := 14
 ## Літера в значку кнопки й назва клавіші, px. У макеті назва клавіші 15 px; у грі — не менше за мінімальний кегль.
 const SIZE_PROMPT_GLYPH := 18
 

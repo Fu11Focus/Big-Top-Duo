@@ -2,7 +2,9 @@ extends Node
 ## Корінь застосунку: стани «головне меню ↔ екран "Грати онлайн" ↔ гра» (рішення — AppFlow, без вузлів). Гра — окрема
 ## сцена scenes/main.tscn (main.gd): на вході створюється з нуля, на виході в меню знищується цілком — із Sim,
 ## WorldView, HUD, камерою, атмосферою, слотами пристроїв і мережевою сесією, тож повторний вхід нічого не
-## успадковує. Меню так само: тло (MenuBackdrop) і MainMenuView / OnlineMenuView живуть лише поки показані.
+## успадковує. Меню так само: тло (MenuBackdrop) і MainMenuView / OnlineMenuView / SettingsScreen живуть лише поки
+## показані. Екрани налаштувань і керування з головного меню — окремі стани (AppFlow.Screen.SETTINGS, CONTROLS;
+## SettingsScreen, ControlsScreen + ControlsView); у паузі ті самі екрани показує сама гра.
 ##
 ## Старт: без прапорців CLI — меню; з прапорцями розробника (NetCli: --host, --join, --room, --game…) — одразу гра;
 ## запуск зі Steam із «+connect_lobby <id>» без прапорців — екран «Грати онлайн», який одразу входить у це лобі.
@@ -32,6 +34,11 @@ var menu_view: MainMenuView
 ## Екран «Грати онлайн»: вузол (null, поки показано не його) і логіка (живе разом зі Steam).
 var online_view: OnlineMenuView
 var online: OnlineMenu
+## Екран налаштувань із головного меню (null, поки показано не його).
+var settings_screen: SettingsScreen
+## Екран керування з головного меню: логіка (одна на застосунок) і вузол (null, поки показано не його).
+var controls := ControlsScreen.new()
+var controls_view: ControlsView
 ## Steam гравця; null — меню ще не показували (гра з прапорців розробника).
 var steam: SteamHub
 ## Підставний Steam замість плагіна й чи писати файл журналу — для тестів і знімання кадрів (до входу в дерево).
@@ -43,6 +50,11 @@ var _game_online := false
 var _online_notice := ""
 ## Застосунок закривається (вікно закрили чи «Вийти»): кінець сесії при цьому — не привід міняти екран.
 var _quitting := false
+## Пункт головного меню, з якого пішли на екран налаштувань чи керування (MainMenu.Item; −1 — ні): повернувшись,
+## головне меню відкриється з курсором на ньому.
+var _return_item := -1
+## Пристрій, що вибрав «Керування» в головному меню: на екрані керування — його значки кнопок.
+var _controls_device := ""
 
 
 func _ready() -> void:
@@ -80,6 +92,8 @@ func _physics_process(_delta: float) -> void:
 			if menu.chosen >= 0 and was_chosen < 0:
 				input.rumble_menu(menu.chosen_by) # корінець квитка відірвано: «клац» у руках того, хто вибрав
 			menu_view.show_menu(menu)
+			if action.type == "controls":
+				_controls_device = menu.chosen_by[0] if not menu.chosen_by.is_empty() else ""
 			change = flow.on_menu_action(action.type)
 			if change == AppFlow.Change.NONE and steam.available() and online.wants_attention(now):
 				# Друг запрошує або вхід у лобі вже почався: показуємо екран «Грати онлайн» із готовим запитом
@@ -97,6 +111,25 @@ func _physics_process(_delta: float) -> void:
 			if action.type == "back":
 				online.close()
 			change = flow.on_online_action(action.type)
+		AppFlow.Screen.SETTINGS:
+			if settings_screen == null:
+				return
+			steam.retry(now)
+			if settings_screen.update():
+				change = flow.on_settings_action("back")
+			elif steam.available() and online.wants_attention(now):
+				# Друг запрошує, поки гравець у налаштуваннях: як і з головного меню — на екран «Грати онлайн»
+				change = flow.on_steam_attention(steam.lobby.state != SteamLobby.State.IDLE)
+		AppFlow.Screen.CONTROLS:
+			if controls_view == null:
+				return
+			steam.retry(now)
+			var closed: Dictionary = controls.update(input.menu_buttons(), input.menu_devices())
+			if closed.type == "close":
+				controls_view.hide()
+				change = flow.on_controls_action("close")
+			elif steam.available() and online.wants_attention(now):
+				change = flow.on_steam_attention(steam.lobby.state != SteamLobby.State.IDLE)
 		AppFlow.Screen.GAME:
 			# Локальна гра з меню, а гравець прийняв запрошення в клієнті Steam: лобі вже входить — ведемо на екран онлайну
 			if steam != null and not _game_online and steam.lobby.state != SteamLobby.State.IDLE:
@@ -108,14 +141,18 @@ func _physics_process(_delta: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	# Тимчасово: перемикання мови, доки немає меню налаштувань (етап 8); діє і в меню, і в грі
 	if not event.is_pressed() or event.is_echo():
 		return
 	var key := (event as InputEventKey).physical_keycode
-	if key == KEY_F2:
+	# F2 — мова, лише для розробника (DevMode), діє і в меню, і в грі; гравець міняє мову в налаштуваннях
+	if key == KEY_F2 and DevMode.enabled():
 		Settings.cycle_language()
 	elif key == KEY_ESCAPE and flow.screen == AppFlow.Screen.ONLINE and online_view != null:
 		online.request_back() # Esc на екрані «Грати онлайн» — «Назад», як B і Backspace
+	elif key == KEY_ESCAPE and flow.screen == AppFlow.Screen.SETTINGS and settings_screen != null:
+		settings_screen.request_back() # і на екрані налаштувань
+	elif key == KEY_ESCAPE and flow.screen == AppFlow.Screen.CONTROLS and controls_view != null:
+		controls.request_back() # і на екрані керування
 
 
 ## Закриття вікна: онлайн-сесія прощається з напарником (BYE) раніше, ніж завершиться робота зі Steam.
@@ -205,6 +242,22 @@ func _show_screen() -> void:
 			launch_lobby = 0 # лише раз: повернувшись на цей екран, у те саме лобі самі вже не входимо
 		online_view.set_model(_online_model())
 		online_view.show_menu(online)
+		_return_item = -1
+	elif flow.screen == AppFlow.Screen.SETTINGS:
+		_online_notice = ""
+		settings_screen = SettingsScreen.new()
+		settings_screen.input = input
+		menu_layer.add_child(settings_screen)
+		settings_screen.open()
+		_return_item = MainMenu.Item.SETTINGS
+	elif flow.screen == AppFlow.Screen.CONTROLS:
+		_online_notice = ""
+		controls_view = ControlsView.new()
+		menu_layer.add_child(controls_view)
+		controls_view.back_clicked.connect(controls.request_back)
+		controls.open(_controls_device, input.menu_buttons(), input.menu_devices())
+		controls_view.show_controls(controls.model(input))
+		_return_item = MainMenu.Item.CONTROLS
 	else:
 		_online_notice = "" # причина кінця гри — лише для екрана «Грати онлайн» одразу після неї
 		menu_view = MainMenuView.new()
@@ -212,6 +265,9 @@ func _show_screen() -> void:
 		menu_view.hovered.connect(menu.pointer_hover)
 		menu_view.clicked.connect(menu.pointer_click)
 		menu.open(input.menu_buttons(), input.menu_devices())
+		if _return_item >= 0:
+			menu.focus_item(_return_item) # повернулись із налаштувань чи керування: курсор там, звідки пішли
+		_return_item = -1
 		_update_menu_texts()
 		menu_view.show_menu(menu)
 
@@ -250,10 +306,15 @@ func _free_menu() -> void:
 		menu_layer = null
 		menu_view = null
 		online_view = null
+		settings_screen = null
+		controls_view = null
+		controls.close()
 
 
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 	_update_menu_texts()
+	if controls_view != null and controls.is_open():
+		controls_view.show_controls(controls.model(input)) # значки — геймпада, який щойно з'явився чи зник
 
 
 ## Перекладені тексти головного меню: назва гри, пункти-квитки з номерами, кнопка-підказка «Вибрати» (кнопка

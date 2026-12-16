@@ -17,13 +17,58 @@ const VENDOR_MICROSOFT := 0x045E
 const VENDOR_SONY := 0x054C
 const VENDOR_NINTENDO := 0x057E
 
-## Підписи кнопок за позицією: [нижня, права, ліва, верхня, «назад»].
+## Підписи кнопок за позицією: [нижня, права, ліва, верхня, «назад», «старт», правий бампер].
 ## Godot (SDL) нумерує кнопки за позицією, тож на Nintendo нижня кнопка — «B».
+## Це написи на самих кнопках (латиницею), а не текст для перекладу.
 const BUTTON_LABELS := {
-	PadFamily.XBOX: ["A", "B", "X", "Y", "View"],
-	PadFamily.PLAYSTATION: ["✕", "○", "□", "△", "Share"],
-	PadFamily.NINTENDO: ["B", "A", "Y", "X", "−"],
-	PadFamily.GENERIC: ["A", "B", "X", "Y", "Back"],
+	PadFamily.XBOX: ["A", "B", "X", "Y", "View", "Menu", "RB"],
+	PadFamily.PLAYSTATION: ["✕", "○", "□", "△", "Share", "Options", "R1"],
+	PadFamily.NINTENDO: ["B", "A", "Y", "X", "−", "+", "R"],
+	PadFamily.GENERIC: ["A", "B", "X", "Y", "Back", "Start", "RB"],
+}
+## Місце кнопки в рядку BUTTON_LABELS.
+const BUTTON_LABEL_INDEX := {
+	JOY_BUTTON_A: 0,
+	JOY_BUTTON_B: 1,
+	JOY_BUTTON_X: 2,
+	JOY_BUTTON_Y: 3,
+	JOY_BUTTON_BACK: 4,
+	JOY_BUTTON_START: 5,
+	JOY_BUTTON_RIGHT_SHOULDER: 6,
+}
+## Напис на лівому стіку (у підказках — усередині значка стіка).
+const LEFT_STICK_LABEL := "L"
+## Кнопки геймпада для дій героя: стрибок, удар пузом, дія в зоні, здібність, ривок (RB / R1 / R), Back
+## (коротко — вийти зі слота, тримати — перезапуск кімнати). Рух — лівий стік або хрестовина.
+## Єдине джерело: звідси читає і опитування (_read_all), і екран керування (ControlsScreen).
+const PAD_BUTTONS := {
+	"jump": JOY_BUTTON_A,
+	"bump": JOY_BUTTON_B,
+	"action": JOY_BUTTON_X,
+	"ability": JOY_BUTTON_Y,
+	"dash": JOY_BUTTON_RIGHT_SHOULDER,
+	"leave": JOY_BUTTON_BACK,
+}
+## Кнопки геймпада в меню: вибрати, назад, пауза (відкрити / закрити меню).
+const PAD_MENU_BUTTONS := {
+	"confirm": JOY_BUTTON_A,
+	"back": JOY_BUTTON_B,
+	"toggle": JOY_BUTTON_START,
+}
+## Написи на клавішах, які не збігаються з назвою клавіші в рушії (стрілки тут — лише запасний текст:
+## у підказках їх малює ButtonPrompt лініями).
+const KEY_LABELS := {
+	KEY_SPACE: "Space",
+	KEY_ENTER: "Enter",
+	KEY_BACKSPACE: "Backspace",
+	KEY_ESCAPE: "Esc",
+	KEY_SLASH: "/",
+	KEY_PERIOD: ".",
+	KEY_SEMICOLON: ";",
+	KEY_UP: "Up",
+	KEY_DOWN: "Down",
+	KEY_LEFT: "Left",
+	KEY_RIGHT: "Right",
 }
 ## Ключі перекладу назв геймпадів (locale/*.po).
 const FAMILY_NAMES := {
@@ -51,6 +96,8 @@ const RESTART_KEY := KEY_R
 const MENU_RUMBLE_STRENGTH := 0.3
 const MENU_RUMBLE_TIME := 0.1
 ## Назви клавіш клавіатури для кнопок-підказок меню (вибрати, назад).
+## Клавіша, що звільняє обидва слоти героїв (усі пристрої виходять; приєднатись знову — стрибком).
+const RESET_SLOTS_KEY := KEY_ESCAPE
 const MENU_CONFIRM_KEY_LABEL := "Enter"
 const MENU_BACK_KEY_LABEL := "Backspace"
 ## Меню паузи з клавіатури (фізичні клавіші): відкрити/закрити, вгору, вниз, вибрати, назад.
@@ -156,7 +203,7 @@ func poll() -> void:
 		if slots[i] != "" and not devices.has(slots[i]):
 			slots[i] = ""
 
-	var esc := Input.is_physical_key_pressed(KEY_ESCAPE)
+	var esc := Input.is_physical_key_pressed(RESET_SLOTS_KEY)
 	if esc and not _prev_escape:
 		slots.fill("")
 	_prev_escape = esc
@@ -290,9 +337,9 @@ func menu_devices() -> Dictionary:
 			"down": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_DOWN) or y > MENU_STICK,
 			"left": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_LEFT) or x < -MENU_STICK,
 			"right": Input.is_joy_button_pressed(d, JOY_BUTTON_DPAD_RIGHT) or x > MENU_STICK,
-			"confirm": Input.is_joy_button_pressed(d, JOY_BUTTON_A),
-			"back": Input.is_joy_button_pressed(d, JOY_BUTTON_B),
-			"toggle": Input.is_joy_button_pressed(d, JOY_BUTTON_START),
+			"confirm": Input.is_joy_button_pressed(d, PAD_MENU_BUTTONS.confirm),
+			"back": Input.is_joy_button_pressed(d, PAD_MENU_BUTTONS.back),
+			"toggle": Input.is_joy_button_pressed(d, PAD_MENU_BUTTONS.toggle),
 		}
 	return out
 
@@ -391,7 +438,7 @@ func action_label(slot: int) -> String:
 	if KEYBOARDS.has(id):
 		return KEYBOARDS[id].action_label
 	if id.begins_with("pad"):
-		return pad_button_label(int(id.substr(3)), JOY_BUTTON_X)
+		return pad_button_label(int(id.substr(3)), PAD_BUTTONS.action)
 	return ""
 
 
@@ -410,7 +457,7 @@ func join_hint() -> String:
 	for d in Input.get_connected_joypads():
 		if slots.has("pad%d" % d) or _shadows.has("pad%d" % d) or not _device_allowed("pad%d" % d):
 			continue
-		var label := pad_button_label(d, JOY_BUTTON_A)
+		var label := pad_button_label(d, PAD_BUTTONS.jump)
 		if not parts.has(label):
 			parts.append(label)
 	for id: String in KEYBOARDS:
@@ -420,14 +467,19 @@ func join_hint() -> String:
 
 
 func pad_button_label(device: int, button: JoyButton) -> String:
-	var labels: Array = BUTTON_LABELS[pad_family(device)]
-	match button:
-		JOY_BUTTON_A: return labels[0]
-		JOY_BUTTON_B: return labels[1]
-		JOY_BUTTON_X: return labels[2]
-		JOY_BUTTON_Y: return labels[3]
-		JOY_BUTTON_BACK: return labels[4]
-	return "?"
+	return family_button_label(pad_family(device), button)
+
+
+## Напис на кнопці геймпада цієї родини (A, ✕, RB, R1, Menu, Options…); "?" — кнопки немає в BUTTON_LABELS.
+static func family_button_label(family: int, button: JoyButton) -> String:
+	if not BUTTON_LABEL_INDEX.has(button):
+		return "?"
+	return BUTTON_LABELS[family][BUTTON_LABEL_INDEX[button]]
+
+
+## Напис на клавіші клавіатури для підказок (латиницею, як на клавіші): A, Space, Enter, /, ;.
+static func key_label(key: Key) -> String:
+	return KEY_LABELS[key] if KEY_LABELS.has(key) else OS.get_keycode_string(key)
 
 
 ## Визначає тип геймпада за USB vendor id, а якщо його немає — за назвою.
@@ -494,13 +546,13 @@ func _read_all() -> Dictionary:
 		out["pad%d" % d] = {
 			"move_x": move,
 			"move_y": move_y,
-			"jump": Input.is_joy_button_pressed(d, JOY_BUTTON_A),
-			"bump": Input.is_joy_button_pressed(d, JOY_BUTTON_B),
-			"action": Input.is_joy_button_pressed(d, JOY_BUTTON_X),
-			"ability": Input.is_joy_button_pressed(d, JOY_BUTTON_Y),
+			"jump": Input.is_joy_button_pressed(d, PAD_BUTTONS.jump),
+			"bump": Input.is_joy_button_pressed(d, PAD_BUTTONS.bump),
+			"action": Input.is_joy_button_pressed(d, PAD_BUTTONS.action),
+			"ability": Input.is_joy_button_pressed(d, PAD_BUTTONS.ability),
 			"aim_digital": dpad,
-			"dash": Input.is_joy_button_pressed(d, JOY_BUTTON_RIGHT_SHOULDER), # RB / R1 / R
-			"leave": Input.is_joy_button_pressed(d, JOY_BUTTON_BACK),
+			"dash": Input.is_joy_button_pressed(d, PAD_BUTTONS.dash), # RB / R1 / R
+			"leave": Input.is_joy_button_pressed(d, PAD_BUTTONS.leave),
 		}
 	return out
 

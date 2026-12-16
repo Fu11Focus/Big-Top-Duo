@@ -31,6 +31,10 @@ func _run() -> void:
 	await _test_pause_view()
 	await _test_main_view()
 	await _test_online_view()
+	await _test_settings_view(false)
+	await _test_settings_view(true)
+	await _test_pause_settings_page()
+	await _test_reduced_motion_ticket()
 	await _test_role_view()
 	await _test_prompts()
 	_test_cursor_rule()
@@ -66,7 +70,7 @@ func _button(at: Vector2, index: MouseButton = MOUSE_BUTTON_LEFT) -> InputEventM
 func _pause_view() -> RoomMenuView:
 	var view := RoomMenuView.new()
 	root.add_child(view)
-	var pause_items: Array[String] = ["resume", "rooms", "main menu", "quit"]
+	var pause_items: Array[String] = ["resume", "restart", "rooms", "controls", "settings", "main menu", "quit"]
 	var prompts: Array[Dictionary] = []
 	view.set_texts("pause", "rooms", pause_items, prompts, "sure?")
 	var items: Array[String] = []
@@ -548,6 +552,168 @@ func _test_online_view() -> void:
 			"B зі списку друзів — корінь, лобі покинуто")
 	view.free()
 	FakeSteam.dispose_world(world)
+
+
+func _settings_model(menu: SettingsMenu, values: Array[String]) -> Dictionary:
+	var items: Array[Dictionary] = []
+	for i in menu.items.size():
+		items.append({"number": menu.number(i), "text": menu.item_key(i), "value": values[i]})
+	var prompts: Array[Dictionary] = [
+		ButtonPrompt.key_glyph("Enter").merged({"label": "select", "action": "confirm"}),
+		ButtonPrompt.key_glyph("Backspace").merged({"label": "back", "action": "back"})]
+	return {"title": "settings", "logo": "BIG TOP DUO", "items": items, "prompts": prompts}
+
+
+## Екран налаштувань на справжньому View: квитки зі значенням праворуч, один у фокусі, миша (наведення, клік, клік по
+## підказці «Назад»). in_panel — розкладка паузи (вікно по центру, колір героя), інакше колонка головного меню.
+func _test_settings_view(in_panel: bool) -> void:
+	var what := "налаштування (пауза)" if in_panel else "налаштування (головне меню)"
+	var view := SettingsMenuView.new()
+	view.in_panel = in_panel
+	root.add_child(view)
+	var menu := SettingsMenu.new()
+	view.hovered.connect(menu.pointer_hover)
+	view.clicked.connect(menu.pointer_click)
+	view.back_clicked.connect(menu.pointer_back)
+	menu.open()
+	var values: Array[String] = ["English", "off", "off", ""]
+	if in_panel:
+		view.set_focus_slot(Sim.LIGHT)
+	view.set_model(_settings_model(menu, values))
+	view.show_menu(menu)
+	await _settle()
+	var focused := 0
+	for i in view.ticket_count():
+		focused += int(view.ticket(i).is_focused())
+	_check(view.ticket_count() == 4 and focused == 1 and view.ticket(0).is_focused() and view.title_text() == "settings",
+			"%s: чотири квитки, рівно один у фокусі — «Мова»" % what)
+	_check(view.ticket(0).accent() == (UiTokens.HERO_LIGHT if in_panel else UiTokens.AMBER)
+			and is_equal_approx(view.ticket(0).focus_amount(), 1.0), "%s: колір фокусу, одразу в готовому стані" % what)
+	var screen := root.get_visible_rect()
+	var inside := true
+	for i in view.ticket_count():
+		inside = inside and screen.encloses(view.ticket(i).get_global_rect())
+	_check(inside and is_equal_approx(view.ticket(0).size.y, view.ticket(3).size.y),
+			"%s: усі квитки на екрані, зі значенням і без — однакової висоти" % what)
+	_check(view.ticket(0).label_width() < view.ticket(3).label_width(), "%s: значення стоїть праворуч на квитку, назві лишається місце" % what)
+	var center_x := view.ticket(0).get_global_rect().get_center().x
+	if in_panel:
+		_check(absf(center_x - screen.get_center().x) < 2.0, "%s: вікно по центру екрана" % what)
+	else:
+		_check(center_x > screen.get_center().x, "%s: колонка в правій половині екрана" % what)
+	for color: Color in [view.ticket(0).fill_color(), view.ticket(1).fill_color()]:
+		var ticket := view.ticket(0) if color == view.ticket(0).fill_color() else view.ticket(1)
+		_check(_contrast(ticket.reason_color(), color) >= MIN_CONTRAST,
+				"%s: значення читабельне на квитку (%s): контраст %.1f" % [what, "у фокусі" if ticket.is_focused() else "без фокусу",
+				_contrast(ticket.reason_color(), color)])
+	# Нове значення перемальовує квиток
+	values[0] = "Ukrainian language name"
+	view.set_model(_settings_model(menu, values))
+	await _settle()
+	_check(view.ticket_count() == 4 and view.ticket(0).is_focused(), "%s: зміна значення квитків не перебудовує" % what)
+	# Миша
+	var third := view.ticket(2).get_global_rect().get_center()
+	view._input(_motion(third))
+	view.show_menu(menu)
+	_check(menu.cursor == 2 and view.ticket(2).is_focused() and not view.ticket(0).is_focused(), "%s: наведення переносить фокус" % what)
+	view._input(_button(third))
+	var got := ""
+	for i in MenuInput.PRESS_FRAMES + 2:
+		var a := menu.update({})
+		view.show_menu(menu)
+		if i == 0:
+			_check(menu.pressed_item == 2 and view.ticket(2).is_torn(), "%s: клік — корінець відривається" % what)
+		if a.type != "none":
+			got = a.type
+	_check(got == "reduced_motion" and menu.is_open() and not view.ticket(2).is_torn(), "%s: клік по «Менше руху» — дія, корінець повернувся" % what)
+	var back := view.back_prompt_rect()
+	_check(back.has_area() and screen.encloses(back), "%s: підказка «Назад» на екрані" % what)
+	view._input(_button(back.get_center()))
+	_check(menu.update({}).type == "back" and not menu.is_open(), "%s: клік по підказці «Назад» — назад" % what)
+	view.visible = false
+	view._input(_button(third))
+	menu.open()
+	_check(menu.update({}).type == "none", "%s: схований екран на мишу не реагує" % what)
+	view.free()
+
+
+## Пауза на сторінці налаштувань: вікно паузи сховане (на його місці екран налаштувань), після повернення — готовий
+## стан із фокусом на «Налаштування», усі шість пунктів на екрані.
+func _test_pause_settings_page() -> void:
+	var view := _pause_view()
+	var menu := RoomMenu.new()
+	menu.click_guard = 0
+	view.hovered.connect(menu.pointer_hover)
+	view.clicked.connect(menu.pointer_click)
+	_frame(menu, view, {"toggle": true})
+	_frame(menu, view)
+	await _settle()
+	var screen := root.get_visible_rect()
+	var inside := true
+	for i in RoomMenu.PAUSE_KEYS.size():
+		inside = inside and screen.grow(-UiTokens.SPACE_4).encloses(view.pause_ticket(i).get_global_rect())
+	_check(RoomMenu.PAUSE_KEYS.size() == 7 and inside, "пауза: усі сім пунктів уміщаються на екрані")
+	menu.pointer_hover(RoomMenu.PauseItem.CONTROLS)
+	_frame(menu, view, {"confirm": true})
+	var a := _frames(menu, view, MenuInput.PRESS_FRAMES + 2)
+	_check(a.type == "controls" and menu.page == RoomMenu.Page.CONTROLS and menu.is_open() and not view.visible,
+			"«Керування»: меню паузи відкрите (гра стоїть), але його вікно сховане")
+	menu.leave_subpage()
+	_frame(menu, view)
+	_check(view.visible and _pause_tickets_clean(view, RoomMenu.PauseItem.CONTROLS),
+			"назад із керування: вікно паузи знову видно, у фокусі «Керування», без анімації")
+	menu.pointer_hover(RoomMenu.PauseItem.SETTINGS)
+	_frame(menu, view, {})
+	_frame(menu, view, {"confirm": true})
+	a = _frames(menu, view, MenuInput.PRESS_FRAMES + 2)
+	_check(a.type == "settings" and menu.page == RoomMenu.Page.SETTINGS and menu.is_open() and not view.visible,
+			"«Налаштування»: меню паузи відкрите (гра стоїть), але його вікно сховане")
+	var at := view.pause_ticket(RoomMenu.PauseItem.QUIT).get_global_rect().get_center()
+	view._input(_motion(at))
+	view._input(_button(at))
+	_check(_frames(menu, view, 3).type == "none" and menu.armed == -1, "миша по схованому вікну паузи нічого не робить")
+	menu.leave_subpage()
+	_frame(menu, view)
+	_check(view.visible and _pause_tickets_clean(view, RoomMenu.PauseItem.SETTINGS),
+			"назад із налаштувань: вікно паузи знову видно, у фокусі «Налаштування», без анімації")
+	view.free()
+
+
+## «Менше руху»: квиток не нахиляється й не відриває корінець, а натискання видно зміною кольору.
+func _test_reduced_motion_ticket() -> void:
+	var box := Control.new()
+	root.add_child(box)
+	var t := TicketItem.new()
+	t.set_ticket_size(400.0)
+	t.set_content(1, "item")
+	box.add_child(t)
+	await _settle()
+	var idle := t.fill_color()
+	t.set_torn(true)
+	_check(t.fill_color() == idle, "звичайний режим: натиснутий квиток кольору не міняє (відривається корінець)")
+	t.set_torn(false)
+	t.snap()
+	UiMotion.reduced = true
+	t.set_focused(true)
+	_check(is_equal_approx(t.focus_amount(), 1.0), "менше руху: фокус — одразу, без анімації нахилу")
+	var focused := t.fill_color()
+	t.set_torn(true)
+	var pressed := t.fill_color()
+	_check(pressed != focused and _luminance(pressed) > _luminance(focused), "менше руху: натиснутий квиток у фокусі світлішає")
+	_check(_contrast(t.ink_color(), pressed) >= MIN_CONTRAST, "назва на натиснутому квитку читабельна: контраст %.1f" % _contrast(t.ink_color(), pressed))
+	t.set_torn(false)
+	_check(t.fill_color() == focused, "відпустили — колір повернувся")
+	t.set_focused(false)
+	var plain := t.fill_color()
+	t.set_torn(true)
+	_check(_luminance(t.fill_color()) > _luminance(plain), "менше руху: і без фокусу (клік мишею) натискання видно")
+	t.set_torn(false)
+	UiMotion.reduced = false
+	_check(is_equal_approx(UiMotion.scale(), 1.0) and is_equal_approx(UiMotion.scale(0.3), 1.0), "звичайний режим: рух без змін")
+	UiMotion.reduced = true
+	_check(is_equal_approx(UiMotion.scale(), 0.0) and is_equal_approx(UiMotion.scale(0.3), 0.3), "менше руху: рух вимкнено або послаблено")
+	UiMotion.reduced = false
+	box.free()
 
 
 ## Кнопки-підказки: опис дії за пристроєм і заміна рядка підказок.

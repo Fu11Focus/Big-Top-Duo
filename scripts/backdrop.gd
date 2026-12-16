@@ -115,6 +115,9 @@ var _twinkle: Node2D
 var _lights: Node2D
 var _drawn_rect := Rect2()
 var _time := 0.0
+## Час для руху прожекторів і туману: у режимі «менше руху» (UiMotion.reduced) стоїть — вони завмирають там, де були.
+## Мерехтіння зірок і гірлянд (яскравість, не рух) іде за _time далі.
+var _motion_time := 0.0
 ## Вогники-зірки: (x 0..1, y 0..1, фаза) у прямокутнику купола. Генеруються раз, із фіксованим seed.
 var _stars := PackedVector3Array()
 ## Межі кімнати в одиницях: перший вільний ряд згори (стеля) і знизу (верх підлоги).
@@ -186,6 +189,7 @@ static func soft_dot() -> Texture2D:
 
 func _process(delta: float) -> void:
 	_time += delta
+	_motion_time += delta * UiMotion.scale()
 	if _view_rect() != _drawn_rect:
 		queue_redraw()
 	_twinkle.queue_redraw()
@@ -348,7 +352,7 @@ func _draw_spots(dot: Texture2D) -> void:
 	var length := _floor_y - _ceil_y + SPOT_HEIGHT_TILES * TILE
 	for s: Dictionary in SPOTS:
 		var src := Vector2(_room.position.x + _room.size.x * float(s.x), _ceil_y - SPOT_HEIGHT_TILES * TILE)
-		var ang := PI / 2 + float(s.swing) * sin(_time * float(s.speed) + float(s.phase))
+		var ang := PI / 2 + float(s.swing) * sin(_motion_time * float(s.speed) + float(s.phase))
 		var c: Color = s.color
 		# Промінь ріжемо по підлозі: довжина вздовж променя, щоб дійти саме до неї
 		var reach := length / maxf(0.3, sin(ang))
@@ -377,7 +381,7 @@ func _draw_fog(dot: Texture2D) -> void:
 	var span := _room.size.x + w
 	for k in FOG_BLOBS:
 		var dir := 1.0 if k % 2 == 0 else -1.0
-		var x := _room.position.x - w / 2 + fposmod(k * span / FOG_BLOBS + dir * _time * FOG_DRIFT * (0.7 + 0.15 * k), span)
+		var x := _room.position.x - w / 2 + fposmod(k * span / FOG_BLOBS + dir * _motion_time * FOG_DRIFT * (0.7 + 0.15 * k), span)
 		var h := TILE * (1.6 + 0.4 * (k % 3))
 		_lights.draw_texture_rect(dot, Rect2(x - w / 2, _floor_y - h * 0.75, w, h), false, Color(FOG_COLOR, FOG_BLOB_ALPHA))
 

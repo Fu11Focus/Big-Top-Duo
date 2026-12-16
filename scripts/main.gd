@@ -22,12 +22,15 @@ const HUD_EDGE_TOP := UiTokens.SPACE_6
 const RESTART_INDICATOR_TOP := 140.0
 ## Скільки секунд висить тост «Кімнату перезапущено».
 const RESTART_TOAST_TIME := 1.5
-## Відступ підпису з seed згенерованої кімнати від нижнього краю, px: на рівні рядка допомоги.
+## Відступ підпису з seed згенерованої кімнати від нижнього краю, px: на рівні рядка клавіш розробника.
 const SEED_LABEL_BOTTOM := 16.0
+## Підказка «Пауза й керування»: відступ від правого й нижнього країв екрана, px, і непрозорість (0..1; менше —
+## менше відволікає від гри, але має читатися на темному тлі арени).
+const PAUSE_HINT_EDGE := UiTokens.SPACE_6
+const PAUSE_HINT_ALPHA := 0.8
 const ROLE_KEYS: Array[String] = ["hud.role.heavy", "hud.role.light"]
-## Назви кнопки виходу з екрана ролей у головне меню на значку підказки: геймпад і клавіатура (це назви клавіш,
-## а не текст для перекладу).
-const ROLE_EXIT_PAD_LABEL := "Start"
+## Назва клавіші виходу з екрана ролей у головне меню на значку підказки (назва клавіші, а не текст для перекладу);
+## на геймпаді — Start із назвою, як на цьому геймпаді (ButtonPrompt).
 const ROLE_EXIT_KEY_LABEL := "P"
 ## Скільки секунд висить повідомлення про кінець онлайн-сесії (відмова, тайм-аут, вихід напарника).
 const NET_MESSAGE_TIME := 6.0
@@ -93,17 +96,29 @@ var atmosphere: Atmosphere
 var camera: GameCamera
 var edge_markers: EdgeMarkers
 var slot_labels: Array[Label] = []
+## Рядок клавіш розробника (F1, F2, F3, Esc) унизу: лише в режимі розробника (DevMode).
 var help_label: Label
 var toast_label: Label
 var restart_indicator: HoldIndicator
-## Seed згенерованої кімнати в куті екрана: гравець може сказати, яку кімнату грав.
+## Seed згенерованої кімнати в куті екрана: лише в режимі розробника (DevMode).
 var seed_label: Label
 ## Послідовність кімнат гри (крива складності, RoomSequence): навчальні → пул G і «Живий ключ» → складні ручні.
 var sequence: RoomSequence
 ## Меню паузи з вибором кімнати (Start / P): логіка й малювання.
 var menu := RoomMenu.new()
 var menu_view: RoomMenuView
+## Екран налаштувань паузи (той самий SettingsScreen, що в головному меню): показаний, поки меню на сторінці SETTINGS.
+var settings_screen: SettingsScreen
+## Екран керування паузи (ті самі ControlsScreen і ControlsView, що в головному меню): показаний, поки меню на
+## сторінці CONTROLS.
+var controls := ControlsScreen.new()
+var controls_view: ControlsView
+## Постійна підказка в куті екрана: кнопка паузи свого пристрою й підпис «Пауза й керування» (рядок клавіш унизу
+## бачить лише розробник, а гравцеві треба знати, де пауза й перелік кнопок).
+var pause_hint: HBoxContainer
 var _toast_time := 0.0
+## Поточний тост — про напарника чи стан з'єднання: його видно й поверх меню паузи (решту HUD меню ховає).
+var _toast_over_menu := false
 var _shake := 0.0
 var _kick := Vector2.ZERO # напрямлений поштовх камери (px екрана), гасне сам
 ## Чи меню паузи зараз тримає гру (RoomMenu.blocks_game) — зміна цього стану стає командою PAUSE / RESUME.
@@ -123,6 +138,7 @@ var steam: SteamOnline
 ## інший тост, що його перебив.
 var _steam_status := ""
 var role_view: RoleSelectView
+## Налагоджувальний рядок / блок онлайну: лише в режимі розробника (DevMode).
 var net_label: Label
 ## «Чекаємо напарника…»: гра стоїть через мережу довше за секунду (крок 10).
 var net_wait_label: Label
@@ -224,6 +240,8 @@ func _start_room() -> int:
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 	_update_hud()
 	_update_role_texts() # кнопки-підказки екрана ролей — підключеного геймпада
+	if controls.is_open():
+		controls_view.show_controls(controls.model(input)) # значки — геймпада, який щойно з'явився чи зник
 
 
 func _local_frames() -> LocalFrameSource:
@@ -246,7 +264,7 @@ func _start_net() -> void:
 		transport = ENetTransport.create_client(net_cli.address, net_cli.port)
 	if transport == null:
 		var where := str(net_cli.port) if host else "%s:%d" % [net_cli.address, net_cli.port]
-		_toast(tr("hud.net.end.socket").format({"address": where}), NET_MESSAGE_TIME)
+		_toast(tr("hud.net.end.socket").format({"address": where}), NET_MESSAGE_TIME, true)
 		return
 	if net_cli.lag_ms > 0.0 or net_cli.jitter_ms > 0.0 or net_cli.loss > 0.0:
 		transport = LagTransport.new(transport, net_cli.lag_ms, net_cli.jitter_ms, net_cli.loss)
@@ -274,8 +292,7 @@ func start_session(transport: NetTransport, host: bool) -> void:
 	_desynced = false
 	_desync_dump_path = ""
 	_role_prev = input.menu_buttons()
-	DisplayServer.window_set_title(tr("hud.net.window.host" if host else "hud.net.window.guest"))
-	_window_titled = true
+	_update_window_title()
 	session.start(Time.get_ticks_usec())
 	_update_role_texts()
 	_update_hud()
@@ -290,9 +307,9 @@ func _update_steam() -> void:
 			_toast("", 0.0) # старий статус прибираємо; чужий тост (кінець гри тощо) не чіпаємо
 		_steam_status = status.key if status.sticky else ""
 		if status.key != "" and not status.sticky:
-			_toast(tr(status.key), NET_MESSAGE_TIME)
+			_toast(tr(status.key), NET_MESSAGE_TIME, true)
 	if _steam_status != "" and _toast_time <= 0.0:
-		_toast(tr(_steam_status), STEAM_STATUS_TIME) # і вперше, і після іншого тосту, що перебив статус
+		_toast(tr(_steam_status), STEAM_STATUS_TIME, true) # і вперше, і після іншого тосту, що перебив статус
 	if session == null and steam.ready():
 		# Друг зайшов посеред локальної гри: меню паузи під екраном ролей не лишаємо
 		if flow.paused:
@@ -351,7 +368,7 @@ func _online_input() -> Dictionary:
 ## Lockstep (P6): розсинхрон — гра стоїть із повідомленням.
 func _on_desync(frame: int) -> void:
 	_desynced = true
-	_toast(tr("hud.net.desync").format({"frame": frame}), 1.0e6)
+	_toast(tr("hud.net.desync").format({"frame": frame}), 1.0e6, true)
 
 
 ## Rollback (P7): розсинхрон чи порушення інваріанту на цьому ПК — до BYE(DESYNC) і кінця сесії, стан RollbackSession
@@ -416,7 +433,7 @@ func _on_net_ended(reason: int) -> void:
 	if report_net_end:
 		online_ended.emit(text, reason) # застосунок поверне на екран «Грати онлайн» і покаже причину там
 	elif text != "":
-		_toast(text, seconds)
+		_toast(text, seconds, true)
 	_update_hud()
 
 
@@ -532,9 +549,9 @@ func _update_role_texts() -> void:
 	if role_view == null:
 		return
 	var names: Array[String] = [tr(ROLE_KEYS[0]), tr(ROLE_KEYS[1])]
-	# Вихід у головне меню — Start на геймпаді (значка-літери в нього немає: «клавіша» з назвою) або P
-	var exit := ButtonPrompt.key_glyph(ROLE_EXIT_PAD_LABEL if input.hint_pad() >= 0 else ROLE_EXIT_KEY_LABEL)
-	exit["label"] = tr("menu.pause.main_menu")
+	# Вихід у головне меню — Start на геймпаді (капсула з назвою кнопки цієї родини: Menu, Options…) або P
+	var exit := ButtonPrompt.for_action(input, InputManager.PAD_MENU_BUTTONS.toggle, ROLE_EXIT_KEY_LABEL,
+			tr("menu.pause.main_menu"))
 	var prompts: Array[Dictionary] = [RoleSelectView.action_prompt(input, _role_prompts_locked,
 			tr("hud.net.roles.prompt.lock"), tr("hud.net.roles.prompt.unlock")), exit]
 	role_view.set_texts(tr("hud.net.roles.title"), names, prompts)
@@ -634,18 +651,18 @@ func _on_commands_applied(applied: Array) -> void:
 					_toast_time = 0.0
 					_partner_pause_toast = false
 			CommandTracker.Notice.PARTNER_PAUSED:
-				_toast(tr("hud.net.partner_paused"), PARTNER_PAUSE_TOAST_TIME)
+				_toast(tr("hud.net.partner_paused"), PARTNER_PAUSE_TOAST_TIME, true)
 				_partner_pause_toast = true
 			CommandTracker.Notice.PARTNER_RESUMED:
 				# Не перекриваємо свіжий тост про вибір кімнати чи перезапуск, що прийшов кадром раніше
 				if menu.is_open() or _partner_pause_toast or _toast_time <= 0.0:
-					_toast(tr("hud.net.partner_resumed"), PARTNER_TOAST_TIME)
+					_toast(tr("hud.net.partner_resumed"), PARTNER_TOAST_TIME, true)
 			CommandTracker.Notice.PARTNER_RESTARTED:
-				_toast(tr("hud.net.partner_restarted"), PARTNER_TOAST_TIME)
+				_toast(tr("hud.net.partner_restarted"), PARTNER_TOAST_TIME, true)
 			CommandTracker.Notice.PARTNER_SELECTED_ROOM:
 				var room: int = n.room
 				_toast(tr("hud.net.partner_selected_room").format({"number": room + 1, "title": _room_title(room)}),
-						PARTNER_TOAST_TIME)
+						PARTNER_TOAST_TIME, true)
 	if commands.should_close_menu(menu.is_open(), flow.paused):
 		menu.close()
 		menu_view.show_menu(menu)
@@ -663,17 +680,64 @@ func _room_size() -> Vector2:
 	return Vector2(sim.level.width, sim.level.height) * LevelData.TILE * PX
 
 
-func _toast(text: String, seconds: float) -> void:
+## Тост посеред екрана на seconds секунд. over_menu — тост про напарника чи стан з'єднання: його видно й поверх
+## меню паузи; звичайні тости (назва кімнати, «вихід відчинено») під відкритим меню не показуються.
+func _toast(text: String, seconds: float, over_menu: bool = false) -> void:
 	toast_label.text = text
 	_toast_time = seconds
+	_toast_over_menu = over_menu
 	_partner_pause_toast = false
 
 
+## Заголовок вікна: у режимі розробника онлайн-вікно підписане «хост» / «гість» (два вікна на одному ПК);
+## у гравця — завжди звичайна назва гри.
+func _update_window_title() -> void:
+	if session == null or not DevMode.enabled():
+		return
+	DisplayServer.window_set_title(tr("hud.net.window.host" if session.is_host else "hud.net.window.guest"))
+	_window_titled = true
+
+
+## Що з HUD видно зараз (правило без стану, tests/test_hud_modes.gd). dev — режим розробника (DevMode): службове
+## (рядок клавіш розробника, seed кімнати, мережевий рядок) бачить лише він. menu_open — відкрите меню паузи чи
+## вибору кімнати, role_screen — екран ролей онлайн: під їхнім напівпрозорим затемненням написи HUD не просвічують.
+## Тости під меню паузи — лише про напарника і з'єднання (toast_over_menu); на екрані ролей — усі (стан лобі, помилки).
+static func hud_visibility(dev: bool, menu_open: bool, role_screen: bool, toast_over_menu: bool) -> Dictionary:
+	var clear := not menu_open and not role_screen
+	return {"slots": clear, "restart": clear, "pause_hint": clear, "toast": not menu_open or toast_over_menu,
+			"help": dev and clear, "seed": dev and clear, "net": dev and clear}
+
+
+## Застосувати hud_visibility до вузлів HUD (щокадру рендеру: меню відкривається й закривається в тіку фізики).
+func _update_hud_visibility() -> void:
+	var vis := hud_visibility(DevMode.enabled(), menu.is_open(), _in_role_screen(), _toast_over_menu)
+	for label in slot_labels:
+		label.visible = vis.slots
+	help_label.visible = vis.help
+	seed_label.visible = vis.seed
+	net_label.visible = vis.net
+	toast_label.visible = vis.toast
+	pause_hint.visible = vis.pause_hint
+	# Індикатор перезапуску сам вирішує, чи його видно (за утриманням): під меню лише робимо прозорим
+	restart_indicator.modulate.a = 1.0 if vis.restart else 0.0
+
+
+## Клавіші розробника (лише DevMode; гравцеві вони не діють — зокрема F3 онлайн не перекине обох у іншу кімнату).
 func _unhandled_key_input(event: InputEvent) -> void:
 	# Мова (F2) — в app.gd: діє і в головному меню
 	if not event.is_pressed() or event.is_echo():
 		return
-	match (event as InputEventKey).physical_keycode:
+	var key := (event as InputEventKey).physical_keycode
+	if key == KEY_ESCAPE:
+		# Esc на екранах поверх паузи — «Назад», як B і Backspace (і як у головному меню); для всіх, не лише розробника
+		if controls.is_open():
+			controls.request_back()
+		elif settings_screen != null and settings_screen.is_open():
+			settings_screen.request_back()
+		return
+	if not DevMode.enabled():
+		return
+	match key:
 		KEY_F1: # налагоджувальний HUD онлайну (на геймпаді — обидва стіки, L3 + R3); у локальній грі його немає
 			if _online():
 				_net_hud_full = not _net_hud_full
@@ -687,8 +751,7 @@ func _on_language_changed() -> void:
 	_update_hud()
 	_update_menu_texts()
 	_update_role_texts()
-	if session != null:
-		DisplayServer.window_set_title(tr("hud.net.window.host" if session.is_host else "hud.net.window.guest"))
+	_update_window_title()
 	_update_seed_label()
 	_toast(tr("hud.language_changed").format({"language": tr("lang.name")}), 1.5)
 
@@ -706,6 +769,7 @@ func _physics_process(_delta: float) -> void:
 		_update_steam()
 	if session != null:
 		session.update(Time.get_ticks_usec())
+	_sync_settings() # меню могли закрити поза його кадром (продовжив напарник, почалась чи скінчилась сесія)
 	if _in_role_screen():
 		input.poll()
 		_update_role_screen()
@@ -847,11 +911,12 @@ func _process(delta: float) -> void:
 	_update_mouse_cursor(delta)
 	view.active = [_slot_active(0), _slot_active(1)]
 	view.action_labels = _action_labels()
-	var combo := input.debug_combo_held()
+	var combo := DevMode.enabled() and input.debug_combo_held()
 	if combo and not _debug_combo_prev and _online():
 		_net_hud_full = not _net_hud_full
 	_debug_combo_prev = combo
 	_update_net_label()
+	_update_hud_visibility()
 	var tracked := _tracked_players()
 	var velocity := Vector2.ZERO
 	for p in tracked:
@@ -862,7 +927,8 @@ func _process(delta: float) -> void:
 	_update_restart_indicator()
 	_toast_time = maxf(0.0, _toast_time - delta)
 	toast_label.modulate.a = clampf(_toast_time / 0.4, 0.0, 1.0)
-	camera.shake(Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake + _kick)
+	# «Менше руху»: камера не труситься й не смикається (вібрація геймпада лишається)
+	camera.shake((Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake + _kick) * UiMotion.scale())
 	var points: Array[Vector2] = []
 	var marker_colors: Array[Color] = []
 	for p in tracked:
@@ -886,7 +952,7 @@ func _action_labels() -> Array[String]:
 	return InputManager.online_action_labels(session.local_role, input.action_label(slot) if slot >= 0 else "")
 
 
-## Налагоджувальний HUD онлайну (крок 10): згорнутий — рядок RTT, затримка, кадр; розгорнутий (F1 / L3+R3) — ще
+## Налагоджувальний HUD онлайну (крок 10), лише в режимі розробника (DevMode; гравцеві рядок порожній): згорнутий — рядок RTT, затримка, кадр; розгорнутий (F1 / L3+R3) — ще
 ## розкид RTT, кадр напарника, переваги кадрів (своя й напарника, знак GGPO, і середні по вікну FrameSync), остання
 ## рекомендація сну, зупинки й сни вирівнювання за останні секунди, пакети, звірений хеш. Тут же напис «Чекаємо
 ## напарника…», коли гра стоїть через мережу.
@@ -904,6 +970,9 @@ func _update_net_label() -> void:
 	if waiting:
 		var silent_s := maxf(source.stall_ticks * Sim.STEP, session.silence_usec() / 1.0e6)
 		net_wait_label.text = tr("hud.net.waiting").format({"seconds": floori(silent_s)})
+	if not DevMode.enabled():
+		net_label.text = ""
+		return
 	if not _net_hud_full:
 		net_label.text = tr("hud.net.debug").format({"rtt": session.rtt_ms, "delay": session.input_delay,
 				"frame": source.last_frame()})
@@ -947,6 +1016,9 @@ func _update_rollback_label(source: RollbackFrameSource) -> void:
 	net_wait_label.visible = waiting
 	if waiting:
 		net_wait_label.text = tr("hud.net.waiting").format({"seconds": floori(source.waiting_seconds())})
+	if not DevMode.enabled():
+		net_label.text = ""
+		return
 	if not _net_hud_full:
 		net_label.text = tr("hud.net.debug.rollback").format({"rtt": session.rtt_ms, "delay": session.input_delay,
 				"frame": source.last_frame()})
@@ -1076,6 +1148,15 @@ func _build_hud() -> void:
 	net_wait_label.visible = false
 	hud.add_child(net_wait_label)
 
+	pause_hint = ButtonPrompt.row([])
+	pause_hint.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	pause_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pause_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	pause_hint.offset_right = -PAUSE_HINT_EDGE
+	pause_hint.offset_bottom = -PAUSE_HINT_EDGE
+	pause_hint.modulate.a = PAUSE_HINT_ALPHA
+	hud.add_child(pause_hint)
+
 	var menu_layer := CanvasLayer.new()
 	menu_layer.layer = hud.layer + 1
 	add_child(menu_layer)
@@ -1083,6 +1164,14 @@ func _build_hud() -> void:
 	menu_layer.add_child(menu_view)
 	menu_view.hovered.connect(menu.pointer_hover)
 	menu_view.clicked.connect(menu.pointer_click)
+	settings_screen = SettingsScreen.new()
+	settings_screen.input = input
+	settings_screen.in_panel = true
+	menu_layer.add_child(settings_screen)
+	# Після меню паузи: поки екран керування видно, мишу забирає він
+	controls_view = ControlsView.new()
+	menu_layer.add_child(controls_view)
+	controls_view.back_clicked.connect(controls.request_back)
 	role_view = RoleSelectView.new()
 	menu_layer.add_child(role_view)
 	role_view.hovered.connect(_on_role_hovered)
@@ -1092,7 +1181,8 @@ func _build_hud() -> void:
 
 ## Кадр меню паузи (60 Гц, до вводу гравців). true — гра цього кадру стоїть: меню відкрите або після закриття
 ## ще тримають якусь його кнопку (RoomMenu.blocks_game). Меню — локальний UI; його рішення стають командами сесії:
-## гра стала — PAUSE, знову йде — RESUME, вибір кімнати — SELECT_ROOM. GameFlow на паузі просто не крокує Sim.
+## гра стала — PAUSE, знову йде — RESUME, вибір кімнати — SELECT_ROOM, «Перезапустити кімнату» — RESTART. GameFlow на
+## паузі просто не крокує Sim. Налаштування — теж локальний UI (SettingsScreen), команд не дають.
 ## Онлайн меню відкрите лише в того, хто його відкрив; напарник бачить тост, може відкрити своє меню й продовжити.
 ## Коли гру продовжив напарник, меню закривається само (_on_commands_applied) без своєї RESUME.
 func _update_menu() -> bool:
@@ -1108,12 +1198,30 @@ func _update_menu() -> bool:
 					menu.opened_by, input.slots))
 			_update_menu_texts()
 			commands.on_menu_opened()
+		"restart":
+			# Наявна команда сесії; меню вже закрите, тож нижче, коли воно перестане тримати гру, піде RESUME
+			_request_restart()
 		"select":
 			_queue_command(NetProtocol.Cmd.SELECT_ROOM, int(action.room))
+		"controls":
+			# Локальний екран, як і налаштування; значки — пристрою, що вибрав пункт (миша — типовий вибір)
+			controls.open(menu.pressed_by[0] if not menu.pressed_by.is_empty() else menu.opened_by,
+					input.menu_buttons(), input.menu_devices())
+			controls_view.show_controls(controls.model(input))
+		"settings":
+			# Локальний екран: напарнику нічого не йде, гра лишається на паузі (меню відкрите)
+			settings_screen.open(menu.opened_by, RoomMenu.focus_slot(session.local_role if session != null else -1,
+					menu.opened_by, input.slots))
 		"main_menu":
 			menu_requested.emit()
 		"quit":
 			quit_requested.emit()
+	_sync_settings() # Start у налаштуваннях чи на екрані керування закрив паузу цілком
+	if settings_screen.update():
+		menu.leave_subpage() # «Назад»: знову сторінка паузи
+	if controls.update(input.menu_buttons(), input.menu_devices()).type == "close":
+		controls_view.hide()
+		menu.leave_subpage()
 	menu_view.show_menu(menu)
 	var blocking := menu.blocks_game()
 	# PAUSE і на відкритті меню, поки гра ще стоїть після попереднього закриття (кнопки ще тримають)
@@ -1124,6 +1232,15 @@ func _update_menu() -> bool:
 			_queue_command(NetProtocol.Cmd.RESUME)
 	_menu_blocking = blocking
 	return blocking
+
+
+## Екрани налаштувань і керування показано рівно тоді, коли меню паузи на їхній сторінці (SETTINGS, CONTROLS).
+func _sync_settings() -> void:
+	if settings_screen.is_open() and menu.page != RoomMenu.Page.SETTINGS:
+		settings_screen.close()
+	if controls.is_open() and menu.page != RoomMenu.Page.CONTROLS:
+		controls.close()
+		controls_view.hide()
 
 
 ## Перекладені тексти меню: пункти паузи, список кімнат послідовності з блоками, кнопки-підказки «Вибрати» й
@@ -1149,6 +1266,7 @@ func _update_menu_texts() -> void:
 
 
 ## Назва згенерованої кімнати з seed у куті екрана весь час, поки її граємо; у ручних кімнатах — порожньо.
+## Видно лише розробникові (_update_hud_visibility).
 func _update_seed_label() -> void:
 	if seed_label == null:
 		return
@@ -1158,6 +1276,10 @@ func _update_seed_label() -> void:
 func _update_hud() -> void:
 	var hint := input.join_hint()
 	help_label.text = tr("hud.help")
+	# Кнопка паузи пристрою гравця: Start (Menu, Options…) підключеного геймпада або P
+	var pause_prompts: Array[Dictionary] = [ButtonPrompt.for_action(input, InputManager.PAD_MENU_BUTTONS.toggle,
+			InputManager.key_label(InputManager.MENU_KEYS.toggle[0]), tr("hud.pause_hint"))]
+	ButtonPrompt.fill_row(pause_hint, pause_prompts)
 	restart_indicator.set_text(tr("hud.restart_hold"))
 	for i in 2:
 		var role := tr(ROLE_KEYS[i])

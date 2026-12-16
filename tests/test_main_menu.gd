@@ -23,6 +23,8 @@ func _init() -> void:
 	_test_press_delay()
 	_test_new_device()
 	_test_online_item()
+	_test_settings_item()
+	_test_controls_item()
 	_test_flow_start()
 	_test_flow_cycle()
 	_test_flow_online()
@@ -256,8 +258,10 @@ func _test_online_item() -> void:
 	var m := MainMenu.new()
 	m.press_frames = 0
 	m.open()
-	var expected: Array[int] = [MainMenu.Item.PLAY_LOCAL, MainMenu.Item.PLAY_ONLINE, MainMenu.Item.QUIT]
-	_check(m.items == expected and m.items == MainMenu.DEFAULT_ITEMS, "головне меню: «Грати разом», «Грати онлайн», «Вийти»")
+	var expected: Array[int] = [MainMenu.Item.PLAY_LOCAL, MainMenu.Item.PLAY_ONLINE, MainMenu.Item.CONTROLS,
+			MainMenu.Item.SETTINGS, MainMenu.Item.QUIT]
+	_check(m.items == expected and m.items == MainMenu.DEFAULT_ITEMS,
+			"головне меню: «Грати разом», «Грати онлайн», «Керування», «Налаштування», «Вийти»")
 	_check(m.item_key(1) == "menu.main.play_online" and m.number(1) == 2, "другий квиток — «Грати онлайн»")
 	_tap(m, "down")
 	_check(_tap(m, "confirm").type == "play_online", "A на «Грати онлайн» — на екран онлайну")
@@ -266,7 +270,7 @@ func _test_online_item() -> void:
 		m.open()
 		_check(not m.is_enabled(1) and m.reason_key(1) == key, "без Steam пункт вимкнено з поясненням (%s)" % key)
 		_tap(m, "down")
-		_check(m.items[m.cursor] == MainMenu.Item.QUIT, "курсор перескакує вимкнений «Грати онлайн»")
+		_check(m.items[m.cursor] == MainMenu.Item.CONTROLS, "курсор перескакує вимкнений «Грати онлайн»")
 		m.pointer_hover(1)
 		m.pointer_click(1)
 		_check(m.update({}).type == "none" and m.chosen == -1 and m.cursor == 2, "мишею його теж не вибрати")
@@ -274,6 +278,70 @@ func _test_online_item() -> void:
 	m.open()
 	_tap(m, "down")
 	_check(m.cursor == 1 and m.reason_key(1) == "", "Steam з'явився — пункт знову доступний")
+
+
+## «Налаштування» — між «Грати онлайн» і «Вийти»; веде на екран налаштувань і назад у меню з курсором на цьому пункті.
+func _test_settings_item() -> void:
+	var m := MainMenu.new()
+	m.press_frames = 0
+	m.open()
+	var index := m.items.find(MainMenu.Item.SETTINGS)
+	_check(index == 3 and m.item_key(index) == "menu.main.settings" and m.number(index) == 4, "четвертий квиток — «Налаштування»")
+	_tap(m, "down")
+	_tap(m, "down")
+	_tap(m, "down")
+	var action := _tap(m, "confirm")
+	_check(action.type == "settings", "A на «Налаштування» — дія settings")
+	var flow := AppFlow.new(NetCli.parse(PackedStringArray()))
+	_check(flow.on_settings_action("back") == AppFlow.Change.NONE, "у головному меню дії екрана налаштувань нічого не міняють")
+	_check(flow.on_menu_action(action.type) == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.SETTINGS
+			and flow.games_started == 0, "«Налаштування» — на екран налаштувань, гра не почалась")
+	_check(flow.on_menu_action("play_local") == AppFlow.Change.NONE and flow.on_game_action("main_menu") == AppFlow.Change.NONE
+			and flow.on_online_action("back") == AppFlow.Change.NONE and flow.screen == AppFlow.Screen.SETTINGS,
+			"на екрані налаштувань дії меню, гри й екрана онлайну нічого не міняють")
+	_check(flow.on_settings_action("language") == AppFlow.Change.NONE and flow.on_settings_action("none") == AppFlow.Change.NONE
+			and flow.screen == AppFlow.Screen.SETTINGS, "зміна налаштування екран не міняє")
+	_check(flow.on_settings_action("back") == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.MENU,
+			"«Назад» — у головне меню")
+	m.open({"confirm": true})
+	m.focus_item(MainMenu.Item.SETTINGS)
+	_check(m.cursor == index and m.update({"confirm": true}).type == "none" and m.chosen == -1,
+			"меню відкривається з курсором на «Налаштування»; утримана A нічого не вибирає")
+	m.focus_item(-5)
+	_check(m.cursor == index, "focus_item на пункт, якого немає, курсор не чіпає")
+	flow.on_menu_action("settings")
+	_check(flow.on_steam_attention(false) == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.ONLINE,
+			"запрошення Steam на екрані налаштувань — на екран онлайну, як із головного меню")
+
+
+## «Керування» — між «Грати онлайн» і «Налаштування»; веде на екран керування й назад із курсором на цьому пункті.
+func _test_controls_item() -> void:
+	var m := MainMenu.new()
+	m.press_frames = 0
+	m.open({}, {"pad0": {}})
+	var index := m.items.find(MainMenu.Item.CONTROLS)
+	_check(index == 2 and m.item_key(index) == "menu.main.controls" and m.number(index) == 3, "третій квиток — «Керування»")
+	for i in 2:
+		_update(m, {"pad0": {"down": true}})
+		_update(m, {"pad0": {}})
+	_update(m, {"pad0": {"confirm": true}})
+	var action := _update(m, {"pad0": {}})
+	_check(action.type == "controls" and m.chosen_by == ["pad0"], "A на «Керування» — дія controls; відомо, з якого пристрою")
+	var flow := AppFlow.new(NetCli.parse(PackedStringArray()))
+	_check(flow.on_controls_action("close") == AppFlow.Change.NONE, "у головному меню дії екрана керування нічого не міняють")
+	_check(flow.on_menu_action(action.type) == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.CONTROLS
+			and flow.games_started == 0, "«Керування» — на екран керування, гра не почалась")
+	_check(flow.on_menu_action("play_local") == AppFlow.Change.NONE and flow.on_settings_action("back") == AppFlow.Change.NONE
+			and flow.on_game_action("main_menu") == AppFlow.Change.NONE and flow.on_controls_action("none") == AppFlow.Change.NONE
+			and flow.screen == AppFlow.Screen.CONTROLS, "на екрані керування дії інших екранів нічого не міняють")
+	_check(flow.on_controls_action("close") == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.MENU,
+			"«Назад» — у головне меню")
+	m.open()
+	m.focus_item(MainMenu.Item.CONTROLS)
+	_check(m.cursor == index, "меню відкривається з курсором на «Керування»")
+	flow.on_menu_action("controls")
+	_check(flow.on_steam_attention(false) == AppFlow.Change.SCREEN and flow.screen == AppFlow.Screen.ONLINE,
+			"запрошення Steam на екрані керування — на екран онлайну, як із головного меню")
 
 
 ## Стани застосунку з екраном «Грати онлайн»: меню → онлайн → гра → (кінець сесії) онлайн → меню; запуск із

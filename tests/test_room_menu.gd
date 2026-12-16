@@ -17,6 +17,9 @@ func _init() -> void:
 	_test_pointer()
 	_test_delays()
 	_test_numbers_and_focus()
+	_test_restart()
+	_test_settings_page()
+	_test_controls_page()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
 
@@ -26,6 +29,12 @@ func _tap(m: RoomMenu, button: String, current := 0) -> Dictionary:
 	var a := m.update({button: true}, current, COUNT)
 	m.update({}, current, COUNT)
 	return a
+
+
+## Кілька кроків курсора вниз (з «Продовжити» count кроків — на пункт PauseItem зі значенням count).
+func _down(m: RoomMenu, count: int) -> void:
+	for i in count:
+		_tap(m, "down")
 
 
 func _test_open_close() -> void:
@@ -49,7 +58,13 @@ func _test_pause_page() -> void:
 	_check(_tap(m, "confirm").type == "resume" and not m.is_open(), "A на «Продовжити» — у гру")
 	_tap(m, "toggle", 7)
 	_tap(m, "down")
-	_check(m.pause_cursor == RoomMenu.PauseItem.ROOMS, "вниз — на «Кімнати»")
+	_check(m.pause_cursor == RoomMenu.PauseItem.RESTART, "вниз — на «Перезапустити кімнату»")
+	_tap(m, "down")
+	_check(m.pause_cursor == RoomMenu.PauseItem.ROOMS, "ще вниз — на «Кімнати»")
+	_tap(m, "down")
+	_check(m.pause_cursor == RoomMenu.PauseItem.CONTROLS, "ще вниз — на «Керування»")
+	_tap(m, "down")
+	_check(m.pause_cursor == RoomMenu.PauseItem.SETTINGS, "ще вниз — на «Налаштування»")
 	_tap(m, "down")
 	_check(m.pause_cursor == RoomMenu.PauseItem.MAIN_MENU, "ще вниз — на «У головне меню»")
 	var to_menu := _tap(m, "confirm")
@@ -82,8 +97,7 @@ func _test_pause_page() -> void:
 	_check(m.pause_cursor == RoomMenu.PauseItem.RESUME, "вниз з останнього пункту — на перший")
 	_tap(m, "up")
 	_check(m.pause_cursor == RoomMenu.PauseItem.QUIT, "вгору з першого пункту — на останній")
-	_tap(m, "down")
-	_tap(m, "down")
+	_down(m, 1 + RoomMenu.PauseItem.ROOMS)
 	_check(_tap(m, "confirm").type == "none" and m.page == RoomMenu.Page.ROOMS and m.room_cursor == 7,
 			"A на «Кімнати» — список, курсор на поточній кімнаті (№8)")
 	_tap(m, "back")
@@ -94,7 +108,7 @@ func _test_pause_page() -> void:
 func _test_rooms_navigation() -> void:
 	var m := _menu()
 	_tap(m, "toggle", 0)
-	_tap(m, "down")
+	_down(m, RoomMenu.PauseItem.ROOMS)
 	_tap(m, "confirm")
 	_tap(m, "up")
 	_check(m.room_cursor == COUNT - 1, "вгору з першої кімнати — на останню")
@@ -106,7 +120,7 @@ func _test_rooms_navigation() -> void:
 	_check(a.type == "select" and int(a.room) == 2 and not m.is_open(), "A у списку — вибір кімнати №3, меню закрите")
 	_tap(m, "toggle", 30)
 	_check(m.room_cursor == COUNT - 1, "поточний номер поза списком (пісочниця) — курсор на останній кімнаті")
-	_tap(m, "down")
+	_down(m, RoomMenu.PauseItem.ROOMS)
 	_tap(m, "confirm")
 	_check(_tap(m, "toggle").type == "resume" and not m.is_open(), "Start закриває й зі списку кімнат")
 
@@ -115,7 +129,7 @@ func _test_rooms_navigation() -> void:
 func _test_repeat() -> void:
 	var m := _menu()
 	_tap(m, "toggle", 0)
-	_tap(m, "down")
+	_down(m, RoomMenu.PauseItem.ROOMS)
 	_tap(m, "confirm")
 	var frames := RoomMenu.REPEAT_DELAY + 2 * RoomMenu.REPEAT_EVERY
 	for f in frames + 1:
@@ -146,7 +160,7 @@ func _test_release_wait() -> void:
 		_check(not m.blocks_game(), "%s відпущено — гра отримує ввід" % button)
 	# Вибір кімнати з затиснутим «вниз» (S на клавіатурі — удар пузом важкого)
 	_tap(m, "toggle")
-	_tap(m, "down")
+	_down(m, RoomMenu.PauseItem.ROOMS)
 	_tap(m, "confirm")
 	m.update({"down": true}, 0, COUNT)
 	var room := m.room_cursor
@@ -343,7 +357,7 @@ func _test_delays() -> void:
 ## Номери на корінцях і колір фокусу за гравцем, що відкрив паузу.
 func _test_numbers_and_focus() -> void:
 	var m := _menu()
-	_check(m.number(0) == 1 and m.number(RoomMenu.PauseItem.QUIT) == 4, "номери пунктів паузи — по порядку з 1")
+	_check(m.number(0) == 1 and m.number(RoomMenu.PauseItem.QUIT) == 7, "номери пунктів паузи — по порядку з 1")
 	_tap(m, "toggle")
 	_check(m.opened_by == "", "без даних про пристрої невідомо, хто відкрив паузу")
 	var pads: Array[String] = ["pad0", "pad1"]
@@ -358,6 +372,88 @@ func _test_numbers_and_focus() -> void:
 	_check(RoomMenu.focus_slot(-1, "kb", keys) == -1, "обидва герої на одній клавіатурі — бурштин (P спільна)")
 	_check(RoomMenu.focus_slot(-1, "", pads) == -1 and RoomMenu.focus_slot(-1, "mouse", pads) == -1, "невідомий пристрій — бурштин")
 	_check(RoomMenu.focus_slot(Sim.LIGHT, "pad0", pads) == Sim.LIGHT, "онлайн — колір своєї ролі, хоч який пристрій")
+
+
+## «Перезапустити кімнату»: другий пункт паузи, без підтвердження; дає дію restart і закриває меню — далі main.gd
+## шле RESTART, а коли меню перестає тримати гру, RESUME (порядок команд — tests/test_net_commands.gd).
+func _test_restart() -> void:
+	var order: Array[String] = ["menu.pause.resume", "menu.pause.restart", "menu.pause.rooms", "menu.pause.controls",
+			"menu.pause.settings", "menu.pause.main_menu", "menu.pause.quit"]
+	_check(RoomMenu.PAUSE_KEYS == order, "порядок паузи: продовжити, перезапустити, кімнати, керування, налаштування, меню, вихід")
+	var m := _menu()
+	_tap(m, "toggle", 3)
+	_tap(m, "down")
+	var a := m.update({"confirm": true}, 3, COUNT)
+	_check(a.type == "restart" and not m.is_open() and m.armed == -1, "A на «Перезапустити кімнату» — дія restart одразу, меню закрите")
+	_check(m.blocks_game(), "A ще тримають — гра стоїть (RESUME піде після відпускання)")
+	_check(m.update({}, 3, COUNT).type == "none" and not m.blocks_game(), "A відпущено — гра йде, меню більше нічого не дає")
+	_tap(m, "toggle", 3)
+	_check(m.pause_cursor == RoomMenu.PauseItem.RESUME, "наступна пауза знову з «Продовжити»")
+	m.pointer_hover(RoomMenu.PauseItem.RESTART)
+	m.pointer_click(RoomMenu.PauseItem.RESTART)
+	a = m.update({}, 3, COUNT)
+	_check(a.type == "restart" and not m.is_open(), "клік мишею по пункту — те саме")
+	# З відривом корінця: дія не раніше ніж через PRESS_FRAMES кадрів, і рівно одна
+	var slow := RoomMenu.new()
+	slow.update({"toggle": true}, 0, COUNT)
+	slow.update({}, 0, COUNT)
+	_tap(slow, "down")
+	var actions: Array[String] = []
+	actions.append(String(slow.update({"confirm": true}, 0, COUNT).type))
+	for i in MenuInput.PRESS_FRAMES + 3:
+		actions.append(String(slow.update({}, 0, COUNT).type))
+	_check(actions.count("restart") == 1 and actions.find("restart") == MenuInput.PRESS_FRAMES and not slow.is_open(),
+			"з відривом корінця restart приходить раз, через %d кадрів" % MenuInput.PRESS_FRAMES)
+
+
+## «Керування»: сторінка CONTROLS — так само, як налаштування: меню відкрите, кнопки читає екран поверх.
+func _test_controls_page() -> void:
+	var m := _menu()
+	_tap(m, "toggle", 3)
+	_down(m, RoomMenu.PauseItem.CONTROLS)
+	var a := _tap(m, "confirm")
+	_check(a.type == "controls" and m.page == RoomMenu.Page.CONTROLS and m.is_open() and m.blocks_game() and m.in_subpage(),
+			"A на «Керування» — дія controls, меню відкрите, гра на паузі")
+	_check(_tap(m, "confirm").type == "none" and _tap(m, "back").type == "none" and _tap(m, "up").type == "none"
+			and m.page == RoomMenu.Page.CONTROLS and m.pause_cursor == RoomMenu.PauseItem.CONTROLS,
+			"A, B і навігація на сторінці керування меню паузи не чіпають (B читає екран керування)")
+	m.pointer_click(RoomMenu.PauseItem.RESTART)
+	_check(m.update({}, 3, COUNT).type == "none" and m.is_open(), "миша по схованих пунктах паузи нічого не робить")
+	m.leave_subpage()
+	_check(m.page == RoomMenu.Page.PAUSE and m.pause_cursor == RoomMenu.PauseItem.CONTROLS and not m.in_subpage(),
+			"«Назад» із керування — сторінка паузи, курсор на «Керування»")
+	_tap(m, "confirm")
+	a = _tap(m, "toggle", 3)
+	_check(a.type == "resume" and not m.is_open(), "Start на екрані керування закриває паузу цілком")
+
+
+## «Налаштування»: сторінка SETTINGS — меню відкрите (гра на паузі), але кнопок, крім Start, не слухає; «Назад»
+## екрана налаштувань (leave_subpage) повертає на паузу.
+func _test_settings_page() -> void:
+	var m := _menu()
+	_tap(m, "toggle", 3)
+	_down(m, RoomMenu.PauseItem.SETTINGS)
+	var a := _tap(m, "confirm")
+	_check(a.type == "settings" and m.page == RoomMenu.Page.SETTINGS and m.is_open() and m.blocks_game(),
+			"A на «Налаштування» — дія settings, меню відкрите, гра на паузі")
+	_check(_tap(m, "confirm").type == "none" and _tap(m, "back").type == "none" and _tap(m, "down").type == "none"
+			and m.page == RoomMenu.Page.SETTINGS and m.pause_cursor == RoomMenu.PauseItem.SETTINGS,
+			"A, B і навігація на сторінці налаштувань меню паузи не чіпають (їх читає екран налаштувань)")
+	m.pointer_hover(RoomMenu.PauseItem.QUIT)
+	m.pointer_click(RoomMenu.PauseItem.QUIT)
+	_check(m.update({}, 3, COUNT).type == "none" and m.armed == -1 and m.pause_cursor == RoomMenu.PauseItem.SETTINGS,
+			"миша по схованих пунктах паузи теж нічого не робить")
+	m.leave_subpage()
+	_check(m.page == RoomMenu.Page.PAUSE and m.pause_cursor == RoomMenu.PauseItem.SETTINGS and m.is_open(),
+			"«Назад» із налаштувань — сторінка паузи, курсор на «Налаштування»")
+	_check(_tap(m, "back").type == "resume" and not m.is_open(), "далі B закриває паузу як завжди")
+	_tap(m, "toggle", 3)
+	_down(m, RoomMenu.PauseItem.SETTINGS)
+	_tap(m, "confirm")
+	a = _tap(m, "toggle", 3)
+	_check(a.type == "resume" and not m.is_open(), "Start у налаштуваннях закриває паузу цілком")
+	m.leave_subpage()
+	_check(not m.is_open(), "leave_subpage на закритому меню нічого не відкриває")
 
 
 func _check(cond: bool, what: String) -> void:

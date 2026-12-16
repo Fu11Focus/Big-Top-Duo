@@ -15,8 +15,8 @@ const GLOW_FAN_STEPS := 9
 ## Найменший знаменник бісектриси в offset_outline: гостріший кут зсувається не далі, ніж учетверо від заданого.
 const MITER_MIN := 0.25
 
-## «Менше руху» (майбутнє налаштування гри): без нахилу, зсуву й відриву корінця — лише зміна кольору.
-static var reduced_motion := false
+## «Менше руху» (UiMotion.reduced, налаштування гравця): без нахилу, зсуву й відриву корінця — лише зміна кольору;
+## натиснутий квиток замість відриву корінця на мить світлішає (UiTokens.TICKET_PRESS_FLASH).
 
 var _number := 1
 var _text := ""
@@ -42,6 +42,8 @@ func _init() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_THEME_CHANGED or what == NOTIFICATION_ENTER_TREE:
 		_update_size()
+	elif what == NOTIFICATION_TRANSLATION_CHANGED:
+		queue_redraw() # знак номера на корінці — з перекладу
 
 
 ## Вміст: номер на корінці, назва (вже перекладена), пояснення праворуч і чи пункт недоступний.
@@ -158,15 +160,21 @@ func label_width() -> float:
 ## Кольори, якими малюється квиток зараз (для тестів): заливка, назва й пояснення недоступного пункту.
 ## Недоступний квиток тьмяніє (заливка, корінець, назва), а пояснення лишається читабельним.
 func fill_color() -> Color:
-	return _dimmed(_accent if _focused else UiTokens.BG_200)
+	var fill := _accent if _focused else UiTokens.BG_200
+	if _torn and UiMotion.reduced:
+		# «Менше руху»: корінець не відривається, натискання видно спалахом — квиток на мить світлішає
+		fill = fill.lerp(UiTokens.INK_100, UiTokens.TICKET_PRESS_FLASH)
+	return _dimmed(fill)
 
 
 func ink_color() -> Color:
 	return _dimmed(UiTokens.BG_000 if _focused else UiTokens.INK_200)
 
 
+## Напис праворуч: пояснення недоступного пункту або значення налаштування. На квитку у фокусі — кольором назви
+## (на заливці фокусу сірий не читається).
 func reason_color() -> Color:
-	return UiTokens.INK_300
+	return UiTokens.BG_000 if _focused else UiTokens.INK_300
 
 
 func _dimmed(color: Color) -> Color:
@@ -181,7 +189,7 @@ func _update_z() -> void:
 func _animate(old: Tween, property: String, target: float, seconds: float, trans: Tween.TransitionType) -> Tween:
 	if old != null:
 		old.kill()
-	if not is_inside_tree() or reduced_motion:
+	if not is_inside_tree() or UiMotion.reduced:
 		set(property, target)
 		return null
 	var tween := create_tween()
@@ -268,8 +276,8 @@ func _update_size() -> void:
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
-	var motion := 0.0 if reduced_motion else _focus_t
-	var tear := 0.0 if reduced_motion else _tear_t
+	var motion := 0.0 if UiMotion.reduced else _focus_t
+	var tear := 0.0 if UiMotion.reduced else _tear_t
 	var pivot := size * 0.5
 	var angle := deg_to_rad(UiTokens.TICKET_FOCUS_TILT) * motion
 	var whole := Transform2D().translated(-pivot).rotated(angle) \
@@ -312,7 +320,8 @@ func _draw() -> void:
 	var number_h := stub_font.get_height(UiTokens.SIZE_TICKET_NUMBER)
 	var top := (h - sign_h - number_h) * 0.5
 	var stub_left := float(UiTokens.SPACE_3)
-	draw_string(stub_font, Vector2(stub_left, top + stub_font.get_ascent(UiTokens.SIZE_TICKET_SIGN)), "№",
+	draw_string(stub_font, Vector2(stub_left, top + stub_font.get_ascent(UiTokens.SIZE_TICKET_SIGN)),
+			tr("ui.ticket.number_sign"),
 			HORIZONTAL_ALIGNMENT_CENTER, UiTokens.TICKET_STUB_WIDTH, UiTokens.SIZE_TICKET_SIGN, stub_ink)
 	draw_string(stub_font, Vector2(stub_left, top + sign_h + stub_font.get_ascent(UiTokens.SIZE_TICKET_NUMBER)),
 			"%02d" % _number, HORIZONTAL_ALIGNMENT_CENTER, UiTokens.TICKET_STUB_WIDTH, UiTokens.SIZE_TICKET_NUMBER, stub_ink)

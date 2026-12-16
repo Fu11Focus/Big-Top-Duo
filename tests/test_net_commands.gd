@@ -99,6 +99,8 @@ func _init() -> void:
 	_seq = RoomSequence.build(RoomPool.new())
 	_test_pause_guest_resume_host()
 	_test_restart_guest()
+	_test_restart_from_pause(false)
+	_test_restart_from_pause(true)
 	_test_select_host()
 	_test_next_room_both()
 	_test_conflict_pause_pause()
@@ -294,6 +296,58 @@ func _test_restart_guest() -> void:
 		_check(peers[HOST].ticks_sim[f] == 1 and peers[GUEST].ticks_sim[f] == 1, "на кадрі RESTART обидві Sim почались заново")
 	_check(peers[HOST].notices_of(CommandTracker.Notice.PARTNER_RESTARTED).size() == 1, "хост бачить «Напарник перезапустив кімнату»")
 	_check(peers[GUEST].notices.is_empty(), "гість тостів про себе не бачить")
+
+
+## Пункт паузи «Перезапустити кімнату» (гість): меню відкрите (PAUSE), пункт дає RESTART, меню закривається (RESUME) —
+## саме в такому порядку, як у main.gd (RoomMenu дає "restart" і закривається; RESUME іде, коли меню перестає
+## тримати гру). Кімната починається заново ще на паузі й рушає з RESUME; у хоста пауза не «залипає».
+## host_menu_too — хост теж тримає своє меню відкритим: воно закривається само, своєї RESUME хост не шле.
+func _test_restart_from_pause(host_menu_too: bool) -> void:
+	var what := "перезапуск із паузи" + (", меню відкрите в обох" if host_menu_too else "")
+	var peers := _pair(SEED + (11 if host_menu_too else 10))
+	var host := peers[HOST]
+	var guest := peers[GUEST]
+	var state := {"step": 0, "at": 0, "host_opened": false}
+	var hook := func(i: int, p: Peer) -> void:
+		var f := p.lock.current_frame
+		if i == HOST:
+			if host_menu_too and not state.host_opened and p.flow.paused and f >= 120:
+				p.open_menu()
+				state.host_opened = true
+			return
+		if state.step == 0 and f >= 100:
+			p.open_menu()
+			state.step = 1
+			state.at = f
+		elif state.step == 1 and f >= state.at + 50:
+			p.queue(NetProtocol.Cmd.RESTART)
+			p.close_menu()
+			state.step = 2
+	_check(_run(peers, 400, hook), "%s: обидва дійшли до кінця" % what)
+	_check_common(peers, what)
+	var restarts := host.applied_of(NetProtocol.Cmd.RESTART)
+	var resumes := host.applied_of(NetProtocol.Cmd.RESUME)
+	_check(restarts.size() == 1 and int(restarts[0].slot) == guest.role(), "%s: RESTART застосовано раз, від гостя" % what)
+	_check(resumes.size() == 1 and int(resumes[0].slot) == guest.role() and resumes[0].changed,
+			"%s: рівно одна RESUME — від гостя (хост свою не шле)" % what)
+	if restarts.size() == 1 and resumes.size() == 1:
+		var fr: int = restarts[0].frame
+		var fu: int = resumes[0].frame
+		_check(fu > fr, "%s: порядок команд RESTART (кадр %d) → RESUME (кадр %d)" % [what, fr, fu])
+		_check(host.paused[fr] and guest.paused[fr] and host.ticks_sim[fr] == 0 and guest.ticks_sim[fr] == 0,
+				"%s: на кадрі RESTART кімната почалась заново на обох ПК і ще стоїть на паузі" % what)
+		_check(not host.paused[fu] and not guest.paused[fu] and host.ticks_sim[fu] == 1 and guest.ticks_sim[fu] == 1,
+				"%s: RESUME знімає паузу на обох на тому самому кадрі, нова кімната рушає" % what)
+		var rn := host.notices_of(CommandTracker.Notice.PARTNER_RESTARTED)
+		_check(rn.size() == 1 and int(rn[0].frame) == fr, "%s: хост бачить «Напарник перезапустив кімнату» на кадрі RESTART" % what)
+		if host_menu_too:
+			_check(host.menu_closed_at == [fu], "%s: меню хоста закрилось само на кадрі RESUME гостя (%s)" % [what, str(host.menu_closed_at)])
+			_check(not host.tracker.take_resume(), "%s: хост свою RESUME після цього не шле" % what)
+	_check(guest.notices_of(CommandTracker.Notice.PARTNER_RESTARTED).is_empty(), "%s: гість тосту про свій перезапуск не бачить" % what)
+	_check(host.notices_of(CommandTracker.Notice.PARTNER_RESUMED).size() == 1, "%s: хост бачить, що гру продовжено" % what)
+	_check(not host.flow.paused and not guest.flow.paused and not host.menu_open and not guest.menu_open,
+			"%s: наприкінці гра йде в обох, меню закриті — пауза не «залипла»" % what)
+	_check(host.tracker.own_pause_in_flight == 0 and guest.tracker.own_pause_in_flight == 0, "%s: своїх PAUSE у дорозі немає" % what)
 
 
 ## Хост обирає кімнату в меню: відкрив меню (PAUSE), обрав (SELECT_ROOM), меню закрилось (RESUME).

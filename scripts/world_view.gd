@@ -144,6 +144,9 @@ var hold_interpolation := false
 ## Заповнює main.gd (capture / correct навколо тіку rollback); локально зсуви завжди нульові.
 var smoother := CorrectionSmoother.new()
 var _time := 0.0
+## «Менше руху» (UiMotion.reduced): яка частка пружного присідання й розтягування героїв і ящиків лишається
+## (1 — як завжди, 0 — зовсім без деформації). Трохи лишаємо: це відгук на приземлення й кидок, а не прикраса.
+const REDUCED_SQUASH := 0.35
 
 ## Візуальний стан героїв: масштаб squash & stretch, що пружно повертається до 1.
 var _squash: Array[Vector2] = []
@@ -908,7 +911,7 @@ func _draw_crates() -> void:
 	for i in sim.crates.size():
 		var c := sim.crates[i]
 		var pos := Vector2(lerpf(c.prev_x, c.x, it), lerpf(c.prev_y, c.y, it)) + smoother.crate_offset(i)
-		var s := _crate_squash[i]
+		var s := Vector2.ONE.lerp(_crate_squash[i], UiMotion.scale(REDUCED_SQUASH))
 		var base := pos + Vector2(c.w / 2, c.h)
 		# Тінь
 		draw_set_transform(base, 0.0, Vector2(s.x, 0.3))
@@ -940,7 +943,7 @@ func _draw_cue_arrows(ci: CanvasItem) -> void:
 		var alpha := 1.0 if open else 0.35 * cue * cue
 		var hero := colors[p.id] if p.id < colors.size() else COLOR_STAR
 		var pos := interpolated_pos(p)
-		var bob := (0.5 + 0.5 * sin(_time * CUE_PULSE_SPEED)) * 1.2 if open else 0.0
+		var bob := (0.5 + 0.5 * sin(_time * CUE_PULSE_SPEED)) * 1.2 * UiMotion.scale() if open else 0.0
 		var tip := Vector2(pos.x + p.w / 2, pos.y - CUE_ARROW_GAP - bob)
 		var a := CUE_ARROW_SIZE
 		var tri := PackedVector2Array([tip, tip + Vector2(a, a), tip + Vector2(-a, a)])
@@ -972,7 +975,7 @@ func _draw_zones() -> void:
 		draw_polygon(PackedVector2Array([Vector2(rect.position.x, rect.end.y - glow_h), Vector2(rect.end.x, rect.end.y - glow_h),
 				rect.end, Vector2(rect.position.x, rect.end.y)]), PackedColorArray([top, top, bottom, bottom]))
 		draw_rect(Rect2(rect.position.x, rect.end.y - 1.5, rect.size.x, 1.5), Color(c, 0.6 + 0.4 * pulse))
-		var icon_pos := Vector2(rect.get_center().x - ZONE_ICON_SIZE / 2, rect.end.y - glow_h - ZONE_ICON_SIZE + 4.0 - pulse)
+		var icon_pos := Vector2(rect.get_center().x - ZONE_ICON_SIZE / 2, rect.end.y - glow_h - ZONE_ICON_SIZE + 4.0 - pulse * UiMotion.scale())
 		draw_circle(icon_pos + Vector2(ZONE_ICON_SIZE, ZONE_ICON_SIZE) / 2, ZONE_ICON_SIZE * 0.62, Color(c, 0.12), true, -1.0, true)
 		if ZONE_ICONS.has(area.kind):
 			var tex: Texture2D = ZONE_ICONS[area.kind]
@@ -998,9 +1001,11 @@ func _draw_stars() -> void:
 		if sim.star_taken[i]:
 			continue
 		var c := sim.level.stars[i]
-		var center := Vector2((c.x + 0.5) * TILE, (c.y + 0.5) * TILE + sin(_time * 2.5 + i) * 1.2)
+		# «Менше руху»: зірка не погойдується й не обертається
+		var idle := UiMotion.scale()
+		var center := Vector2((c.x + 0.5) * TILE, (c.y + 0.5) * TILE + sin(_time * 2.5 + i) * 1.2 * idle)
 		draw_circle(center, 7.0, Color(COLOR_STAR, 0.15), true, -1.0, true)
-		draw_colored_polygon(_star_points(center, 5.0, 2.2, _time * 0.8), COLOR_STAR)
+		draw_colored_polygon(_star_points(center, 5.0, 2.2, _time * 0.8 * idle), COLOR_STAR)
 
 
 func _star_points(center: Vector2, outer: float, inner: float, rot: float) -> PackedVector2Array:
@@ -1076,7 +1081,7 @@ func _draw_prompt(ci: CanvasItem, p: Sim.Player, label: String, zone := LevelDat
 	if label == "":
 		return
 	var pos := interpolated_pos(p)
-	var center := Vector2(pos.x + p.w / 2, pos.y - 30.0 + sin(_time * 6.0) * 0.8)
+	var center := Vector2(pos.x + p.w / 2, pos.y - 30.0 + sin(_time * 6.0) * 0.8 * UiMotion.scale())
 	ci.draw_circle(center, 5.0, Color(1, 1, 1, 0.92), true, -1.0, true)
 	ci.draw_circle(center, 5.0, Color(ZONE_COLORS[zone], 1.0), false, 0.8, true)
 	# Текст малюємо у дрібнішому масштабі, щоб шрифт не розмивався при ×4
@@ -1115,7 +1120,7 @@ func _alpha(p: Sim.Player) -> float:
 
 ## Масштаб героя: пружний squash & stretch від подій плюс деформація в русі.
 func _body_scale(p: Sim.Player) -> Vector2:
-	var s := _squash[p.id]
+	var s := Vector2.ONE.lerp(_squash[p.id], UiMotion.scale(REDUCED_SQUASH))
 	# Під час ривка — витягнутий уздовж ривка й приплюснутий; інакше в повітрі легко витягуємо
 	# за вертикальною швидкістю
 	if p.dash_frozen():
@@ -1150,7 +1155,7 @@ func _draw_player(p: Sim.Player) -> void:
 	_draw_shadow(p)
 	# Легкий на канаті балансує: тіло хитається довкола ніг, руки розкинуті
 	var balancing := p.on_rope != -1
-	var tilt := sin(_time * BALANCE_SPEED + p.id) * BALANCE_SWAY if balancing else 0.0
+	var tilt := sin(_time * BALANCE_SPEED + p.id) * BALANCE_SWAY * UiMotion.scale() if balancing else 0.0
 	draw_set_transform(feet, tilt)
 	feet = Vector2.ZERO
 
@@ -1163,7 +1168,7 @@ func _draw_player(p: Sim.Player) -> void:
 	# Висить із батогом у повітрі: плащ за спиною здувається вгору й тріпоче (малюємо за тулубом)
 	if p.whip_hanging:
 		var back := -float(p.facing)
-		var flap := sin(_time * HANG_CAPE_FLUTTER + p.id) * 1.2
+		var flap := sin(_time * HANG_CAPE_FLUTTER + p.id) * 1.2 * UiMotion.scale()
 		var cape_len := h * HANG_CAPE_LEN
 		var cape := PackedVector2Array([
 			Vector2(0.0, body_top + 0.5), Vector2(back * shoulder * 0.9, body_top + 0.5),

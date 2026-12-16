@@ -20,22 +20,26 @@ extends RefCounted
 ## Новий пункт: значення в Item, ключ перекладу в ITEM_KEYS, дія в ACTIONS — і додати його в список items
 ## (app.gd вирішує, які пункти показати; заглушок без дії в меню немає).
 
-enum Item { PLAY_LOCAL, PLAY_ONLINE, QUIT }
+enum Item { PLAY_LOCAL, PLAY_ONLINE, CONTROLS, SETTINGS, QUIT }
 
 ## Ключі перекладу пунктів.
 const ITEM_KEYS := {
 	Item.PLAY_LOCAL: "menu.main.play_local",
 	Item.PLAY_ONLINE: "menu.main.play_online",
+	Item.CONTROLS: "menu.main.controls",
+	Item.SETTINGS: "menu.main.settings",
 	Item.QUIT: "menu.main.quit",
 }
 ## Що пункт просить у застосунку (тип дії з update).
 const ACTIONS := {
 	Item.PLAY_LOCAL: "play_local",
 	Item.PLAY_ONLINE: "play_online",
+	Item.CONTROLS: "controls",
+	Item.SETTINGS: "settings",
 	Item.QUIT: "quit",
 }
 ## Пункти за замовчуванням, згори донизу.
-const DEFAULT_ITEMS: Array[int] = [Item.PLAY_LOCAL, Item.PLAY_ONLINE, Item.QUIT]
+const DEFAULT_ITEMS: Array[int] = [Item.PLAY_LOCAL, Item.PLAY_ONLINE, Item.CONTROLS, Item.SETTINGS, Item.QUIT]
 ## Кнопки, відпускання яких чекає вибраний пункт: у грі вони одразу щось зробили б.
 const HOLD_BUTTONS: Array[String] = ["confirm", "toggle", "up"]
 ## Скільки кадрів щонайбільше вибраний пункт чекає відпускання кнопок (30 кадрів = 0,5 с): кнопка, що «залипла»,
@@ -73,6 +77,13 @@ func open(buttons: Dictionary = {}, devices: Dictionary = {}) -> void:
 	if not is_enabled(cursor):
 		cursor = _next_enabled(cursor, 1)
 	_input.prime(buttons, devices)
+
+
+## Поставити курсор на пункт item, якщо він є й доступний (повернулись з екрана, куди цей пункт вів).
+func focus_item(item: int) -> void:
+	var index := items.find(item)
+	if is_enabled(index):
+		cursor = index
 
 
 ## Ключ перекладу пункту в рядку index.
@@ -119,7 +130,7 @@ func pointer_click(index: int) -> void:
 
 
 ## Один кадр: стан кнопок (зведених і по пристроях) → що зробити застосунку.
-## {"type": "none" | "play_local" | "play_online" | "quit"}.
+## {"type": "none" | "play_local" | "play_online" | "controls" | "settings" | "quit"}.
 func update(buttons: Dictionary, devices: Dictionary = {}) -> Dictionary:
 	var pressed := _input.edges(buttons, devices)
 	var none := {"type": "none"}

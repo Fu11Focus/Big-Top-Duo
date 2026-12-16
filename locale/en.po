@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — press {buttons}"
 
 msgid "hud.help"
-msgstr "Move: stick / d-pad · A/D · ←/→      Jump: bottom button · W/Space · ↑/Enter      Ability: top button · Q · .\nZone action: left button · E · /      Belly bump (heavy): right button · S · ↓      Air dash (light): RB · F · ;\nLeave: Back · Restart: hold Back · R · Reset: Esc · Language: F2 · Room: F3 · Pause & room select: Start · P"
+msgstr "Developer: F1 — network HUD (online) · F2 — language · F3 — next room · Esc — reset player slots"
 
 #. Short toast after switching language, {language} — language name
 msgid "hud.language_changed"
@@ -549,3 +549,101 @@ msgstr "Could not connect to your friend."
 #. Online via Steam: the second attempt to create a lobby failed too
 msgid "hud.net.steam.error.gave_up"
 msgstr "Could not set up a game through Steam. Check Steam and your network, then restart the game."
+
+#. Settings and pause (P8 step 5): main menu item "Settings"
+msgid "menu.main.settings"
+msgstr "Settings"
+
+#. Pause: restart the current room from the beginning
+msgid "menu.pause.restart"
+msgstr "Restart room"
+
+#. Pause: open the settings screen
+msgid "menu.pause.settings"
+msgstr "Settings"
+
+#. Settings screen: title
+msgid "menu.settings.title"
+msgstr "Settings"
+
+#. Settings screen: game language; the ticket shows the current language name on the right
+msgid "menu.settings.language"
+msgstr "Language"
+
+#. Settings screen: fullscreen or windowed
+msgid "menu.settings.fullscreen"
+msgstr "Fullscreen"
+
+#. Settings screen: no decorative motion (camera shake, tilting menu items)
+msgid "menu.settings.reduced_motion"
+msgstr "Reduce motion"
+
+#. Settings screen: go back to the previous menu
+msgid "menu.settings.back"
+msgstr "Back"
+
+#. Settings screen: toggle value shown on the right side of the ticket
+msgid "menu.settings.on"
+msgstr "On"
+
+msgid "menu.settings.off"
+msgstr "Off"
+
+#. Number sign on the stub of a menu ticket, above the number
+msgid "ui.ticket.number_sign"
+msgstr "No."
+
+#. Controls screen (P8 step 5): title
+msgid "menu.controls.title"
+msgstr "Controls"
+
+#. Controls screen: player action names
+msgid "menu.controls.move"
+msgstr "Move"
+
+msgid "menu.controls.jump"
+msgstr "Jump"
+
+msgid "menu.controls.bump"
+msgstr "Belly bump"
+
+msgid "menu.controls.action"
+msgstr "Zone action"
+
+msgid "menu.controls.ability"
+msgstr "Whip to a ring"
+
+msgid "menu.controls.dash"
+msgstr "Air dash"
+
+msgid "menu.controls.restart"
+msgstr "Restart room (hold)"
+
+msgid "menu.controls.pause"
+msgstr "Pause"
+
+#. Controls screen: marks an action only one of the heroes can do
+msgid "menu.controls.hero.heavy"
+msgstr "Heavy only"
+
+msgid "menu.controls.hero.light"
+msgstr "Light only"
+
+#. Controls in menus (P8 step 5): main menu item and pause item that open the controls screen
+msgid "menu.main.controls"
+msgstr "Controls"
+
+msgid "menu.pause.controls"
+msgstr "Controls"
+
+#. Controls screen, gamepad: a short Back press releases this gamepad's hero (jump to join again)
+msgid "menu.controls.leave"
+msgstr "Release hero (tap)"
+
+#. Controls screen, keyboard: Esc releases both heroes from all devices
+msgid "menu.controls.leave_all"
+msgstr "Release both heroes"
+
+#. Permanent hint in the corner of the screen during play, next to the pause button glyph
+msgid "hud.pause_hint"
+msgstr "Pause & controls"

@@ -2,9 +2,17 @@ class_name RoomMenu
 extends RefCounted
 ## Логіка меню паузи з вибором кімнати (без вузлів сцени — тестується напряму, tests/test_room_menu.gd).
 ## Кнопки приходять станом «утримується зараз» раз на кадр фізики (60 Гц); фронти й автоповтор рахує MenuInput.
-## Сторінки: пауза («Продовжити», «Кімнати», «У головне меню», «Вийти з гри») → список кімнат послідовності.
+## Сторінки: пауза («Продовжити», «Перезапустити кімнату», «Кімнати», «Керування», «Налаштування», «У головне меню»,
+## «Вийти з гри») → список кімнат послідовності, екран керування або екран налаштувань.
 ## Start/P — відкрити й закрити звідусіль, A — вибрати, B — назад. Симуляцію меню не чіпає: main.gd просто не
 ## крокує Sim, поки меню відкрите.
+##
+## «Перезапустити кімнату» закриває меню й дає дію "restart": main.gd шле наявну команду сесії RESTART, а слідом,
+## коли меню перестає тримати гру, — RESUME, як після вибору кімнати.
+##
+## «Керування» й «Налаштування» — сторінки CONTROLS і SETTINGS: меню лишається відкритим (гра на паузі, і в онлайні
+## теж), але кнопок, крім Start, не слухає — їх читає екран поверх (ControlsScreen / SettingsScreen у main.gd, ті
+## самі, що в головному меню). «Назад» там повертає на сторінку паузи (leave_subpage).
 ##
 ## Вибраний пункт спрацьовує після «відриву корінця» квитка (press_frames кадрів); доти меню нічого не приймає,
 ## крім Start.
@@ -19,11 +27,12 @@ extends RefCounted
 ## Одразу після зміни сторінки клік не приймається, доки миша не зрушить або не мине click_guard кадрів: під тією
 ## самою точкою вже інший пункт, і подвійний клік по «Кімнати» не має одразу вибрати кімнату.
 
-enum Page { CLOSED, PAUSE, ROOMS }
-enum PauseItem { RESUME, ROOMS, MAIN_MENU, QUIT }
+enum Page { CLOSED, PAUSE, ROOMS, SETTINGS, CONTROLS }
+enum PauseItem { RESUME, RESTART, ROOMS, CONTROLS, SETTINGS, MAIN_MENU, QUIT }
 
 ## Ключі перекладу пунктів сторінки паузи (у порядку PauseItem).
-const PAUSE_KEYS: Array[String] = ["menu.pause.resume", "menu.pause.rooms", "menu.pause.main_menu", "menu.pause.quit"]
+const PAUSE_KEYS: Array[String] = ["menu.pause.resume", "menu.pause.restart", "menu.pause.rooms",
+		"menu.pause.controls", "menu.pause.settings", "menu.pause.main_menu", "menu.pause.quit"]
 ## Автоповтор курсора й набір кнопок — спільні з головним меню (MenuInput).
 const REPEAT_DELAY := MenuInput.REPEAT_DELAY
 const REPEAT_EVERY := MenuInput.REPEAT_EVERY
@@ -144,8 +153,22 @@ func prime(buttons: Dictionary, devices: Dictionary = {}) -> void:
 	_input.prime(buttons, devices)
 
 
-## Один кадр: стан кнопок → що зробити грі. {"type": "none" | "opened" | "resume" | "select" | "main_menu" | "quit",
-## "room": номер}. current_room і count потрібні лише для відкриття; devices — кнопки по пристроях (MenuInput).
+## Чи показано екран поверх паузи (керування чи налаштування): кнопки читає він, меню паузи — лише Start.
+func in_subpage() -> bool:
+	return page == Page.SETTINGS or page == Page.CONTROLS
+
+
+## Екран керування чи налаштувань закрили («Назад»): знову сторінка паузи, курсор на пункті, що туди вів.
+func leave_subpage() -> void:
+	if not in_subpage():
+		return
+	var item := PauseItem.SETTINGS if page == Page.SETTINGS else PauseItem.CONTROLS
+	_set_page(Page.PAUSE)
+	pause_cursor = item
+
+
+## Один кадр: стан кнопок → що зробити грі. {"type": "none" | "opened" | "resume" | "restart" | "select" |
+## "controls" | "settings" | "main_menu" | "quit", "room": номер}. current_room і count потрібні лише для відкриття; devices — кнопки по пристроях (MenuInput).
 ## «У головне меню» й «Вийти з гри» меню не закривають: гра стоїть на паузі, доки її не згорнуть.
 func update(buttons: Dictionary, current_room: int, count: int, devices: Dictionary = {}) -> Dictionary:
 	var pressed := _input.edges(buttons, devices)
@@ -162,8 +185,8 @@ func update(buttons: Dictionary, current_room: int, count: int, devices: Diction
 		var openers: Array[String] = _input.pressed_by.toggle
 		opened_by = openers[0] if not openers.is_empty() else ""
 		return {"type": "opened"}
-	if not is_open():
-		return none
+	if not is_open() or in_subpage():
+		return none # керування й налаштування: кнопки читає їхній екран, тут лише Start (вище)
 	if pressed_item >= 0:
 		# Корінець відривається: чекаємо, решту вводу не приймаємо
 		_press_left -= 1
@@ -226,8 +249,17 @@ func _activate() -> Dictionary:
 		PauseItem.RESUME:
 			close()
 			return {"type": "resume"}
+		PauseItem.RESTART:
+			close()
+			return {"type": "restart"}
 		PauseItem.ROOMS:
 			_set_page(Page.ROOMS)
+		PauseItem.CONTROLS:
+			_set_page(Page.CONTROLS)
+			return {"type": "controls"}
+		PauseItem.SETTINGS:
+			_set_page(Page.SETTINGS)
+			return {"type": "settings"}
 		PauseItem.MAIN_MENU:
 			armed = -1
 			return {"type": "main_menu"}
@@ -247,7 +279,12 @@ func _set_page(value: Page) -> void:
 
 
 func _item_count() -> int:
-	return PAUSE_KEYS.size() if page == Page.PAUSE else room_count
+	match page:
+		Page.PAUSE:
+			return PAUSE_KEYS.size()
+		Page.ROOMS:
+			return room_count
+	return 0
 
 
 func _point_at(index: int) -> void:

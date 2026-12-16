@@ -166,9 +166,11 @@ func set_focus_slot(slot: int) -> void:
 func show_menu(menu: RoomMenu) -> void:
 	var by_pointer := _pointer_moved
 	_pointer_moved = false
-	var opening := not visible and menu.is_open()
+	# Керування й налаштування — окремі екрани (ControlsView, SettingsScreen) на місці цього вікна: тут нічого не показуємо
+	var shown := menu.is_open() and not menu.in_subpage()
+	var opening := not visible and shown
 	var closing := visible and not menu.is_open()
-	visible = menu.is_open()
+	visible = shown
 	if not visible:
 		_shown_page = -1
 		if closing:

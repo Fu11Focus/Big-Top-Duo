@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — натисни {buttons}"
 
 msgid "hud.help"
-msgstr "Рух: стік / хрестовина · A/D · ←/→      Стрибок: нижня кнопка · W/Space · ↑/Enter      Здібність: верхня кнопка · Q · .\nДія в зоні: ліва кнопка · E · /      Удар пузом (важкий): права кнопка · S · ↓      Ривок у повітрі (легкий): RB · F · ;\nВийти: Back · Перезапуск: тримати Back · R · Скинути: Esc · Мова: F2 · Кімната: F3 · Пауза й вибір кімнати: Start · P"
+msgstr "Розробник: F1 — мережевий HUD (онлайн) · F2 — мова · F3 — наступна кімната · Esc — скинути слоти гравців"
 
 #. Коротке повідомлення після зміни мови, {language} — назва мови
 msgid "hud.language_changed"
@@ -567,3 +567,101 @@ msgstr "Не вдалося з'єднатися з другом."
 #. Онлайн через Steam: повторна спроба створити лобі теж не вдалась
 msgid "hud.net.steam.error.gave_up"
 msgstr "Не вдалося створити гру через Steam. Перевірте Steam і мережу та перезапустіть гру."
+
+#. Налаштування й пауза (P8 крок 5): пункт головного меню «Налаштування»
+msgid "menu.main.settings"
+msgstr "Налаштування"
+
+#. Пауза: перезапустити поточну кімнату з початку
+msgid "menu.pause.restart"
+msgstr "Перезапустити кімнату"
+
+#. Пауза: відкрити екран налаштувань
+msgid "menu.pause.settings"
+msgstr "Налаштування"
+
+#. Екран налаштувань: заголовок
+msgid "menu.settings.title"
+msgstr "Налаштування"
+
+#. Екран налаштувань: мова гри; праворуч на квитку — назва поточної мови
+msgid "menu.settings.language"
+msgstr "Мова"
+
+#. Екран налаштувань: повний екран чи вікно
+msgid "menu.settings.fullscreen"
+msgstr "Повний екран"
+
+#. Екран налаштувань: без декоративного руху (тряска камери, нахил пунктів меню)
+msgid "menu.settings.reduced_motion"
+msgstr "Менше руху"
+
+#. Екран налаштувань: повернутись у попереднє меню
+msgid "menu.settings.back"
+msgstr "Назад"
+
+#. Екран налаштувань: значення перемикача праворуч на квитку
+msgid "menu.settings.on"
+msgstr "Увімк."
+
+msgid "menu.settings.off"
+msgstr "Вимк."
+
+#. Знак номера на корінці квитка-пункту меню, над числом
+msgid "ui.ticket.number_sign"
+msgstr "№"
+
+#. Екран керування (P8 крок 5): заголовок
+msgid "menu.controls.title"
+msgstr "Керування"
+
+#. Екран керування: назви дій гравця
+msgid "menu.controls.move"
+msgstr "Рух"
+
+msgid "menu.controls.jump"
+msgstr "Стрибок"
+
+msgid "menu.controls.bump"
+msgstr "Удар пузом"
+
+msgid "menu.controls.action"
+msgstr "Дія в зоні"
+
+msgid "menu.controls.ability"
+msgstr "Батіг до кільця"
+
+msgid "menu.controls.dash"
+msgstr "Ривок у повітрі"
+
+msgid "menu.controls.restart"
+msgstr "Перезапуск кімнати (тримати)"
+
+msgid "menu.controls.pause"
+msgstr "Пауза"
+
+#. Екран керування: позначка дії, яку вміє лише один із героїв
+msgid "menu.controls.hero.heavy"
+msgstr "лише важкий"
+
+msgid "menu.controls.hero.light"
+msgstr "лише легкий"
+
+#. Керування в меню (P8 крок 5): пункт головного меню й пункт паузи, що відкривають екран керування
+msgid "menu.main.controls"
+msgstr "Керування"
+
+msgid "menu.pause.controls"
+msgstr "Керування"
+
+#. Екран керування, геймпад: коротке натискання Back звільняє героя цього геймпада (приєднатись знову — стрибком)
+msgid "menu.controls.leave"
+msgstr "Звільнити героя (коротко)"
+
+#. Екран керування, клавіатура: Esc звільняє обох героїв від усіх пристроїв
+msgid "menu.controls.leave_all"
+msgstr "Звільнити обох героїв"
+
+#. Постійна підказка в куті екрана під час гри, поруч зі значком кнопки паузи
+msgid "hud.pause_hint"
+msgstr "Пауза й керування"

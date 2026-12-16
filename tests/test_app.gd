@@ -141,9 +141,9 @@ func _process(_delta: float) -> bool:
 		13:
 			_check(app.menu.cursor == 0 and app.menu.chosen == -1 and app.flow.screen == AppFlow.Screen.MENU,
 					"миша над вимкненим «Грати онлайн» і клік по ньому нічого не роблять")
-			_mouse(app.menu_view.ticket(2), false)
+			_mouse(app.menu_view.ticket(app.menu.items.find(MainMenu.Item.QUIT)), false)
 		14:
-			_check(app.menu.cursor == 2 and app.menu.chosen == -1 and app.game == null,
+			_check(app.menu.items[app.menu.cursor] == MainMenu.Item.QUIT and app.menu.chosen == -1 and app.game == null,
 					"рух миші над «Вийти» переносить курсор меню, нічого не вибираючи")
 			_mouse(app.menu_view.ticket(0), false)
 			_mouse(app.menu_view.ticket(0), true)
