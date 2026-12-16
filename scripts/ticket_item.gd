@@ -9,6 +9,12 @@ extends Control
 ## передає сюди. Фокус Godot і мишу не використовує. Нахил і зсув — лише в малюванні: прямокутник вузла стоїть на
 ## місці, тож миша влучає в незсунутий рядок і фокус не «тікає» з-під курсора.
 
+## На скільки трикутників ділиться чверть кола сяйва довкола кута квитка.
+const GLOW_FAN_STEPS := 9
+
+## Найменший знаменник бісектриси в offset_outline: гостріший кут зсувається не далі, ніж учетверо від заданого.
+const MITER_MIN := 0.25
+
 ## «Менше руху» (майбутнє налаштування гри): без нахилу, зсуву й відриву корінця — лише зміна кольору.
 static var reduced_motion := false
 
@@ -27,15 +33,10 @@ var _focus_t := 0.0
 var _tear_t := 0.0
 var _focus_tween: Tween
 var _tear_tween: Tween
-var _glow_box := StyleBoxFlat.new()
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_glow_box.draw_center = false
-	_glow_box.shadow_size = UiTokens.TICKET_GLOW_SIZE
-	# Заокруглення — лише щоб сяйво на кутах було м'яким, а не зрізаним навскіс; сам квиток лишається з гострими кутами
-	_glow_box.set_corner_radius_all(UiTokens.RADIUS_MD)
 
 
 func _notification(what: int) -> void:
@@ -282,25 +283,28 @@ func _draw() -> void:
 	if _focused:
 		# Сяйво довкола квитка; коли корінець відірвано — лише довкола правої частини, що лишилась на місці
 		var glow_left := perf_x + UiTokens.TICKET_PERF_WIDTH if tear > 0.0 else 0.0
-		_glow_box.shadow_color = _glow
-		draw_style_box(_glow_box, Rect2(glow_left, 0.0, w - glow_left, h))
+		_draw_glow(Rect2(glow_left, 0.0, w - glow_left, h), tear <= 0.0, true)
 	var stub_xf := whole
 	if tear <= 0.0:
-		draw_colored_polygon(shape(Rect2(0, 0, w, h), true, true), fill)
+		_draw_smooth_polygon(shape(Rect2(0, 0, w, h), true, true), fill)
 		# Пунктир лінії відриву
 		var mid_x := perf_x + UiTokens.TICKET_PERF_WIDTH * 0.5
-		draw_dashed_line(Vector2(mid_x, UiTokens.SPACE_2), Vector2(mid_x, h - UiTokens.SPACE_2), perf,
-				UiTokens.TICKET_PERF_WIDTH, UiTokens.TICKET_PERF_DASH)
+		var half_w := UiTokens.TICKET_PERF_WIDTH * 0.5
+		var dashes := dash_spans(UiTokens.SPACE_2, h - UiTokens.SPACE_2, UiTokens.TICKET_PERF_DASH)
+		for i in range(0, dashes.size(), 2):
+			_draw_smooth_polygon(PackedVector2Array([Vector2(mid_x - half_w, dashes[i]),
+					Vector2(mid_x + half_w, dashes[i]), Vector2(mid_x + half_w, dashes[i + 1]),
+					Vector2(mid_x - half_w, dashes[i + 1])]), perf)
 	else:
 		# Корінець відірвано: квиток — права частина, корінець відсунуто ліворуч із зазором і повернуто
 		var cut := perf_x + UiTokens.TICKET_PERF_WIDTH
-		draw_colored_polygon(shape(Rect2(cut, 0, w - cut, h), false, true), fill)
+		_draw_smooth_polygon(shape(Rect2(cut, 0, w - cut, h), false, true), fill)
 		var stub_pivot := Vector2(cut * 0.5, h * 0.5)
 		var offset := Vector2(-UiTokens.TICKET_TEAR_GAP, 0.0) + UiTokens.TICKET_TEAR_SHIFT
 		stub_xf = whole * Transform2D().translated(-stub_pivot).rotated(deg_to_rad(UiTokens.TICKET_TEAR_TILT) * tear) \
 				.translated(stub_pivot + offset * tear)
 		draw_set_transform_matrix(stub_xf)
-		draw_colored_polygon(shape(Rect2(0, 0, cut, h), true, false), fill)
+		_draw_smooth_polygon(shape(Rect2(0, 0, cut, h), true, false), fill)
 	# Корінець: «№» і номер під ним, по центру
 	draw_set_transform_matrix(stub_xf)
 	var stub_font := _stub_font()
@@ -342,7 +346,178 @@ static func shape(rect: Rect2, left_cut: bool, right_cut: bool) -> PackedVector2
 
 
 static func _arc(points: PackedVector2Array, center: Vector2, radius: float, from: float, to: float) -> void:
-	const STEPS := 12
+	const STEPS := 24
 	for i in STEPS + 1:
 		var a := lerpf(from, to, float(i) / STEPS)
 		points.append(center + Vector2(cos(a), sin(a)) * radius)
+
+
+## Штрихи пунктиру між from і to (пари «початок, кінець»): штрих і проміжок завдовжки dash, перший і останній штрихи
+## впираються в кінці відрізка — та сама розкладка, що в draw_dashed_line із вирівнюванням.
+static func dash_spans(from: float, to: float, dash: float) -> PackedFloat32Array:
+	var length := to - from
+	if dash <= 0.0 or length < dash:
+		return PackedFloat32Array([from, to]) if length > 0.0 else PackedFloat32Array()
+	var steps := ceili(length / dash)
+	if steps % 2 == 0:
+		steps -= 1
+	var start := from + (length - steps * dash) * 0.5
+	var spans := PackedFloat32Array()
+	for i in range(0, steps, 2):
+		spans.append(from if i == 0 else start + i * dash)
+		spans.append(to if i == steps - 1 else start + (i + 1) * dash)
+	return spans
+
+
+## Контур points (за годинниковою стрілкою на екрані, як у shape), зсунутий на distance назовні (від'ємне —
+## всередину): кожна вершина їде вздовж бісектриси так, щоб обидва її ребра відійшли рівно на distance.
+static func offset_outline(points: PackedVector2Array, distance: float) -> PackedVector2Array:
+	var count := points.size()
+	var result := PackedVector2Array()
+	result.resize(count)
+	for i in count:
+		var point := points[i]
+		# Найближчі сусіди, що не збігаються з вершиною (виріз на всю висоту дає подвійні точки)
+		var before := point
+		var after := point
+		for k in range(1, count):
+			before = points[(i - k + count) % count]
+			if not before.is_equal_approx(point):
+				break
+		for k in range(1, count):
+			after = points[(i + k) % count]
+			if not after.is_equal_approx(point):
+				break
+		var dir_in := (point - before).normalized()
+		var dir_out := (after - point).normalized()
+		var normal_in := Vector2(dir_in.y, -dir_in.x)
+		var normal_out := Vector2(dir_out.y, -dir_out.x)
+		# На дуже гострому куті бісектриса тікала б у нескінченність: обмежуємо
+		var miter := (normal_in + normal_out) / maxf(1.0 + normal_in.dot(normal_out), MITER_MIN)
+		result[i] = point + miter * distance
+	return result
+
+
+## Скільки одиниць малювання квитка припадає на один піксель екрана (вікно розтягує гру, меню може масштабувати вузол).
+func _pixel_size() -> float:
+	if not is_inside_tree():
+		return 1.0
+	var scale_now := (get_viewport().get_final_transform() * get_global_transform_with_canvas()).get_scale()
+	var s := minf(absf(scale_now.x), absf(scale_now.y))
+	return 1.0 / s if s > 0.001 else 1.0
+
+
+## Залитий багатокутник із гладким краєм. Рендерер Compatibility не згладжує 2D (MSAA 2D у ньому не працює), тож
+## згладжуємо самі: довкола контуру йде смужка завширшки в піксель екрана, де колір плавно сходить у прозорий.
+## Смужка лежить порівну по обидва боки справжнього краю і не перекриває заливку — розмір квитка не міняється,
+## а напівпрозорий (недоступний) квиток не дістає темнішої облямівки.
+func _draw_smooth_polygon(points: PackedVector2Array, color: Color) -> void:
+	var half := _pixel_size() * 0.5
+	var inner := offset_outline(points, -half)
+	var indices := Geometry2D.triangulate_polygon(inner)
+	if indices.is_empty():
+		draw_colored_polygon(points, color)
+		return
+	var count := points.size()
+	var vertices := inner.duplicate()
+	vertices.append_array(offset_outline(points, half))
+	var colors := PackedColorArray()
+	colors.resize(count * 2)
+	var clear := Color(color, 0.0)
+	for i in count:
+		colors[i] = color
+		colors[count + i] = clear
+	for i in count:
+		var j := (i + 1) % count
+		indices.append_array(PackedInt32Array([i, count + i, count + j, i, count + j, j]))
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), indices, vertices, colors)
+
+
+## Сяйво довкола квитка з вирізами: сітка трикутників, де сила сяйва в кожній точці — 1 на краю квитка і спадає
+## до 0 на відстані glow_size від нього. Іде за справжнім контуром: у вирізі сяйво світить від дуги всередину отвору
+## (посередині отвору слабше), а не лишає темну пляму. Повертає points, alphas (сила 0..1) та indices.
+static func glow_mesh(rect: Rect2, left_cut: bool, right_cut: bool, glow_size: float) -> Dictionary:
+	var points := PackedVector2Array()
+	var alphas := PackedFloat32Array()
+	var indices := PackedInt32Array()
+	var top_right := Vector2(rect.end.x, rect.position.y)
+	var bottom_left := Vector2(rect.position.x, rect.end.y)
+	_glow_quad(points, alphas, indices, rect.position, top_right, Vector2.UP, glow_size)
+	_glow_quad(points, alphas, indices, bottom_left, rect.end, Vector2.DOWN, glow_size)
+	_glow_fan(points, alphas, indices, rect.position, Vector2.LEFT, Vector2.UP, glow_size, 0.0)
+	_glow_fan(points, alphas, indices, top_right, Vector2.RIGHT, Vector2.UP, glow_size, 0.0)
+	_glow_fan(points, alphas, indices, rect.end, Vector2.RIGHT, Vector2.DOWN, glow_size, 0.0)
+	_glow_fan(points, alphas, indices, bottom_left, Vector2.LEFT, Vector2.DOWN, glow_size, 0.0)
+	_glow_side(points, alphas, indices, rect, false, left_cut, glow_size)
+	_glow_side(points, alphas, indices, rect, true, right_cut, glow_size)
+	return {"points": points, "alphas": alphas, "indices": indices}
+
+
+## Сяйво вздовж лівого чи правого боку квитка; з вирізом — ще й в отворі та перед ним.
+static func _glow_side(points: PackedVector2Array, alphas: PackedFloat32Array, indices: PackedInt32Array, rect: Rect2,
+		right: bool, cut: bool, glow_size: float) -> void:
+	var x := rect.end.x if right else rect.position.x
+	var normal := Vector2.RIGHT if right else Vector2.LEFT
+	var top := Vector2(x, rect.position.y)
+	var bottom := Vector2(x, rect.end.y)
+	if not cut:
+		_glow_quad(points, alphas, indices, top, bottom, normal, glow_size)
+		return
+	var r := minf(UiTokens.TICKET_CUT_RADIUS, rect.size.y * 0.5)
+	var center := Vector2(x, rect.position.y + rect.size.y * 0.5)
+	var upper := center + Vector2.UP * r
+	var lower := center + Vector2.DOWN * r
+	_glow_quad(points, alphas, indices, top, upper, normal, glow_size)
+	_glow_quad(points, alphas, indices, lower, bottom, normal, glow_size)
+	# Перед отвором найближчий край квитка — кути виріза: два віяла, що сходяться посередині отвору
+	_glow_fan(points, alphas, indices, upper, normal, Vector2.DOWN, glow_size, r)
+	_glow_fan(points, alphas, indices, lower, normal, Vector2.UP, glow_size, r)
+	# В отворі сяйво йде від дуги до центру
+	var first := points.size()
+	points.append(center)
+	alphas.append(clampf(1.0 - r / glow_size, 0.0, 1.0))
+	if right:
+		_arc(points, center, r, -PI * 0.5, -PI * 1.5)
+	else:
+		_arc(points, center, r, PI * 0.5, -PI * 0.5)
+	for i in range(first + 1, points.size()):
+		alphas.append(1.0)
+		if i + 1 < points.size():
+			indices.append_array(PackedInt32Array([first, i, i + 1]))
+
+
+## Смуга сяйва вздовж прямого краю from–to: повна сила на краю, нуль на відстані glow_size у бік normal.
+static func _glow_quad(points: PackedVector2Array, alphas: PackedFloat32Array, indices: PackedInt32Array,
+		from: Vector2, to: Vector2, normal: Vector2, glow_size: float) -> void:
+	var first := points.size()
+	points.append_array(PackedVector2Array([from, to, to + normal * glow_size, from + normal * glow_size]))
+	alphas.append_array(PackedFloat32Array([1.0, 1.0, 0.0, 0.0]))
+	indices.append_array(PackedInt32Array([first, first + 1, first + 2, first, first + 2, first + 3]))
+
+
+## Чверть кола сяйва довкола кута center: від напрямку dir_from до dir_to. clip > 0 обрізає віяло на відстані clip
+## у бік dir_to (половина отвору виріза: далі ближчий уже другий його кут).
+static func _glow_fan(points: PackedVector2Array, alphas: PackedFloat32Array, indices: PackedInt32Array,
+		center: Vector2, dir_from: Vector2, dir_to: Vector2, glow_size: float, clip: float) -> void:
+	var first := points.size()
+	points.append(center)
+	alphas.append(1.0)
+	for k in GLOW_FAN_STEPS + 1:
+		var angle := PI * 0.5 * k / GLOW_FAN_STEPS
+		var reach := glow_size
+		if clip > 0.0 and sin(angle) * glow_size > clip:
+			reach = clip / sin(angle)
+		points.append(center + (dir_from * cos(angle) + dir_to * sin(angle)) * reach)
+		alphas.append(1.0 - reach / glow_size)
+		if k > 0:
+			indices.append_array(PackedInt32Array([first, first + k, first + k + 1]))
+
+
+func _draw_glow(rect: Rect2, left_cut: bool, right_cut: bool) -> void:
+	var mesh := glow_mesh(rect, left_cut, right_cut, UiTokens.TICKET_GLOW_SIZE)
+	var alphas: PackedFloat32Array = mesh["alphas"]
+	var colors := PackedColorArray()
+	colors.resize(alphas.size())
+	for i in alphas.size():
+		colors[i] = Color(_glow, _glow.a * alphas[i])
+	RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), mesh["indices"], mesh["points"], colors)

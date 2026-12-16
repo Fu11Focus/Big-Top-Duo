@@ -34,6 +34,8 @@ func _run() -> void:
 	await _test_role_view()
 	await _test_prompts()
 	_test_cursor_rule()
+	_test_ticket_edges()
+	_test_ticket_cuts()
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
 	quit(failures)
 
@@ -606,6 +608,111 @@ func _test_cursor_rule() -> void:
 	_check(MenuPointer.cursor_visible(true, 100.0, 2.0), "у меню курсор миші видно завжди")
 	_check(MenuPointer.cursor_visible(false, 1.9, 2.0), "у грі курсор видно, поки миша щойно рухалась")
 	_check(not MenuPointer.cursor_visible(false, 2.0, 2.0), "у грі курсор ховається, коли миша не рухалась заданий час")
+
+
+## Гладкий край квитка: контур, зсунутий на пів пікселя назовні й усередину, і розкладка пунктиру відриву.
+func _test_ticket_edges() -> void:
+	var rect := Rect2(10, 20, 300, 80)
+	var outline := TicketItem.shape(rect, true, true)
+	var d := 0.5
+	var outer := TicketItem.offset_outline(outline, d)
+	var inner := TicketItem.offset_outline(outline, -d)
+	_check(outer.size() == outline.size() and inner.size() == outline.size(), "зсунутий контур має стільки ж вершин")
+	var outside := true
+	var inside := true
+	var near := true
+	var box := Rect2(outer[0], Vector2.ZERO)
+	for i in outline.size():
+		outside = outside and not Geometry2D.is_point_in_polygon(outer[i], outline)
+		inside = inside and Geometry2D.is_point_in_polygon(inner[i], outline)
+		# Кут зсувається по діагоналі (d·√2), решта вершин — на d; далі край не «розпухає»
+		near = near and outer[i].distance_to(outline[i]) <= d * sqrt(2.0) + 0.01 \
+				and outer[i].distance_to(outline[i]) >= d - 0.01
+		box = box.expand(outer[i])
+	_check(outside, "зовнішній контур лежить поза квитком")
+	_check(inside, "внутрішній контур лежить у квитку")
+	_check(near, "вершини зсунуто на пів пікселя, кути — по діагоналі")
+	_check(box.is_equal_approx(rect.grow(d)), "зовнішній контур більший за квиток рівно на зсув: %s" % box)
+	_check(not Geometry2D.triangulate_polygon(inner).is_empty(), "внутрішній контур розбивається на трикутники")
+	# Виріз на всю висоту дає подвійні точки на кутах: зсув не має ламатися (NaN) і лишається малим
+	var tight := TicketItem.shape(Rect2(0, 0, 100, 2.0 * UiTokens.TICKET_CUT_RADIUS), true, true)
+	var tight_outer := TicketItem.offset_outline(tight, d)
+	var finite := true
+	for i in tight.size():
+		finite = finite and tight_outer[i].is_finite() and tight_outer[i].distance_to(tight[i]) <= d / TicketItem.MITER_MIN
+	_check(finite, "контур із вирізом на всю висоту зсувається без зламів")
+	# Пунктир: штрих і проміжок по 6, крайні штрихи впираються в кінці лінії
+	var spans := TicketItem.dash_spans(8.0, 72.0, 6.0)
+	_check(spans.size() == 12, "64 px пунктиру по 6 — шість штрихів: %d" % (spans.size() / 2))
+	_check(is_equal_approx(spans[0], 8.0) and is_equal_approx(spans[spans.size() - 1], 72.0), "пунктир від краю до краю")
+	var ordered := true
+	for i in range(1, spans.size()):
+		ordered = ordered and spans[i] > spans[i - 1]
+	_check(ordered, "штрихи пунктиру йдуть по порядку й не накладаються")
+	_check(is_equal_approx(spans[3] - spans[2], 6.0) and is_equal_approx(spans[4] - spans[3], 6.0),
+			"внутрішній штрих і проміжок завдовжки з крок пунктиру")
+	_check(TicketItem.dash_spans(0.0, 4.0, 6.0) == PackedFloat32Array([0.0, 4.0]), "коротка лінія — один суцільний штрих")
+	_check(TicketItem.dash_spans(5.0, 5.0, 6.0).is_empty(), "порожня лінія — без штрихів")
+
+
+## Вирізи — справжні отвори: дуга заходить у прямокутник квитка, а сяйво йде за контуром і світить в отвір.
+func _test_ticket_cuts() -> void:
+	var rect := Rect2(10, 20, 300, 80)
+	var r := float(UiTokens.TICKET_CUT_RADIUS)
+	var glow := float(UiTokens.TICKET_GLOW_SIZE)
+	var mid := rect.position.y + rect.size.y * 0.5
+	var outline := TicketItem.shape(rect, true, true)
+	var in_rect := true
+	for point in outline:
+		in_rect = in_rect and rect.grow(0.01).has_point(point)
+	_check(in_rect, "контур із вирізами не виходить за прямокутник квитка")
+	_check(not Geometry2D.is_point_in_polygon(Vector2(rect.position.x + r * 0.5, mid), outline)
+			and not Geometry2D.is_point_in_polygon(Vector2(rect.end.x - r * 0.5, mid), outline),
+			"у вирізах квитка немає: там отвір")
+	_check(Geometry2D.is_point_in_polygon(Vector2(rect.position.x + r * 1.5, mid), outline), "за вирізом квиток є")
+	_check(not Geometry2D.triangulate_polygon(outline).is_empty(), "контур із вирізами розбивається на трикутники")
+	_check(not Geometry2D.is_point_in_polygon(Vector2(rect.position.x + r * 0.5, mid), TicketItem.shape(rect, true, false))
+			and Geometry2D.is_point_in_polygon(Vector2(rect.end.x - r * 0.5, mid), TicketItem.shape(rect, true, false)),
+			"корінець має виріз лише ліворуч")
+	# Сяйво: у кожній вершині сітки сила дорівнює 1 − відстань до краю квитка / розмір сяйва
+	for cuts: Array in [[true, true], [false, true], [false, false]]:
+		var mesh := TicketItem.glow_mesh(rect, cuts[0], cuts[1], glow)
+		var points: PackedVector2Array = mesh["points"]
+		var alphas: PackedFloat32Array = mesh["alphas"]
+		var indices: PackedInt32Array = mesh["indices"]
+		var shape_now := TicketItem.shape(rect, cuts[0], cuts[1])
+		var exact := points.size() == alphas.size() and indices.size() % 3 == 0 and not indices.is_empty()
+		var worst := 0.0
+		for i in points.size():
+			exact = exact and points[i].is_finite()
+			worst = maxf(worst, absf(alphas[i] - clampf(1.0 - _outline_distance(points[i], shape_now) / glow, 0.0, 1.0)))
+		for index in indices:
+			exact = exact and index >= 0 and index < points.size()
+		_check(exact and worst < 0.01, "сяйво спадає з відстанню до контуру (вирізи %s): похибка %.3f" % [cuts, worst])
+	var whole := TicketItem.glow_mesh(rect, true, true, glow)
+	var hole := (whole["points"] as PackedVector2Array).find(Vector2(rect.position.x, mid))
+	_check(hole >= 0 and is_equal_approx((whole["alphas"] as PackedFloat32Array)[hole], 1.0 - r / glow),
+			"посередині отвору сяйво слабше, ніж на краю")
+	# Виріз на всю висоту: кути виріза збігаються з кутами квитка
+	var tight_rect := Rect2(0, 0, 100, 2.0 * r)
+	var tight := TicketItem.glow_mesh(tight_rect, true, true, glow)
+	var tight_shape := TicketItem.shape(tight_rect, true, true)
+	var tight_ok := true
+	for i in (tight["points"] as PackedVector2Array).size():
+		var point: Vector2 = tight["points"][i]
+		var alpha: float = tight["alphas"][i]
+		tight_ok = tight_ok and point.is_finite() \
+				and absf(alpha - clampf(1.0 - _outline_distance(point, tight_shape) / glow, 0.0, 1.0)) < 0.01
+	_check(tight_ok, "сяйво квитка з вирізом на всю висоту без зламів")
+
+
+## Відстань від точки до контуру (замкненої ламаної).
+func _outline_distance(point: Vector2, outline: PackedVector2Array) -> float:
+	var best := INF
+	for i in outline.size():
+		var nearest := Geometry2D.get_closest_point_to_segment(point, outline[i], outline[(i + 1) % outline.size()])
+		best = minf(best, point.distance_to(nearest))
+	return best
 
 
 func _check(cond: bool, what: String) -> void:
