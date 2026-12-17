@@ -70,6 +70,8 @@ const KEY_LABELS := {
 	KEY_LEFT: "Left",
 	KEY_RIGHT: "Right",
 }
+## Онлайн: назва клавіатури в HUD, коли обидві її половини — один пристрій гравця (ключ перекладу).
+const KEYBOARD_WHOLE_NAME := "device.keyboard"
 ## Ключі перекладу назв геймпадів (locale/*.po).
 const FAMILY_NAMES := {
 	PadFamily.XBOX: "device.pad.xbox",
@@ -79,6 +81,16 @@ const FAMILY_NAMES := {
 }
 
 const DEADZONE := 0.3
+## Онлайн («керує останній пристрій», follow_last_device): наскільки треба відхилити стік (0..1, сире значення осі),
+## щоб геймпад перебрав керування героєм. Помітно більше за мертву зону: дрейф і тремтіння стіка, що лежить на столі,
+## героя в гравця не забирають; свідомий рух стіка — забирає одразу.
+const SWITCH_STICK := 0.5
+## Те саме в одиницях обробленої осі (після мертвої зони й розтягування, як у _axis).
+const SWITCH_AXIS := (SWITCH_STICK - DEADZONE) / (1.0 - DEADZONE)
+## Кнопки пристрою, нове натискання яких в онлайні робить його активним: усі дії героя, Back і Start («pause»).
+const SWITCH_BUTTONS: Array[String] = ["jump", "bump", "action", "ability", "dash", "leave", "pause"]
+## Осі пристрою, свідоме відхилення яких (SWITCH_AXIS) робить його активним: стік, хрестовина, клавіші руху.
+const SWITCH_AXES: Array[String] = ["move_x", "move_y"]
 ## Дублікати одного фізичного геймпада: DualShock 3 на macOS видно як два пристрої
 ## («PS3 Controller» від Sony і «HID» від Apple, з різними назвами й GUID), обидва шлють ті самі натискання.
 ## Тому дублікат розпізнаємо не за назвою, а за поведінкою: другий пристрій стає «тінню» основного й не займає слот.
@@ -133,6 +145,18 @@ var slots: Array[String] = ["", ""]
 ## Фільтр пристроїв (CLI --device, онлайн на одному ПК): "" — усі; інакше лише цей пристрій (kb1, kb2, padN) керує
 ## героєм і меню. Відфільтрований пристрій сам займає слот 0, щойно з'являється (без натискання стрибка).
 var device_filter := ""
+## Онлайн (на цьому ПК один гравець): героєм керує пристрій, з якого було останнє значуще натискання
+## (_fresh_press) — клавіатура чи будь-який геймпад; він тримає слот 0, попередній перестає керувати одразу.
+## Локальна гра (false) прив'язує пристрої до слотів стрибком, як завжди. Вмикати через set_follow_last_device.
+## Клавіатура в цьому режимі — один пристрій: обидві половини зливаються (_merge_keyboards), гравець вільно
+## змішує WASD + Space зі стрілками + Enter.
+var follow_last_device := false
+## Онлайн: половина клавіатури, під чиїм id живе злита клавіатура (слот, підпис кнопки дії над героєм). Це половина,
+## з якої клавіатура перебрала керування; поки клавіатура активна, вона не міняється — підписи не мерехтять
+## при змішаній грі.
+var _kb_face := "kb1"
+## Онлайн: стан кожної половини клавіатури в попередньому кадрі (щоб знати, з якої половини взяли керування).
+var _kb_prev := {}
 var _devices := {}
 var _prev := {}
 ## Back кожного геймпада: коротке натискання — вийти зі слота, утримання — перезапуск кімнати.
@@ -161,6 +185,8 @@ static func connected_pads() -> Array[int]:
 func poll() -> void:
 	var before_slots := slots.duplicate()
 	var devices := _read_all()
+	if follow_last_device:
+		devices = _merge_keyboards(devices)
 	var restart := false
 	_frame += 1
 	if device_filter != "" and devices.has(device_filter) and slots[0] == "" and slots[1] == "":
@@ -168,6 +194,12 @@ func poll() -> void:
 	_update_shadows(devices)
 	# Спершу фіксуємо всі натискання стрибка цього кадру, щоб дублікат розпізнавався незалежно від порядку
 	var pressed_jump := {}
+	# Онлайн: пристрої, з яких цього кадру було значуще натискання (до того як цикл оновить _prev)
+	var fresh: Array[String] = []
+	if follow_last_device:
+		for id: String in _sorted_ids(devices):
+			if _fresh_press(devices[id], _prev.get(id, {})):
+				fresh.append(id)
 	for id: String in devices:
 		if devices[id].jump and not _prev.get(id, {}).get("jump", false):
 			pressed_jump[id] = true
@@ -183,7 +215,7 @@ func poll() -> void:
 		if _shadows.has(id):
 			_prev[id] = s
 			continue # тінь — той самий фізичний геймпад: не приєднується й не має власного Back
-		if slot == -1 and pressed_jump.has(id):
+		if slot == -1 and pressed_jump.has(id) and not follow_last_device:
 			var free := slots.find("")
 			if free != -1:
 				slots[free] = id
@@ -204,6 +236,8 @@ func poll() -> void:
 	for id: String in _back_buttons.keys():
 		if not devices.has(id) or _shadows.has(id):
 			_back_buttons.erase(id)
+	if follow_last_device:
+		_follow_fresh(fresh)
 	# Відключені пристрої забуваємо: перепідключений геймпад починає з чистого стану
 	for id: String in _prev.keys():
 		if not devices.has(id):
@@ -223,6 +257,103 @@ func poll() -> void:
 		slots_changed.emit()
 	if restart:
 		restart_requested.emit()
+
+
+## Онлайн: вмикає чи вимикає режим «керує останній пристрій». Уже приєднаний пристрій лишається активним (у слоті 0):
+## на цьому ПК один гравець, другий слот порожній.
+func set_follow_last_device(on: bool) -> void:
+	if follow_last_device == on:
+		return
+	follow_last_device = on
+	if not on:
+		return
+	var before := slots.duplicate()
+	slots = [slots[local_slot()] if local_slot() >= 0 else "", ""]
+	# Клавіатура стає одним пристроєм під id приєднаної половини (без неї — першої); попередній стан зливаємо так само,
+	# щоб клавіша, затиснута на іншій половині, не здалась новим натисканням
+	if KEYBOARDS.has(slots[0]):
+		_kb_face = slots[0]
+	_kb_prev = {}
+	for id: String in KEYBOARDS:
+		if _prev.has(id):
+			_kb_prev[id] = _prev[id]
+	if _kb_prev.size() > 1:
+		var merged := _merged_keyboard(_kb_prev)
+		for id: String in KEYBOARDS:
+			_prev.erase(id)
+		_prev[_kb_face] = merged
+	if slots != before:
+		slots_changed.emit()
+
+
+## Чи є на пристрої нове значуще натискання проти попереднього кадру: щойно натиснута кнопка (SWITCH_BUTTONS) або
+## вісь, що перейшла поріг SWITCH_AXIS. Утримання, відпускання й дрейф стіка під порогом — ні.
+static func _fresh_press(now: Dictionary, before: Dictionary) -> bool:
+	for key in SWITCH_BUTTONS:
+		if bool(now.get(key, false)) and not bool(before.get(key, false)):
+			return true
+	for key in SWITCH_AXES:
+		if absf(float(now.get(key, 0.0))) >= SWITCH_AXIS and absf(float(before.get(key, 0.0))) < SWITCH_AXIS:
+			return true
+	return false
+
+
+## Онлайн: обидві половини клавіатури → один пристрій під id _kb_face. Поки клавіатура не активна, _kb_face — половина
+## з новим натисканням (вона й дасть підпис кнопки дії); активна клавіатура id не міняє. З фільтром --device половина
+## одна — зливати нічого.
+func _merge_keyboards(devices: Dictionary) -> Dictionary:
+	var halves := {}
+	for id: String in KEYBOARDS:
+		if devices.has(id):
+			halves[id] = devices[id]
+	if halves.size() < 2:
+		_kb_prev = halves
+		return devices
+	if not KEYBOARDS.has(slots[0]):
+		for id: String in halves:
+			if id != _kb_face and _fresh_press(halves[id], _kb_prev.get(id, {})) \
+					and not _fresh_press(halves[_kb_face], _kb_prev.get(_kb_face, {})):
+				if _prev.has(_kb_face):
+					_prev[id] = _prev[_kb_face]
+				_kb_face = id
+				break
+	_kb_prev = halves
+	var out := devices.duplicate()
+	for id: String in halves:
+		out.erase(id)
+	out[_kb_face] = _merged_keyboard(halves)
+	return out
+
+
+## Стан злитої клавіатури: кнопки — АБО; осі — сума половин, обмежена до −1..1. Протилежні напрямки з різних половин
+## (A + стрілка вправо) гасять одне одного, як A + D на одній половині: герой стоїть, доки одну з клавіш не відпустять.
+static func _merged_keyboard(halves: Dictionary) -> Dictionary:
+	var out := {}
+	for id: String in halves:
+		var s: Dictionary = halves[id]
+		for key: String in s:
+			if s[key] is bool:
+				out[key] = bool(out.get(key, false)) or bool(s[key])
+			else:
+				out[key] = clampf(float(out.get(key, 0.0)) + float(s[key]), -1.0, 1.0)
+	return out
+
+
+## Онлайн: активним стає пристрій зі значущим натисканням цього кадру (fresh — у сталому порядку _sorted_ids).
+## Якщо натиснули й на активному — він лишається; з кількох інших бере останній у порядку, тобто геймпад перед
+## клавіатурою. Тіні (дублікати геймпада) не рахуються. Стрибок у кадрі перемикання не глушиться: натиснув — стрибнув.
+func _follow_fresh(fresh: Array[String]) -> void:
+	var pick := ""
+	for id in fresh:
+		if _shadows.has(id):
+			continue
+		if id == slots[0]:
+			return
+		pick = id
+	if pick == "":
+		return
+	slots[0] = pick
+	slots[1] = ""
 
 
 ## Заповнення індикатора перезапуску 0..1: найдовше утримання серед Back гравців і клавіші R.
@@ -426,9 +557,14 @@ func _keyboard_allowed() -> bool:
 
 
 ## Геймпад, чиї підписи кнопок показувати в підказках меню: з фільтром --device — лише він (клавіатурний фільтр —
-## жоден, підписи типові), без фільтра — перший підключений. −1 — немає.
+## жоден, підписи типові), без фільтра — перший підключений; онлайн (follow_last_device) — активний пристрій гравця
+## (поки нічого не натиснуто — як без нього). −1 — немає.
 func hint_pad() -> int:
 	var pads := connected_pads()
+	# Онлайн: підказки — активного пристрою (клавіатура — клавіші, навіть коли геймпад підключено)
+	if follow_last_device and slots[0] != "":
+		var active := _pad_number(slots[0]) if slots[0].begins_with("pad") else -1
+		return active if pads.has(active) else -1
 	if device_filter == "":
 		return pads[0] if not pads.is_empty() else -1
 	if device_filter.begins_with("pad") and pads.has(device_filter.substr(3).to_int()):
@@ -442,6 +578,9 @@ func slot_name(slot: int) -> String:
 	if id == "":
 		return ""
 	if KEYBOARDS.has(id):
+		# Онлайн клавіатура — один пристрій із двох половин (з фільтром --device половина одна — її назва)
+		if follow_last_device and device_filter == "":
+			return tr(KEYBOARD_WHOLE_NAME)
 		return tr(KEYBOARDS[id].name)
 	return tr(FAMILY_NAMES[pad_family(int(id.substr(3)))])
 
@@ -569,6 +708,8 @@ func _read_all() -> Dictionary:
 			"aim_digital": dpad,
 			"dash": Input.is_joy_button_pressed(d, PAD_BUTTONS.dash), # RB / R1 / R
 			"leave": Input.is_joy_button_pressed(d, PAD_BUTTONS.leave),
+			# Start у Sim не йде (меню читає його окремо): тут лише як ознака, що геймпад узяли в руки (SWITCH_BUTTONS)
+			"pause": Input.is_joy_button_pressed(d, PAD_MENU_BUTTONS.toggle),
 		}
 	return out
 

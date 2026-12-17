@@ -210,7 +210,7 @@ func _ready() -> void:
 
 	input = InputManager.new()
 	input.device_filter = net_cli.device
-	input.slots_changed.connect(_update_hud)
+	input.slots_changed.connect(_on_slots_changed)
 	input.restart_requested.connect(_request_restart)
 	add_child(input)
 	frames = _local_frames()
@@ -254,6 +254,15 @@ func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 	_update_finale_texts()
 	if controls.is_open():
 		controls_view.show_controls(controls.model(input)) # значки — геймпада, який щойно з'явився чи зник
+
+
+## Пристрій у слоті змінився. Онлайн героєм керує останній натиснутий пристрій, тож разом із HUD оновлюємо й
+## кнопки-підказки, що беруть значки активного пристрою (екран ролей, фінал).
+func _on_slots_changed() -> void:
+	_update_hud()
+	if input.follow_last_device:
+		_update_role_texts()
+		_update_finale_texts()
 
 
 func _local_frames() -> LocalFrameSource:
@@ -311,6 +320,8 @@ func start_session(transport: NetTransport, host: bool) -> void:
 	frames = FrameSource.new()
 	_desynced = false
 	_desync_dump_path = ""
+	# На цьому ПК тепер один гравець: героєм керує останній натиснутий пристрій (клавіатура чи будь-який геймпад)
+	input.set_follow_last_device(true)
 	_role_prev = input.menu_buttons()
 	_update_window_title()
 	session.start(Time.get_ticks_usec())
@@ -441,6 +452,7 @@ func _on_net_ended(reason: int) -> void:
 		seconds = NET_DESYNC_MESSAGE_TIME
 		_desync_dump_path = ""
 	session = null
+	input.set_follow_last_device(false) # далі локальна гра: пристрої знову приєднуються до слотів стрибком
 	if steam != null:
 		steam.finish(reason)
 	_desynced = false

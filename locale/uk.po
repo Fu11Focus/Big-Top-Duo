@@ -32,6 +32,9 @@ msgstr "Розробник: F1 — мережевий HUD (онлайн) · F2 �
 msgid "hud.language_changed"
 msgstr "Мова: {language}"
 
+msgid "device.keyboard"
+msgstr "Клавіатура"
+
 msgid "device.keyboard.wasd"
 msgstr "Клавіатура (WASD)"
 

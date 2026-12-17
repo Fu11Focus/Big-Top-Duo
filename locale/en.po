@@ -32,6 +32,9 @@ msgstr "Developer: F1 — network HUD (online) · F2 — language · F3 — next
 msgid "hud.language_changed"
 msgstr "Language: {language}"
 
+msgid "device.keyboard"
+msgstr "Keyboard"
+
 msgid "device.keyboard.wasd"
 msgstr "Keyboard (WASD)"
 
