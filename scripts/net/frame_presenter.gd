@@ -37,6 +37,12 @@ extends RefCounted
 ## після відкату не зсуваються: команди лише з підтверджених кадрів, а перехід після номера — через
 ## GameFlow.NEXT_ROOM_FRAMES ≫ MAX_PREDICTION кадрів після вже підтвердженого room_complete.
 ##
+## Фінал гри (plan.finished): новий запис із result.finished (GameFlow: відлік після останньої кімнати скінчився)
+## дає finished = true, лише якщо «номер виконано» цієї кімнати вже показано з підтвердженого кадру (room_complete —
+## важлива подія). Передбачений і потім відкочений room_complete до показу не доходить, тож і фіналу не дає; сам
+## перехід настає через NEXT_ROOM_FRAMES ≫ MAX_PREDICTION кадрів після вже підтвердженого room_complete й від
+## передбаченого вводу не залежить. Фінал показується в тому ж тіку, що й зміна кімнати: першої кімнати гравець не бачить.
+##
 ## Порядок показу — за кадром, у кадрі — як у sim.events. Пам'ять обмежена вікнами кадрів, Dictionary не обходиться
 ## там, де порядок важливий (черга показується за відсортованими кадрами).
 
@@ -83,6 +89,8 @@ var _seen := {}
 var _seen_lo := 0
 ## Важливі події непідтверджених кадрів: кадр → [подія].
 var _pending := {}
+## «Номер виконано» показаної кімнати вже показано з підтвердженого кадру (до зміни кімнати).
+var _complete_shown := false
 
 
 ## Гра показала кімнату flow (main.gd _on_room_started).
@@ -98,15 +106,17 @@ func reset_effects() -> void:
 	_seen.clear()
 	_seen_lo = 0
 	_pending.clear()
+	_complete_shown = false
 
 
-## План тіку (див. опис класу): {"room": Room, "restarted": bool, "frames": [{frame, new, applied, stepped, events,
-## late}]}.
+## План тіку (див. опис класу): {"room": Room, "restarted": bool, "finished": bool, "frames": [{frame, new, applied,
+## stepped, events, late}]}.
 ## confirmed — останній підтверджений кадр сесії після тіку (FrameSource.confirmed_frame(); −1 — немає).
 ## Оновлює shown_sim і shown_room на flow.sim / flow.room_index.
 func present(flow: GameFlow, records: Array[Dictionary], confirmed: int = -1) -> Dictionary:
 	var room := Room.NONE
 	var restarted := false
+	var finished := false
 	for r in records:
 		var f: int = r.frame
 		if f < 0:
@@ -118,12 +128,17 @@ func present(flow: GameFlow, records: Array[Dictionary], confirmed: int = -1) ->
 		if not r.replay and r.result.room_started:
 			room = Room.ROOM
 			restarted = r.result.restarted
+			# Фінал — лише після підтвердженого «номер виконано» кімнати, яку зараз показано (до скидання нижче)
+			if bool(r.result.get("finished", false)) and _complete_shown:
+				finished = true
 	if room == Room.NONE and flow.sim != shown_sim:
 		# Повтор змінив кімнату без запису, що її почав: знімок відкату вже в кімнаті flow, і кадри до нього — теж у
 		# ній, а черга кадрів передбаченої кімнати (вони не раніші за відкат) замінюється повторами — межу не рухаємо
 		room = Room.REBIND if flow.room_index == shown_room else Room.ROOM
 	if room != Room.NONE:
 		show_room(flow)
+	if room == Room.ROOM:
+		_complete_shown = false
 	var entries: Array[Dictionary] = []
 	for r in records:
 		var entry := _entry(r)
@@ -132,7 +147,11 @@ func present(flow: GameFlow, records: Array[Dictionary], confirmed: int = -1) ->
 	var frames := _release(confirmed)
 	frames.append_array(entries)
 	_prune()
-	return {"room": room, "restarted": restarted, "frames": frames}
+	for fr in frames:
+		for e: Dictionary in fr.events:
+			if String(e.type) == "room_complete":
+				_complete_shown = true
+	return {"room": room, "restarted": restarted, "finished": finished, "frames": frames}
 
 
 ## Скільки кадрів чекають підтвердження з важливими подіями (для тестів).

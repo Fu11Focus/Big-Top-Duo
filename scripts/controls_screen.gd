@@ -25,10 +25,11 @@ const HERO_KEYS := {
 	Sim.LIGHT: "menu.controls.hero.light",
 }
 ## Дії гравця в порядку показу: id (він же ключ прив'язки в InputManager, крім move / restart / pause), ключ
-## перекладу назви (keyboard_key — інша назва для клавіатури, де дія працює інакше), герой (HERO_BOTH — обидва).
+## перекладу назви, герой (HERO_BOTH — обидва), pad_only — дія є лише на геймпаді.
 ## «leave»: коротке Back на геймпаді звільняє героя цього геймпада (випадкове натискання «губить» героя — тому
-## рядок є на екрані); на клавіатурі такої дії немає, натомість Esc звільняє обох героїв (InputManager.poll). Хто що вміє — з Sim: удар пузом лише важкий, батіг (здібність)
-## і ривок у повітрі лише легкий; дія в зоні — обидва.
+## рядок є на екрані); на клавіатурі такої дії немає — рядка теж немає (pad_only). Пауза на клавіатурі — Esc і P
+## (InputManager.PAUSE_KEYS). Хто що вміє — з Sim: удар пузом лише важкий, батіг (здібність) і ривок у повітрі лише
+## легкий; дія в зоні — обидва.
 const ACTIONS: Array[Dictionary] = [
 	{"id": "move", "key": "menu.controls.move", "hero": HERO_BOTH},
 	{"id": "jump", "key": "menu.controls.jump", "hero": HERO_BOTH},
@@ -37,7 +38,7 @@ const ACTIONS: Array[Dictionary] = [
 	{"id": "ability", "key": "menu.controls.ability", "hero": Sim.LIGHT},
 	{"id": "dash", "key": "menu.controls.dash", "hero": Sim.LIGHT},
 	{"id": "restart", "key": "menu.controls.restart", "hero": HERO_BOTH},
-	{"id": "leave", "key": "menu.controls.leave", "keyboard_key": "menu.controls.leave_all", "hero": HERO_BOTH},
+	{"id": "leave", "key": "menu.controls.leave", "hero": HERO_BOTH, "pad_only": true},
 	{"id": "pause", "key": "menu.controls.pause", "hero": HERO_BOTH},
 ]
 
@@ -98,7 +99,7 @@ static func device_layout(input: InputManager, device_id: String) -> Dictionary:
 	var pad := input.hint_pad()
 	if device_id == InputManager.MENU_KEYBOARD:
 		pad = -1
-	elif device_id.begins_with("pad") and Input.get_connected_joypads().has(device_id.substr(3).to_int()):
+	elif device_id.begins_with("pad") and InputManager.connected_pads().has(device_id.substr(3).to_int()):
 		pad = device_id.substr(3).to_int()
 	if pad < 0:
 		return {"layout": Layout.KEYBOARD, "family": InputManager.PadFamily.GENERIC}
@@ -118,6 +119,8 @@ static func build(layout: Layout, family: int) -> Dictionary:
 			headers.append(InputManager.KEYBOARDS[id].name)
 	var rows: Array[Dictionary] = []
 	for a in ACTIONS:
+		if layout == Layout.KEYBOARD and bool(a.get("pad_only", false)):
+			continue
 		var id: String = a.id
 		var columns: Array = []
 		var shared := false
@@ -130,8 +133,7 @@ static func build(layout: Layout, family: int) -> Dictionary:
 			for kb: String in keyboards:
 				var map: Dictionary = InputManager.KEYBOARDS[kb]
 				columns.append(_key_glyphs(map.left + map.right if id == "move" else map[id]))
-		var key: String = a.get("keyboard_key", a.key) if layout == Layout.KEYBOARD else a.key
-		rows.append({"id": id, "key": key, "hero": a.hero, "hero_key": HERO_KEYS.get(a.hero, ""), "shared": shared,
+		rows.append({"id": id, "key": a.key, "hero": a.hero, "hero_key": HERO_KEYS.get(a.hero, ""), "shared": shared,
 				"columns": columns})
 	var back: Dictionary = ButtonPrompt.family_glyph(family, InputManager.PAD_MENU_BUTTONS.back) \
 			if layout == Layout.PAD else ButtonPrompt.key_code_glyph(InputManager.MENU_KEYS.back[0])
@@ -152,16 +154,13 @@ static func _pad_glyphs(id: String, family: int) -> Array[Dictionary]:
 	return [ButtonPrompt.family_glyph(family, InputManager.PAD_BUTTONS[id])]
 
 
-## Клавіші, спільні для обох половин клавіатури (одна комірка на обидва стовпці): перезапуск, звільнення героїв,
-## пауза. Порожньо — дія має свою клавішу в кожній половині.
+## Клавіші, спільні для обох половин клавіатури (одна комірка на обидва стовпці): перезапуск і пауза (Esc і P). Порожньо — дія має свою клавішу в кожній половині.
 static func _shared_keys(id: String) -> Array:
 	match id:
 		"restart":
 			return [InputManager.RESTART_KEY]
-		"leave":
-			return [InputManager.RESET_SLOTS_KEY]
 		"pause":
-			return InputManager.MENU_KEYS.toggle
+			return InputManager.PAUSE_KEYS
 	return []
 
 

@@ -37,6 +37,7 @@ var _room := 0
 
 func _initialize() -> void:
 	Engine.max_fps = 60 # headless без обмеження проскакує кадри швидше за тіки фізики
+	InputManager.pads_override = [] # підказки й меню не залежать від геймпадів, підключених до ПК, де йде прогін
 	settings = root.get_node("Settings")
 	app = (load("res://scenes/app.tscn") as PackedScene).instantiate()
 	app.cli = NetCli.parse(PackedStringArray())

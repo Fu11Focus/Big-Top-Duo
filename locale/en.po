@@ -26,7 +26,7 @@ msgid "hud.slot.waiting"
 msgstr "{role} — press {buttons}"
 
 msgid "hud.help"
-msgstr "Developer: F1 — network HUD (online) · F2 — language · F3 — next room · Esc — reset player slots"
+msgstr "Developer: F1 — network HUD (online) · F2 — language · F3 — next room"
 
 #. Short toast after switching language, {language} — language name
 msgid "hud.language_changed"
@@ -640,10 +640,18 @@ msgstr "Controls"
 msgid "menu.controls.leave"
 msgstr "Release hero (tap)"
 
-#. Controls screen, keyboard: Esc releases both heroes from all devices
-msgid "menu.controls.leave_all"
-msgstr "Release both heroes"
-
 #. Permanent hint in the corner of the screen during play, next to the pause button glyph
 msgid "hud.pause_hint"
 msgstr "Pause & controls"
+
+#. Finale screen after the last room: thank-you title
+msgid "menu.finale.title"
+msgstr "Thanks for playing!"
+
+#. Finale screen: short line under the title; this is an early playtest, no promises about future content
+msgid "menu.finale.text"
+msgstr "The show is over and the arena lights are going down. This is an early playtest — thank you for seeing it through with us."
+
+#. Finale screen: the only item, returns to the main menu
+msgid "menu.finale.to_menu"
+msgstr "Main menu"

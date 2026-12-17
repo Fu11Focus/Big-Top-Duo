@@ -18,6 +18,7 @@ var _steam_world := {}
 
 func _initialize() -> void:
 	Engine.max_fps = 60 # headless без обмеження проскакує кадри швидше за тіки фізики
+	InputManager.pads_override = [] # підказки й меню не залежать від геймпадів, підключених до ПК, де йде прогін
 	_run.call_deferred()
 
 

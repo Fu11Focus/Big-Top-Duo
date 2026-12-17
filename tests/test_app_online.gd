@@ -63,6 +63,7 @@ var _saw_online := false
 
 func _initialize() -> void:
 	Engine.max_fps = 60 # headless без обмеження проскакує кадри швидше за тіки фізики
+	InputManager.pads_override = [] # підказки й меню не залежать від геймпадів, підключених до ПК, де йде прогін
 	friend_fake = FakeSteam.new(world, FRIEND_ID, "FriendNick")
 	friend_fake.friend_ids = [MY_ID]
 	friend_service.start(SteamService.TEST_APP_ID, friend_fake)

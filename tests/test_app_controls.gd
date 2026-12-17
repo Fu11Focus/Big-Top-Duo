@@ -3,7 +3,8 @@ extends SceneTree
 ## у режимі гравця (DevMode): головне меню з п'ятьма пунктами → «Керування» → назад (Esc, Backspace, клік по
 ## підказці) з курсором на «Керування»; гра → постійна підказка «Пауза й керування» → пауза (підказка схована, сім
 ## пунктів) → «Керування» поверх паузи (гра стоїть, команд немає) → назад (Esc, Backspace) → Start закриває все.
-## Esc як «Назад» слотів героїв не скидає. GameScreen названо лише динамічно: скрипт тесту компілюється раніше за
+## Esc у грі — пауза (як P), у відкритій паузі — «Назад»; слотів героїв Esc не скидає. Геймпади — підставний
+## порожній перелік (InputManager.pads_override): підказки не залежать від того, що підключено до ПК. GameScreen названо лише динамічно: скрипт тесту компілюється раніше за
 ## автозавантаження Settings. Steam підставний і «не запущений».
 ## Запуск: tools/test.sh
 
@@ -36,6 +37,7 @@ func _initialize() -> void:
 	Engine.max_fps = 60 # headless без обмеження проскакує кадри швидше за тіки фізики
 	settings = root.get_node("Settings")
 	DevMode.set_override(DevMode.Override.PLAYER)
+	InputManager.pads_override = []
 	app = (load("res://scenes/app.tscn") as PackedScene).instantiate()
 	app.cli = NetCli.parse(PackedStringArray())
 	var fake := FakeSteam.new(_steam_world, 76561198000001234, "Tester")
@@ -63,6 +65,7 @@ func _finish() -> bool:
 	print("  frames used: %d of 600 (test.sh hang guard)" % Engine.get_process_frames())
 	app.free()
 	DevMode.set_override(DevMode.Override.NONE)
+	InputManager.pads_override = null
 	settings.set_language(_locale)
 	FakeSteam.dispose_world(_steam_world)
 	print("OK: усі тести пройшли" if failures == 0 else "ПРОВАЛЕНО: %d" % failures)
@@ -126,14 +129,18 @@ func _script() -> void:
 		var v: ControlsView = app.controls_view
 		_check(app.controls.device == InputManager.MENU_KEYBOARD and v.header_texts().size() == 2,
 				"відкрито з клавіатури — показано клавіші обох половин клавіатури")
-		_check(v.title_text() == "Керування" and v.row_count() == ControlsScreen.ACTIONS.size() and v.row_count() == 9,
-				"заголовок і дев'ять рядків дій")
+		_check(v.title_text() == "Керування" and v.row_count() == 8,
+				"заголовок і вісім рядків дій (виходу зі слота на клавіатурі немає)")
+		var pause := -1
 		var leave := -1
 		for i in v.row_count():
-			if v.row_text(i) == app.tr("menu.controls.leave_all"):
+			if v.row_text(i) == app.tr("menu.controls.pause"):
+				pause = i
+			if v.row_text(i) == app.tr("menu.controls.leave"):
 				leave = i
-		_check(leave >= 0 and v.row_glyphs(leave).size() == 1 and v.row_glyphs(leave)[0].glyph_text() == "Esc",
-				"є рядок про звільнення героїв: на клавіатурі — Esc"))
+		_check(pause >= 0 and v.row_glyphs(pause).size() == 2 and v.row_glyphs(pause)[0].glyph_text() == "Esc"
+				and v.row_glyphs(pause)[1].glyph_text() == "P" and leave < 0,
+				"рядок «Пауза» показує обидві клавіші, Esc і P; рядка про звільнення героїв немає"))
 	_tap(KEY_ENTER)
 	_step(func() -> void:
 		_check(app.flow.screen == AppFlow.Screen.CONTROLS and app.controls.is_open(), "Enter на екрані керування нічого не робить"))
@@ -163,14 +170,33 @@ func _script() -> void:
 		_check(g.controls_view != null and not g.controls_view.visible and not g.controls.is_open(), "у грі свій екран керування, поки схований")
 		var hints: Array = g.pause_hint.find_children("*", "ButtonPrompt", true, false)
 		_check(g.pause_hint.visible and g.pause_hint.is_visible_in_tree() and hints.size() == 1
-				and (hints[0] as ButtonPrompt).glyph_text() == "P" and root.get_visible_rect().encloses(g.pause_hint.get_global_rect()),
-				"гравець бачить підказку паузи: клавіша P (геймпада немає), у межах екрана")
+				and (hints[0] as ButtonPrompt).glyph_text() == "Esc" and root.get_visible_rect().encloses(g.pause_hint.get_global_rect()),
+				"гравець бачить підказку паузи: клавіша Esc (геймпада немає), у межах екрана")
 		_check(not g.help_label.visible and not g.seed_label.visible, "службового рядка розробника гравець не бачить")
 		_check(not g.pause_hint.get_global_rect().intersects(g.slot_labels[0].get_global_rect())
 				and not g.pause_hint.get_global_rect().intersects(g.slot_labels[1].get_global_rect())
 				and not g.pause_hint.get_global_rect().intersects(g.toast_label.get_global_rect()),
 				"підказка не перекриває підписи слотів і тости")
-		g.input.slots[0] = "kb1") # гравець приєднався: Esc як «Назад» у меню не має його скинути
+		g.input.slots[0] = "kb1") # гравець приєднався: Esc його зі слота не скидає
+	# Esc у грі — пауза; у паузі — «Назад» (зі списку кімнат на сторінку паузи, зі сторінки паузи — у гру)
+	_tap(KEY_ESCAPE)
+	_step(func() -> void:
+		var g: Node = app.game
+		_check(g.menu.is_open() and g.menu.page == RoomMenu.Page.PAUSE and g.flow.paused
+				and g.menu.opened_by == InputManager.MENU_KEYBOARD and g.input.slots[0] == "kb1",
+				"Esc у грі відкриває паузу (як P), героя зі слота не скидає"))
+	_tap(KEY_DOWN, RoomMenu.PauseItem.ROOMS)
+	_tap(KEY_ENTER)
+	_tap(KEY_ESCAPE)
+	_step(func() -> void:
+		var g: Node = app.game
+		_check(g.menu.page == RoomMenu.Page.PAUSE and g.menu.pause_cursor == RoomMenu.PauseItem.ROOMS and g.flow.paused,
+				"Esc у списку кімнат — назад на сторінку паузи"))
+	_tap(KEY_ESCAPE)
+	_step(func() -> void:
+		var g: Node = app.game
+		_check(not g.menu.is_open() and not g.flow.paused and g.input.slots[0] == "kb1" and app.flow.screen == AppFlow.Screen.GAME,
+				"Esc на сторінці паузи — продовжити гру; герой досі у слоті"))
 	_tap(KEY_P)
 	_step(func() -> void:
 		var g: Node = app.game
@@ -183,7 +209,7 @@ func _script() -> void:
 	_step(func() -> void:
 		var g: Node = app.game
 		_check(g.menu.page == RoomMenu.Page.CONTROLS and g.controls.is_open() and g.controls_view.visible and not g.menu_view.visible
-				and g.controls_view.row_count() == 9, "Enter на «Керування»: екран керування замість вікна паузи")
+				and g.controls_view.row_count() == 8, "Enter на «Керування»: екран керування замість вікна паузи")
 		_check(g.flow.paused and g.menu.blocks_game() and g.flow.sim.tick == _sim_tick and g.frames.pending_count() == 0
 				and app.flow.screen == AppFlow.Screen.GAME, "гра лишається на паузі, команд сесії немає")
 		_check(g.controls_view.get_index() > g.menu_view.get_index(), "екран керування стоїть у дереві після меню паузи (миша — йому)"))

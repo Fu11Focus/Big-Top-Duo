@@ -95,13 +95,16 @@ const RESTART_KEY := KEY_R
 ## Вібрація геймпада на вибір пункту меню («відрив корінця» квитка): сила 0..1 і тривалість, с — короткий «клац».
 const MENU_RUMBLE_STRENGTH := 0.3
 const MENU_RUMBLE_TIME := 0.1
+## Клавіші паузи в грі (фізичні), у порядку показу на екрані керування; перша — у підказці «Пауза й керування».
+## P — ще й кнопка меню «toggle» (MENU_KEYS: закриває паузу звідусіль, у головному меню вибирає пункт). Esc у грі
+## відкриває паузу, а у відкритій паузі й у меню означає «Назад» (GameScreen і app.gd ловлять її подією клавіші),
+## тому в MENU_KEYS її немає.
+const PAUSE_KEYS: Array[Key] = [KEY_ESCAPE, KEY_P]
 ## Назви клавіш клавіатури для кнопок-підказок меню (вибрати, назад).
-## Клавіша, що звільняє обидва слоти героїв (усі пристрої виходять; приєднатись знову — стрибком).
-const RESET_SLOTS_KEY := KEY_ESCAPE
 const MENU_CONFIRM_KEY_LABEL := "Enter"
 const MENU_BACK_KEY_LABEL := "Backspace"
 ## Меню паузи з клавіатури (фізичні клавіші): відкрити/закрити, вгору, вниз, вибрати, назад.
-## Esc не беремо — він скидає слоти гравців; P і Backspace не зайняті жодною половиною клавіатури.
+## Esc тут немає (див. PAUSE_KEYS); P і Backspace не зайняті жодною половиною клавіатури.
 const MENU_KEYS := {
 	"toggle": [KEY_P],
 	"up": [KEY_UP, KEY_W],
@@ -122,13 +125,16 @@ const KEYBOARDS := {
 	"kb2": {"name": "device.keyboard.arrows", "left": [KEY_LEFT], "right": [KEY_RIGHT], "jump": [KEY_UP, KEY_ENTER], "bump": [KEY_DOWN], "action": [KEY_SLASH], "ability": [KEY_PERIOD], "dash": [KEY_SEMICOLON], "jump_label": "Enter", "action_label": "/"},
 }
 
+## Підставний перелік підключених геймпадів для тестів і знімання кадрів (номери пристроїв; null — справжній із
+## рушія): підказки, екран керування й меню тоді не залежать від того, що підключено до ПК, де йде прогін.
+static var pads_override: Variant = null
+
 var slots: Array[String] = ["", ""]
 ## Фільтр пристроїв (CLI --device, онлайн на одному ПК): "" — усі; інакше лише цей пристрій (kb1, kb2, padN) керує
 ## героєм і меню. Відфільтрований пристрій сам займає слот 0, щойно з'являється (без натискання стрибка).
 var device_filter := ""
 var _devices := {}
 var _prev := {}
-var _prev_escape := false
 ## Back кожного геймпада: коротке натискання — вийти зі слота, утримання — перезапуск кімнати.
 var _back_buttons := {}
 ## R на клавіатурі: утримання — перезапуск кімнати (спільна для обох половин клавіатури).
@@ -140,6 +146,15 @@ var _shadow_desync := {}
 ## Номер кадру опитування, на якому кожен пристрій востаннє натиснув стрибок (для пошуку дублікатів).
 var _jump_pressed_at := {}
 var _frame := 0
+
+
+## Підключені геймпади (номери пристроїв): єдине місце, де їх питають у рушія (або підставний перелік тесту).
+static func connected_pads() -> Array[int]:
+	if pads_override != null:
+		var fake: Array[int] = []
+		fake.assign(pads_override as Array)
+		return fake
+	return Input.get_connected_joypads()
 
 
 ## Викликати раз на крок симуляції перед читанням вводу.
@@ -202,11 +217,6 @@ func poll() -> void:
 	for i in slots.size():
 		if slots[i] != "" and not devices.has(slots[i]):
 			slots[i] = ""
-
-	var esc := Input.is_physical_key_pressed(RESET_SLOTS_KEY)
-	if esc and not _prev_escape:
-		slots.fill("")
-	_prev_escape = esc
 
 	_devices = devices
 	if slots != before_slots:
@@ -327,7 +337,7 @@ func menu_devices() -> Dictionary:
 		for b: String in MENU_KEYS:
 			kb[b] = _held(MENU_KEYS[b])
 		out[MENU_KEYBOARD] = kb
-	for d in Input.get_connected_joypads():
+	for d in connected_pads():
 		if not _device_allowed("pad%d" % d):
 			continue
 		var x := Input.get_joy_axis(d, JOY_AXIS_LEFT_X)
@@ -380,7 +390,7 @@ func local_input() -> Dictionary:
 ## Комбінація геймпада, що перемикає налагоджувальний HUD онлайну: обидва стіки натиснуті (L3 + R3) на будь-якому
 ## дозволеному геймпаді. Натискання стіків у грі більше ніде не використовується, тож випадково не спрацює.
 func debug_combo_held() -> bool:
-	for d in Input.get_connected_joypads():
+	for d in connected_pads():
 		if _device_allowed("pad%d" % d) and Input.is_joy_button_pressed(d, JOY_BUTTON_LEFT_STICK) \
 				and Input.is_joy_button_pressed(d, JOY_BUTTON_RIGHT_STICK):
 			return true
@@ -406,7 +416,11 @@ func _device_allowed(id: String) -> bool:
 	return device_filter == "" or device_filter == id
 
 
-## Чи читаємо клавіатуру взагалі (для спільних клавіш: меню, R): без фільтра або з фільтром kb1/kb2.
+## Чи читаємо клавіатуру взагалі (для спільних клавіш: меню, R, Esc): без фільтра або з фільтром kb1/kb2.
+func keyboard_allowed() -> bool:
+	return _keyboard_allowed()
+
+
 func _keyboard_allowed() -> bool:
 	return device_filter == "" or KEYBOARDS.has(device_filter)
 
@@ -414,7 +428,7 @@ func _keyboard_allowed() -> bool:
 ## Геймпад, чиї підписи кнопок показувати в підказках меню: з фільтром --device — лише він (клавіатурний фільтр —
 ## жоден, підписи типові), без фільтра — перший підключений. −1 — немає.
 func hint_pad() -> int:
-	var pads := Input.get_connected_joypads()
+	var pads := connected_pads()
 	if device_filter == "":
 		return pads[0] if not pads.is_empty() else -1
 	if device_filter.begins_with("pad") and pads.has(device_filter.substr(3).to_int()):
@@ -454,7 +468,7 @@ static func online_action_labels(local_role: int, local_label: String) -> Array[
 ## Підказка, як приєднатися: кнопки підключених, але ще не зайнятих геймпадів + клавіатура.
 func join_hint() -> String:
 	var parts: Array[String] = []
-	for d in Input.get_connected_joypads():
+	for d in connected_pads():
 		if slots.has("pad%d" % d) or _shadows.has("pad%d" % d) or not _device_allowed("pad%d" % d):
 			continue
 		var label := pad_button_label(d, PAD_BUTTONS.jump)
@@ -484,6 +498,8 @@ static func key_label(key: Key) -> String:
 
 ## Визначає тип геймпада за USB vendor id, а якщо його немає — за назвою.
 func pad_family(device: int) -> PadFamily:
+	if pads_override != null:
+		return PadFamily.GENERIC # підставний геймпад тесту: рушій про нього нічого не знає
 	var info := Input.get_joy_info(device)
 	var vendor := int(str(info.get("vendor_id", "0")))
 	match vendor:
@@ -525,7 +541,7 @@ func _read_all() -> Dictionary:
 		out[id] = {"move_x": move, "move_y": move_y, "jump": _held(map.jump), "bump": _held(map.bump),
 				"action": _held(map.action), "ability": _held(map.ability), "aim_digital": true, "dash": _held(map.dash), "leave": false}
 
-	for d in Input.get_connected_joypads():
+	for d in connected_pads():
 		if not _device_allowed("pad%d" % d):
 			continue
 		var move := _axis(d, JOY_AXIS_LEFT_X)

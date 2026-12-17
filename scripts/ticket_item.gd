@@ -221,7 +221,8 @@ func _perf_x() -> float:
 	return UiTokens.SPACE_3 + UiTokens.TICKET_STUB_WIDTH + UiTokens.SPACE_2
 
 
-## Ширина тексту пояснення, px: не більша за TICKET_REASON_MAX_SHARE ширини квитка (довше переноситься). Якщо через
+## Ширина тексту пояснення, px: якщо воно цілим уміщається в один рядок поруч із назвою — його ширина; інакше не
+## більша за TICKET_REASON_MAX_SHARE ширини квитка (довше переноситься). Якщо через
 ## пояснення назва пункту перестала б уміщатись в один рядок, пояснення звужується (і переноситься саме), щоб назва
 ## лишилась цілою, а квиток — тієї ж висоти, що сусідні; вужчим за своє найдовше слово воно не стає.
 func _reason_text_width() -> float:
@@ -232,6 +233,10 @@ func _reason_text_width() -> float:
 	var limit := minf(one_line, _width * UiTokens.TICKET_REASON_MAX_SHARE)
 	var title := _title_font().get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_size).x
 	var room := _width - _label_left() - UiTokens.SPACE_4 - UiTokens.SPACE_3 - ceilf(title)
+	# Коротке пояснення з кількох слів («запустіть Steam») трохи ширше за частку квитка, але поруч із назвою в
+	# один рядок уміщається цілком: тоді не переносимо. Частка обмежує лише те, що цілим не влазить
+	if one_line <= floorf(room):
+		return ceilf(one_line)
 	if room < limit:
 		var word := 0.0
 		for part in _reason.split(" ", false):

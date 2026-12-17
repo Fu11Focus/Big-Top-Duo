@@ -56,7 +56,10 @@ func sandbox_index() -> int:
 ## {"stepped": bool — Sim ступив (події в sim.events), "room_started": bool — кімната почалась заново (новий sim),
 ##  "restarted": bool — остання зміна кімнати була перезапуском, "pause_changed": bool,
 ##  "applied": [{slot, cmd, arg, changed}] — застосовані команди гравців у порядку застосування (changed — команда
-##  щось змінила: повторна PAUSE чи чужий номер кімнати — ні); з цього main.gd показує тости про дії напарника}.
+##  щось змінила: повторна PAUSE чи чужий номер кімнати — ні); з цього main.gd показує тости про дії напарника,
+##  "finished": bool — відлік після виконаного номера ОСТАННЬОЇ кімнати послідовності дійшов до кінця (гру пройдено:
+##  екран гри показує фінал; сам GameFlow, як і раніше, переходить у першу кімнату). Лише опис кадру для малювання:
+##  у стан, хеш і знімок не входить}.
 func step_frame(frame: Dictionary) -> Dictionary:
 	var result := _new_result()
 	if not paused and next_room_in == 0:
@@ -98,7 +101,8 @@ static func ordered_commands(commands: Array) -> Array[Dictionary]:
 
 
 func _new_result() -> Dictionary:
-	return {"stepped": false, "room_started": false, "restarted": false, "pause_changed": false, "applied": []}
+	return {"stepped": false, "room_started": false, "restarted": false, "pause_changed": false, "applied": [],
+			"finished": false}
 
 
 ## slot −1 — команда самого GameFlow (перехід після виконаного номера), у "applied" не потрапляє.
@@ -129,7 +133,10 @@ func _apply(cmd: int, arg: int, result: Dictionary, slot: int = -1) -> void:
 				result.room_started = true
 				result.restarted = false
 		NetProtocol.Cmd.NEXT_ROOM:
-			# Після останньої кімнати — знову перша; з пісочниці теж на першу
+			# Після останньої кімнати — знову перша; з пісочниці теж на першу. Останню кімнату послідовності пройдено
+			# по-справжньому (не вибір кімнати й не пісочниця) — позначаємо кадр для фінального екрана
+			if room_count > 0 and room_index == room_count - 1:
+				result.finished = true
 			_start_room((room_index + 1) % room_count if room_index < room_count and room_count > 0 else 0)
 			result.room_started = true
 			result.restarted = false

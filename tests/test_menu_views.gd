@@ -28,6 +28,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	InputManager.pads_override = [] # підказки й меню не залежать від геймпадів, підключених до ПК, де йде прогін
 	await _test_pause_view()
 	await _test_main_view()
 	await _test_online_view()
@@ -345,6 +346,9 @@ func _test_main_view() -> void:
 			var online_ticket := view.ticket(1)
 			var title_width := online_ticket.get_theme_font(&"font", &"MenuItem").get_string_size(real[1].text,
 					HORIZONTAL_ALIGNMENT_LEFT, -1, UiTokens.SIZE_MENU_ITEM).x
+			var reason_font := online_ticket.get_theme_font(&"font", &"Caption")
+			_check(online_ticket._reason_size().y < reason_font.get_height(UiTokens.SIZE_CAPTION) * 1.5,
+					"%s, «%s»: причина недоступності — в один рядок (%d px)" % [lang, tr(reason_key), online_ticket._reason_size().y])
 			_check(is_equal_approx(online_ticket.size.y, view.ticket(0).size.y) and online_ticket.label_width() >= title_width,
 					"%s, «%s»: недоступний «Грати онлайн» — назва в один рядок, квиток звичайної висоти (%d проти %d px)" % [
 					lang, tr(reason_key), online_ticket.size.y, view.ticket(0).size.y])
@@ -723,16 +727,19 @@ func _test_prompts() -> void:
 	_check(key.glyph == ButtonPrompt.Glyph.KEY and key.text == "Enter" and key.label == "select",
 			"підказка для клавіатури — клавіша з назвою й підписом дії")
 	var pad := ButtonPrompt.pad_glyph(InputManager.PadFamily.XBOX, JOY_BUTTON_B, "B").merged({"label": "back"})
-	if Input.get_connected_joypads().is_empty():
-		_check(ButtonPrompt.for_action(input, JOY_BUTTON_A, "Enter", "select").glyph == ButtonPrompt.Glyph.KEY,
-				"без геймпада й без пристрою — клавіша")
-		_check(ButtonPrompt.for_action(input, JOY_BUTTON_B, "Backspace", "back", "pad7").glyph == ButtonPrompt.Glyph.KEY,
-				"геймпад, що відкрив паузу, уже відключено — типовий вибір, без помилок")
-	else:
-		var id := Input.get_connected_joypads()[0]
-		var own := ButtonPrompt.for_action(input, JOY_BUTTON_B, "Backspace", "back", "pad%d" % id)
-		_check(own.glyph != ButtonPrompt.Glyph.KEY and own.label == "back",
-				"підказка для геймпада, що відкрив паузу, — його кнопка, а не клавіша")
+	# Підставний перелік геймпадів: обидві гілки перевіряються завжди, хоч би що було підключено до ПК
+	InputManager.pads_override = []
+	_check(ButtonPrompt.for_action(input, JOY_BUTTON_A, "Enter", "select").glyph == ButtonPrompt.Glyph.KEY,
+			"без геймпада й без пристрою — клавіша")
+	_check(ButtonPrompt.for_action(input, JOY_BUTTON_B, "Backspace", "back", "pad7").glyph == ButtonPrompt.Glyph.KEY,
+			"геймпад, що відкрив паузу, уже відключено — типовий вибір, без помилок")
+	InputManager.pads_override = [3]
+	var own := ButtonPrompt.for_action(input, JOY_BUTTON_B, "Backspace", "back", "pad3")
+	_check(own.glyph != ButtonPrompt.Glyph.KEY and own.label == "back",
+			"підказка для геймпада, що відкрив паузу, — його кнопка, а не клавіша")
+	_check(ButtonPrompt.for_action(input, JOY_BUTTON_A, "Enter", "select").glyph != ButtonPrompt.Glyph.KEY,
+			"геймпад підключено, пристрій не вказано — кнопка геймпада")
+	InputManager.pads_override = []
 	input.free()
 
 	var first: Array[Dictionary] = [key, pad]

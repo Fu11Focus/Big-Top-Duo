@@ -4,7 +4,8 @@ extends RefCounted
 ## Кнопки приходять станом «утримується зараз» раз на кадр фізики (60 Гц); фронти й автоповтор рахує MenuInput.
 ## Сторінки: пауза («Продовжити», «Перезапустити кімнату», «Кімнати», «Керування», «Налаштування», «У головне меню»,
 ## «Вийти з гри») → список кімнат послідовності, екран керування або екран налаштувань.
-## Start/P — відкрити й закрити звідусіль, A — вибрати, B — назад. Симуляцію меню не чіпає: main.gd просто не
+## Start/P — відкрити й закрити звідусіль, A — вибрати, B — назад. Esc (request_escape) — відкрити, а у відкритому
+## меню — назад. Симуляцію меню не чіпає: main.gd просто не
 ## крокує Sim, поки меню відкрите.
 ##
 ## «Перезапустити кімнату» закриває меню й дає дію "restart": main.gd шле наявну команду сесії RESTART, а слідом,
@@ -75,6 +76,8 @@ var _armed_frames := 0
 ## Скільки кадрів показано поточну сторінку і чи рухалась на ній миша.
 var _page_frames := 0
 var _pointer_moved := false
+## Esc з клавіатури (request_escape) чекає наступного update.
+var _escape := false
 
 
 func is_open() -> bool:
@@ -153,6 +156,13 @@ func prime(buttons: Dictionary, devices: Dictionary = {}) -> void:
 	_input.prime(buttons, devices)
 
 
+## Esc у грі (подія клавіші, GameScreen): меню закрите — відкрити паузу, як Start / P; відкрите — «Назад», як B
+## (зі списку кімнат — на сторінку паузи, на сторінці паузи — скасувати підтвердження або продовжити гру).
+## На екранах поверх паузи (керування, налаштування) Esc читає їхній екран. Спрацьовує в наступному update.
+func request_escape() -> void:
+	_escape = true
+
+
 ## Чи показано екран поверх паузи (керування чи налаштування): кнопки читає він, меню паузи — лише Start.
 func in_subpage() -> bool:
 	return page == Page.SETTINGS or page == Page.CONTROLS
@@ -177,6 +187,13 @@ func update(buttons: Dictionary, current_room: int, count: int, devices: Diction
 	if _release_wait and not is_open():
 		_release_wait = _input.any_held()
 	var none := {"type": "none"}
+	if _escape:
+		_escape = false
+		if not is_open():
+			pressed.toggle = true
+			(_input.pressed_by.toggle as Array[String]).append(InputManager.MENU_KEYBOARD)
+		elif not in_subpage():
+			pressed.back = true
 	if pressed.toggle:
 		if is_open():
 			close()

@@ -120,7 +120,7 @@ static func for_action(input: InputManager, button: JoyButton, key_name: String,
 	var pad := input.hint_pad()
 	if device == InputManager.MENU_KEYBOARD:
 		pad = -1
-	elif device.begins_with("pad") and Input.get_connected_joypads().has(device.substr(3).to_int()):
+	elif device.begins_with("pad") and InputManager.connected_pads().has(device.substr(3).to_int()):
 		pad = device.substr(3).to_int()
 	var out := key_glyph(key_name) if pad < 0 \
 			else pad_glyph(input.pad_family(pad), button, input.pad_button_label(pad, button))

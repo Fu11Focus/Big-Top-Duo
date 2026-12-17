@@ -55,7 +55,7 @@ func _test_labels() -> void:
 			and InputManager.key_label(KEY_SEMICOLON) == ";" and InputManager.key_label(KEY_PERIOD) == "."
 			and InputManager.key_label(KEY_BACKSPACE) == "Backspace", "написи клавіш латиницею, як на клавішах")
 	# Усі клавіші, які показує екран керування, мають напис
-	var keys: Array = [InputManager.RESTART_KEY] + InputManager.MENU_KEYS.toggle + InputManager.MENU_KEYS.back
+	var keys: Array = [InputManager.RESTART_KEY] + InputManager.PAUSE_KEYS + InputManager.MENU_KEYS.back
 	for kb: String in InputManager.KEYBOARDS:
 		var map: Dictionary = InputManager.KEYBOARDS[kb]
 		for action: String in ["left", "right", "jump", "bump", "action", "ability", "dash"]:
@@ -176,31 +176,39 @@ func _test_keyboard_model() -> void:
 	var restart := _row(m, "restart")
 	var pause := _row(m, "pause")
 	_check(restart.shared and restart.columns.size() == 1
-			and restart.columns[0] == [ButtonPrompt.key_code_glyph(InputManager.RESTART_KEY)]
-			and pause.shared and pause.columns[0] == [ButtonPrompt.key_code_glyph(InputManager.MENU_KEYS.toggle[0])],
-			"клавіатура: перезапуск (R) і пауза (P) — спільні клавіші, одна комірка")
-	var leave := _row(m, "leave")
-	_check(leave.shared and leave.columns == [[ButtonPrompt.key_code_glyph(InputManager.RESET_SLOTS_KEY)]]
-			and leave.columns[0][0].text == "Esc" and leave.key == "menu.controls.leave_all",
-			"клавіатура: окремого виходу зі слота немає — показано, що є насправді: Esc звільняє обох героїв")
+			and restart.columns[0] == [ButtonPrompt.key_code_glyph(InputManager.RESTART_KEY)],
+			"клавіатура: перезапуск (R) — спільна клавіша, одна комірка")
+	_check(pause.shared and pause.columns.size() == 1 and _texts(pause.columns[0]) == ["Esc", "P"]
+			and InputManager.PAUSE_KEYS == ([KEY_ESCAPE, KEY_P] as Array[Key]),
+			"клавіатура: пауза — обидві клавіші, Esc і P, в одній спільній комірці")
+	_check(_row(m, "leave").is_empty() and (m.rows as Array).size() == EXPECTED_IDS.size() - 1,
+			"клавіатура: виходу зі слота немає (Esc тепер пауза) — рядка «Звільнити героя» теж немає")
+	_check(InputManager.MENU_KEYS.toggle == [KEY_P],
+			"Esc — не кнопка меню «toggle»: у головному меню він не вибирає пункт, а у відкритій паузі — «Назад»")
 	_check(m.back == ButtonPrompt.key_code_glyph(InputManager.MENU_KEYS.back[0]) and m.back.text == "Backspace",
 			"клавіатура: «Назад» — Backspace")
 
 
 func _test_device_choice() -> void:
 	var input := InputManager.new()
-	var pads := Input.get_connected_joypads()
-	var kb := ControlsScreen.device_layout(input, InputManager.MENU_KEYBOARD)
-	_check(kb.layout == ControlsScreen.Layout.KEYBOARD, "відкрили з клавіатури — клавіші (навіть якщо геймпад підключено)")
-	var default_layout := ControlsScreen.Layout.KEYBOARD if pads.is_empty() else ControlsScreen.Layout.PAD
-	_check(ControlsScreen.device_layout(input, "").layout == default_layout
-			and ControlsScreen.device_layout(input, MenuInput.MOUSE).layout == default_layout
-			and ControlsScreen.device_layout(input, "pad63").layout == default_layout,
-			"миша, невідомий чи відключений пристрій — типовий вибір, як у підказок меню")
-	if not pads.is_empty():
-		var pad := ControlsScreen.device_layout(input, "pad%d" % pads[0])
-		_check(pad.layout == ControlsScreen.Layout.PAD and pad.family == input.pad_family(pads[0]),
-				"відкрили з геймпада — значки його родини")
+	# Підставний перелік геймпадів: результат не залежить від того, що підключено до ПК, де йде прогін
+	for pads: Array in [[], [5]]:
+		InputManager.pads_override = pads
+		var with := "геймпад підключено" if not pads.is_empty() else "без геймпада"
+		var kb := ControlsScreen.device_layout(input, InputManager.MENU_KEYBOARD)
+		_check(kb.layout == ControlsScreen.Layout.KEYBOARD, "%s: відкрили з клавіатури — клавіші" % with)
+		var default_layout := ControlsScreen.Layout.KEYBOARD if pads.is_empty() else ControlsScreen.Layout.PAD
+		_check(ControlsScreen.device_layout(input, "").layout == default_layout
+				and ControlsScreen.device_layout(input, MenuInput.MOUSE).layout == default_layout
+				and ControlsScreen.device_layout(input, "pad63").layout == default_layout,
+				"%s: миша, невідомий чи відключений пристрій — типовий вибір, як у підказок меню" % with)
+		if not pads.is_empty():
+			var pad := ControlsScreen.device_layout(input, "pad%d" % pads[0])
+			_check(pad.layout == ControlsScreen.Layout.PAD and pad.family == input.pad_family(pads[0]),
+					"відкрили з геймпада — значки його родини")
+			_check(input.hint_pad() == 5 and InputManager.connected_pads() == ([5] as Array[int]),
+					"підставний перелік геймпадів бачать і підказки меню")
+	InputManager.pads_override = []
 	var screen := ControlsScreen.new()
 	screen.open(InputManager.MENU_KEYBOARD)
 	_check(screen.model(input) == ControlsScreen.build(ControlsScreen.Layout.KEYBOARD, F.GENERIC),
@@ -310,7 +318,7 @@ func _test_view() -> void:
 	# Мову змінили, поки екран відкритий: рядки перекладаються самі
 	TranslationServer.set_locale("uk")
 	await _settle()
-	_check(view.title_text() == "Керування" and view.row_text(8) == "Пауза", "зміна мови перекладає відкритий екран")
+	_check(view.title_text() == "Керування" and view.row_text(view.row_count() - 1) == "Пауза", "зміна мови перекладає відкритий екран")
 
 	# Клік по підказці «Назад» закриває; повз неї — ні
 	var none := {"up": false, "down": false, "confirm": false, "back": false, "toggle": false}

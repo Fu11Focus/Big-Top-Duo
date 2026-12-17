@@ -53,6 +53,7 @@ var _steam_world := {}
 
 func _initialize() -> void:
 	Engine.max_fps = 60 # headless без обмеження проскакує кадри швидше за тіки фізики
+	InputManager.pads_override = [] # підказки й меню не залежать від геймпадів, підключених до ПК, де йде прогін
 	app = (load("res://scenes/app.tscn") as PackedScene).instantiate()
 	app.cli = NetCli.parse(PackedStringArray()) # тест не залежить від аргументів запуску
 	# І від Steam на цій машині: підставний клієнт, який «не запущено»

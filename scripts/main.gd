@@ -30,8 +30,8 @@ const PAUSE_HINT_EDGE := UiTokens.SPACE_6
 const PAUSE_HINT_ALPHA := 0.8
 const ROLE_KEYS: Array[String] = ["hud.role.heavy", "hud.role.light"]
 ## Назва клавіші виходу з екрана ролей у головне меню на значку підказки (назва клавіші, а не текст для перекладу);
-## на геймпаді — Start із назвою, як на цьому геймпаді (ButtonPrompt).
-const ROLE_EXIT_KEY_LABEL := "P"
+## на геймпаді — Start із назвою, як на цьому геймпаді (ButtonPrompt). Esc на екрані ролей робить те саме, що P.
+const ROLE_EXIT_KEY_LABEL := "Esc"
 ## Скільки секунд висить повідомлення про кінець онлайн-сесії (відмова, тайм-аут, вихід напарника).
 const NET_MESSAGE_TIME := 6.0
 ## Скільки секунд висить повідомлення про розсинхрон зі шляхом до збереженого звіту: довше, щоб устигнути прочитати
@@ -96,7 +96,7 @@ var atmosphere: Atmosphere
 var camera: GameCamera
 var edge_markers: EdgeMarkers
 var slot_labels: Array[Label] = []
-## Рядок клавіш розробника (F1, F2, F3, Esc) унизу: лише в режимі розробника (DevMode).
+## Рядок клавіш розробника (F1, F2, F3) унизу: лише в режимі розробника (DevMode).
 var help_label: Label
 var toast_label: Label
 var restart_indicator: HoldIndicator
@@ -113,6 +113,12 @@ var settings_screen: SettingsScreen
 ## сторінці CONTROLS.
 var controls := ControlsScreen.new()
 var controls_view: ControlsView
+## Фінальний екран «Дякуємо за гру» (логіка й малювання): показаний, коли пройдено останню кімнату послідовності.
+## Локальний екран поверх гри: команд сесії не дає, напарнику нічого не шле (в онлайні кожен ПК відкриває його сам
+## за тим самим кадром, FramePresenter plan.finished). Поки він відкритий, гра під ним формально йде далі з першої
+## кімнати, але ввід героїв нейтральний, а на екрані лишається останній кадр пройденої кімнати (view.sim не міняємо).
+var finale := FinaleMenu.new()
+var finale_view: FinaleView
 ## Постійна підказка в куті екрана: кнопка паузи свого пристрою й підпис «Пауза й керування» (рядок клавіш унизу
 ## бачить лише розробник, а гравцеві треба знати, де пауза й перелік кнопок).
 var pause_hint: HBoxContainer
@@ -175,6 +181,10 @@ const INCLUDE_FROZEN_POOLS := false
 const STEAM_PROBE_ARG := "--steam-probe"
 const STEAM_PROBE_SCENE := "res://tools/steam_probe.tscn"
 
+## Для тестів і знімання кадрів: послідовність кімнат замість справжньої (null — справжня; задати до входу гри в
+## дерево). Коротка послідовність із кімнат, що проходяться самі, дає дійти до фіналу за секунди.
+static var sequence_override: RoomSequence = null
+
 
 func _ready() -> void:
 	if OS.get_cmdline_user_args().has(STEAM_PROBE_ARG) and ResourceLoader.exists(STEAM_PROBE_SCENE):
@@ -186,7 +196,8 @@ func _ready() -> void:
 	var frozen: Array[RoomPool] = []
 	if INCLUDE_FROZEN_POOLS:
 		frozen = [RoomPool.load_file(RoomPool.GRAPH_HARD_PATH)]
-	sequence = RoomSequence.build(RoomPool.load_file(RoomPool.GRAPH_PATH), frozen)
+	sequence = sequence_override if sequence_override != null \
+			else RoomSequence.build(RoomPool.load_file(RoomPool.GRAPH_PATH), frozen)
 	for e in sequence.errors:
 		push_warning(e)
 	if net_cli.is_empty():
@@ -240,12 +251,21 @@ func _start_room() -> int:
 func _on_joy_connection_changed(_device: int, _connected: bool) -> void:
 	_update_hud()
 	_update_role_texts() # кнопки-підказки екрана ролей — підключеного геймпада
+	_update_finale_texts()
 	if controls.is_open():
 		controls_view.show_controls(controls.model(input)) # значки — геймпада, який щойно з'явився чи зник
 
 
 func _local_frames() -> LocalFrameSource:
-	return LocalFrameSource.new(func() -> Array: return [input.player_input(0), input.player_input(1)])
+	return LocalFrameSource.new(_local_inputs)
+
+
+## Ввід обох героїв локальної гри; під фінальним екраном — нейтральний.
+func _local_inputs() -> Array:
+	if finale.is_open():
+		var idle := NetProtocol.quantize_input(Sim.EMPTY_INPUT)
+		return [idle, idle.duplicate()]
+	return [input.player_input(0), input.player_input(1)]
 
 
 # --- Онлайн (крок 7 P6, ADR-0014) ---
@@ -358,9 +378,10 @@ func _on_net_state(_state: int) -> void:
 	_update_hud()
 
 
-## Ввід свого героя для Lockstep: поки меню паузи тримає гру, — нейтральний (меню не повинне рухати героя).
+## Ввід свого героя для Lockstep: поки меню паузи тримає гру чи показано фінал, — нейтральний (меню не повинне
+## рухати героя).
 func _online_input() -> Dictionary:
-	if _menu_blocking:
+	if _menu_blocking or finale.is_open():
 		return NetProtocol.quantize_input(Sim.EMPTY_INPUT)
 	return input.local_input()
 
@@ -430,7 +451,11 @@ func _on_net_ended(reason: int) -> void:
 	_menu_blocking = false
 	_reset_command_state()
 	role_view.visible = false
-	if report_net_end:
+	if finale.is_open():
+		# Гру вже пройдено: напарник просто пішов із фіналу першим (чи зв'язок скінчився) — це не помилка. Лишаємось
+		# на фіналі без повідомлень; лобі закриє застосунок, коли гравець піде в головне меню (app.gd _free_game)
+		pass
+	elif report_net_end:
 		online_ended.emit(text, reason) # застосунок поверне на екран «Грати онлайн» і покаже причину там
 	elif text != "":
 		_toast(text, seconds, true)
@@ -494,7 +519,7 @@ func _input(event: InputEvent) -> void:
 ## MOUSE_HIDE_TIME секунд, і з'являється з першим рухом. Мишу не захоплюємо.
 func _update_mouse_cursor(delta: float) -> void:
 	_mouse_idle += delta
-	var in_menu := menu.is_open() or _in_role_screen()
+	var in_menu := menu.is_open() or _in_role_screen() or finale.is_open()
 	var mode := Input.MOUSE_MODE_VISIBLE if MenuPointer.cursor_visible(in_menu, _mouse_idle, MOUSE_HIDE_TIME) \
 			else Input.MOUSE_MODE_HIDDEN
 	if Input.mouse_mode != mode:
@@ -702,15 +727,21 @@ func _update_window_title() -> void:
 ## (рядок клавіш розробника, seed кімнати, мережевий рядок) бачить лише він. menu_open — відкрите меню паузи чи
 ## вибору кімнати, role_screen — екран ролей онлайн: під їхнім напівпрозорим затемненням написи HUD не просвічують.
 ## Тости під меню паузи — лише про напарника і з'єднання (toast_over_menu); на екрані ролей — усі (стан лобі, помилки).
-static func hud_visibility(dev: bool, menu_open: bool, role_screen: bool, toast_over_menu: bool) -> Dictionary:
-	var clear := not menu_open and not role_screen
-	return {"slots": clear, "restart": clear, "pause_hint": clear, "toast": not menu_open or toast_over_menu,
+## finale — фінальний екран: під ним не видно нічого з HUD, і тостів теж (назва першої кімнати, куди формально
+## перейшла гра, «напарник поставив паузу»).
+static func hud_visibility(dev: bool, menu_open: bool, role_screen: bool, toast_over_menu: bool,
+		finale_open: bool = false) -> Dictionary:
+	var clear := not menu_open and not role_screen and not finale_open
+	return {"slots": clear, "restart": clear, "pause_hint": clear,
+			"toast": (not menu_open or toast_over_menu) and not finale_open,
 			"help": dev and clear, "seed": dev and clear, "net": dev and clear}
 
 
 ## Застосувати hud_visibility до вузлів HUD (щокадру рендеру: меню відкривається й закривається в тіку фізики).
 func _update_hud_visibility() -> void:
-	var vis := hud_visibility(DevMode.enabled(), menu.is_open(), _in_role_screen(), _toast_over_menu)
+	var vis := hud_visibility(DevMode.enabled(), menu.is_open(), _in_role_screen(), _toast_over_menu, finale.is_open())
+	if finale.is_open():
+		net_wait_label.visible = false
 	for label in slot_labels:
 		label.visible = vis.slots
 	help_label.visible = vis.help
@@ -729,13 +760,21 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	var key := (event as InputEventKey).physical_keycode
 	if key == KEY_ESCAPE:
-		# Esc на екранах поверх паузи — «Назад», як B і Backspace (і як у головному меню); для всіх, не лише розробника
+		# Esc на екранах поверх паузи — «Назад», як B і Backspace (і як у головному меню); у грі — пауза, як P і
+		# Start; у відкритій паузі — «Назад»; на екрані ролей — у головне меню, як P. Для всіх, не лише розробника.
+		# На фіналі Esc нічого не робить: вихід там один — квиток «У головне меню»
+		if finale.is_open() or not input.keyboard_allowed():
+			return
 		if controls.is_open():
 			controls.request_back()
 		elif settings_screen != null and settings_screen.is_open():
 			settings_screen.request_back()
+		elif _in_role_screen():
+			menu_requested.emit()
+		else:
+			menu.request_escape()
 		return
-	if not DevMode.enabled():
+	if not DevMode.enabled() or finale.is_open():
 		return
 	match key:
 		KEY_F1: # налагоджувальний HUD онлайну (на геймпаді — обидва стіки, L3 + R3); у локальній грі його немає
@@ -750,6 +789,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _on_language_changed() -> void:
 	_update_hud()
 	_update_menu_texts()
+	_update_finale_texts()
 	_update_role_texts()
 	_update_window_title()
 	_update_seed_label()
@@ -774,6 +814,9 @@ func _physics_process(_delta: float) -> void:
 		input.poll()
 		_update_role_screen()
 		return
+	if finale.is_open():
+		_update_finale()
+		return
 	if not _update_menu():
 		input.poll()
 	# Rollback: запам'ятати, де тіла зараз, — після відкату рендер згладить різницю (CorrectionSmoother)
@@ -783,6 +826,13 @@ func _physics_process(_delta: float) -> void:
 	# Онлайн кадру може не бути (немає вводу напарника, вирівнюємо годинник, розсинхрон): тоді записів немає
 	var records := frames.step(flow)
 	var plan := presenter.present(flow, records, frames.confirmed_frame())
+	if plan.finished:
+		# Останню кімнату пройдено: замість першої кімнати — фінал. Команди цього тіку ще враховуємо, решту (нову
+		# кімнату, її події й тости) гравцеві не показуємо
+		for fr: Dictionary in plan.frames:
+			_on_commands_applied(fr.applied)
+		_open_finale()
+		return
 	match plan.room:
 		FramePresenter.Room.ROOM:
 			_on_room_started()
@@ -806,6 +856,45 @@ func _physics_process(_delta: float) -> void:
 	# Нова кімната — зсуви скидаються; відкат у тій самій кімнаті — виправлення згладжується
 	if smoothing:
 		view.smoother.after_tick(plan, flow.sim)
+
+
+## Останню кімнату послідовності пройдено (FramePresenter plan.finished): фінальний екран поверх гри. Меню паузи
+## й екрани поверх нього закриваємо без команд сесії; на екрані лишається останній кадр пройденої кімнати.
+func _open_finale() -> void:
+	menu.close()
+	_menu_blocking = false
+	_sync_settings()
+	menu_view.show_menu(menu)
+	view.hold_interpolation = true
+	finale.open(input.menu_buttons(), input.menu_devices())
+	_update_finale_texts()
+	finale_view.show_menu(finale)
+	_update_hud_visibility()
+
+
+## Тік фіналу (60 Гц): гра під ним крокує далі з нейтральним вводом (в онлайні обмін кадрами й звірка хешів ідуть,
+## як ішли), але нічого з неї не показуємо: ні нової кімнати, ні подій, ні тостів. Пауза не відкривається, пристрої
+## не опитуються (ніхто не приєднується, перезапуск не спрацьовує). «У головне меню» — той самий вихід, що з паузи.
+func _update_finale() -> void:
+	var was_pressed := finale.pressed
+	var action := finale.update(input.menu_buttons(), input.menu_devices())
+	if finale.pressed and not was_pressed:
+		input.rumble_menu(finale.pressed_by)
+	finale_view.show_menu(finale)
+	var records := frames.step(flow)
+	var plan := presenter.present(flow, records, frames.confirmed_frame())
+	for fr: Dictionary in plan.frames:
+		_on_commands_applied(fr.applied)
+	if action.type == "main_menu":
+		menu_requested.emit()
+
+
+func _update_finale_texts() -> void:
+	if finale_view == null:
+		return
+	var prompts: Array[Dictionary] = [
+		ButtonPrompt.for_action(input, JOY_BUTTON_A, InputManager.MENU_CONFIRM_KEY_LABEL, tr("ui.prompt.select"))]
+	finale_view.set_texts(tr(FinaleMenu.TITLE_KEY), tr(FinaleMenu.TEXT_KEY), tr(FinaleMenu.ITEM_KEY), prompts)
 
 
 ## Вібрація й трясіння камери у відповідь на події симуляції. late — на скільки кадрів події запізнились (онлайн:
@@ -1176,6 +1265,9 @@ func _build_hud() -> void:
 	menu_layer.add_child(role_view)
 	role_view.hovered.connect(_on_role_hovered)
 	role_view.clicked.connect(_on_role_clicked)
+	finale_view = FinaleView.new()
+	menu_layer.add_child(finale_view)
+	finale_view.clicked.connect(finale.pointer_click)
 	_update_menu_texts()
 
 
@@ -1276,9 +1368,9 @@ func _update_seed_label() -> void:
 func _update_hud() -> void:
 	var hint := input.join_hint()
 	help_label.text = tr("hud.help")
-	# Кнопка паузи пристрою гравця: Start (Menu, Options…) підключеного геймпада або P
+	# Кнопка паузи пристрою гравця: Start (Menu, Options…) підключеного геймпада або Esc
 	var pause_prompts: Array[Dictionary] = [ButtonPrompt.for_action(input, InputManager.PAD_MENU_BUTTONS.toggle,
-			InputManager.key_label(InputManager.MENU_KEYS.toggle[0]), tr("hud.pause_hint"))]
+			InputManager.key_label(InputManager.PAUSE_KEYS[0]), tr("hud.pause_hint"))]
 	ButtonPrompt.fill_row(pause_hint, pause_prompts)
 	restart_indicator.set_text(tr("hud.restart_hold"))
 	for i in 2:
